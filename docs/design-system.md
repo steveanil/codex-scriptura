@@ -288,6 +288,11 @@ have something to follow:
   a swipe; the scrim hides the rail and keeps its tabs. Header, tab strip
   and body are unchanged.
 - **Verse badges** get taller padding on touch.
+- **A link that stands alone in a rail tab** (the commentary's scanned-page
+  links) is a 44px target. Where its row should stay as tall as its text,
+  the link takes a 44px-high box and a negative block margin of the same
+  amount, so the tap area grows and nothing moves. A link inside a
+  sentence stays text.
 - The passage picker stacks its book and chapter columns.
 
 ## Settings
