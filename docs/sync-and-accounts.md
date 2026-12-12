@@ -51,8 +51,10 @@ base), Dropbox later. Key properties:
   down"). Unencrypted sync is *not* offered; one mode, no confusing choice. Standard primitives in
   a standard envelope only: no custom cryptographic construction without a written justification
   (see 4.3). A remote copy the app cannot decrypt is never overwritten or deleted automatically.
-- **Payload:** the backup document in [backup-format.md](backup-format.md), unchanged: every record
-  carries an id and `modified`, and the format version tells an older client to stop.
+- **Payload:** the backup document in [backup-format.md](backup-format.md), with no second schema:
+  every record carries an id and `modified`, and the format version tells an older client to stop.
+  Sync does need two fields that document does not have yet, both on the settings record. Section
+  4.2 says what they are and what they owe older files and older builds.
 - **Merge model (v1):** per-record last-write-wins using the `modified` timestamps every backed-up
   record carries (the backup merge already works this way), plus tombstone records for deletions
   (#59). The `synced` field on `Annotation` is not part of this: it is set to `false` when a
@@ -151,24 +153,36 @@ Two layouts were compared on 2026-12-06:
 | Cost | one file per device | more files, needs a pruning rule |
 
 Direction, to confirm in the spike with two devices and two tabs: immutable snapshots named by
-device, where the newest snapshot of each device is the merge input. One file per device is the
-same design with retention set to one and without its safety. The rules that go with it:
+device, where the merge input is every snapshot that no other snapshot has incorporated. The
+newest snapshot of each device is not enough. Two uploads from one device can each hold something
+the other lacks: two tabs that read the data a moment apart and finish in the other order, or a
+copied browser profile. A reader that takes only the later file never sees what the earlier one
+alone held, although that file is still there. One file per device is the same design with
+retention set to one and without its safety. The rules that go with it:
 
-- **A sync** lists the snapshots, downloads the newest of each device that it has not merged yet,
-  merges by the rules in #62, and uploads one new snapshot of the merged state. Each snapshot
-  records which snapshots it merged.
+- **Ancestry.** Each snapshot records the snapshots it incorporates: every snapshot it merged, and
+  the device's own previous snapshot for as long as the local data still descends from it. After a
+  Replace import or a data clear it does not, and the next snapshot must not claim it. A snapshot
+  that no other snapshot lists is a head. Where the list is kept (the file's own metadata or its
+  encrypted body) decides whether heads can be found from a listing alone; settle that in the
+  spike.
+- **A sync** lists the snapshots, downloads every head it has not merged yet, merges by the rules
+  in #62, and uploads one new snapshot of the merged state that lists them all. Merging a snapshot
+  twice changes nothing, so when the ancestry is in doubt the snapshot is treated as a head and
+  merged.
 - **Tabs.** One tab syncs at a time, through the browser's Web Locks API. If two tabs upload
-  anyway the result is two valid snapshots, not a lost one.
-- **Retention.** Keep the newest few snapshots of each device plus a few dated ones (numbers to
-  settle). Pruning deletes only snapshots this device has decrypted and merged, never the newest
-  of any device.
+  anyway the result is two heads, and the next sync on any device merges both.
+- **Retention.** Keep a few recent snapshots plus a few dated ones (numbers to settle). Pruning
+  deletes only a snapshot that this device has decrypted and merged and that a retained snapshot
+  incorporates. A head is never pruned, however old it is.
 - **Retired devices.** The device list is read from the snapshots. A device that has not uploaded
   for a long time is shown with its last sync date and leaves the list only when the user removes
   it; nothing forgets a device on a timer. Tombstones are kept while any listed device has not
   merged them. A removed device that comes back is told so and rejoins through a reviewed merge,
   so it cannot quietly bring deleted records back.
 - **Undecryptable snapshots** are skipped with a warning. They are never overwritten, never
-  pruned automatically, and never treated as "nothing there".
+  pruned automatically, and never treated as "nothing there". What such a snapshot incorporated
+  may not be readable either, so the snapshots it merged stay heads and are merged as usual.
 
 ### 4.2 Preferences: portable and device-specific
 
@@ -190,21 +204,47 @@ they made, and device-specific when it depends on the screen or on what is insta
 | `activeTranslation` | device-specific | it may not be installed elsewhere, and only an explicit choice writes it (D17) |
 
 This governs sync and merge only. A Replace import still restores every preference, which is what
-moving to a new machine wants. Merging the portable set needs a `modified` stamp for it and a
-separate one for the reading position; both are additive changes to the backup document. Not
-built before #62.
+moving to a new machine wants.
+
+**What this adds to the backup document.** Merging the portable set needs a `modified` stamp for
+it and a separate one for the reading position. Both are new optional fields on the settings
+record, which has no timestamp today. Not built before #62. What they have to respect:
+
+- **Older files still import.** A file written before the stamps exist has none. A missing stamp
+  reads as 0, the rule the format already uses for tags written before `modified` existed, so the
+  local preferences win, which is what a merge does today.
+- **Merge and Replace keep their meaning.** A file merge still leaves the device-specific
+  preferences alone, and a Replace still restores every preference.
+- **Older builds are the open case.** By the rules in [backup-format.md](backup-format.md) a new
+  optional field is an additive change and `version` stays at 1. That is not enough here. A build
+  that does not know the stamps keeps unknown fields and writes them back as they are, so after a
+  Replace import of a newer file it carries a stamp it never updates while the preferences under
+  it go on changing. When that browser updates, the stale stamp makes its newer preferences lose a
+  merge. Decide in #62 before building: either the stamps are treated as a breaking change and
+  bump `version`, so an older build refuses the file, or a stamp is trusted only when the build
+  that last wrote the preferences is known to maintain it.
 
 ### 4.3 Encryption envelope
 
-Two requirements shape it. A wrong passphrase has to be told apart from a damaged file, because
-the first is a typo and the second is data loss. And changing the passphrase should not mean
-re-encrypting every retained snapshot. Both come from an existing standard in which the
-passphrase-derived key wraps a random content key: a failed unwrap is a wrong passphrase, a failed
-content decryption is a damaged file, and a new passphrase rewraps one small key. JWE with PBES2
-key wrapping is the obvious candidate, and every part of it (PBKDF2, AES key wrap, AES-GCM) is in
-WebCrypto. Evaluate it before considering anything homemade; a homemade header needs a written
-reason. The salt, algorithm names and iteration count sit in the cleartext header so the count
-can be raised later. WebCrypto has no Argon2 or scrypt, so the passphrase key comes from PBKDF2;
+Two requirements shape it. A wrong passphrase should be told apart from damage as far as that can
+honestly be done, because the first is a typo and the second is data loss. And changing the
+passphrase should not mean re-encrypting every retained snapshot. An existing standard in which
+the passphrase-derived key wraps a random content key gets most of the way: a new passphrase
+rewraps one small key, and once the unwrap has succeeded a failed content decryption is a damaged
+file.
+
+A failed unwrap proves less. AES key wrap (RFC 3394) reports an integrity failure without saying
+what caused it, so a wrong passphrase and damage to the wrapped key, the salt or the parameters in
+the header all fail the same way. The app reports it as "wrong passphrase, or the encryption data
+of this snapshot is damaged", never as a wrong passphrase alone, and it does not treat the
+snapshot as readable or as empty (4.1). Only an independent check may narrow that down. Whether
+one exists is for the spike: the same passphrase opening another snapshot shows the passphrase is
+right only if both were written under it.
+
+JWE with PBES2 key wrapping is the obvious candidate, and every part of it (PBKDF2, AES key wrap,
+AES-GCM) is in WebCrypto. Evaluate it before considering anything homemade; a homemade header
+needs a written reason. The salt, algorithm names and iteration count sit in the cleartext header
+so the count can be raised later. WebCrypto has no Argon2 or scrypt, so the passphrase key comes from PBKDF2;
 time the iteration count on a low-end phone.
 
 ## 5. What this unlocks on the roadmap
