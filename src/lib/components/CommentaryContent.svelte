@@ -111,4 +111,13 @@
         text-decoration: underline;
         text-underline-offset: 2px;
     }
+    /* Phones: a 44px tap target. The negative margin gives back the height the box gains, so the status line stays as tall as its text. */
+    @media (max-width: 768px) {
+        .page-link {
+            display: flex;
+            align-items: center;
+            height: 44px;
+            margin-block: calc((1lh - 44px) / 2);
+        }
+    }
 </style>

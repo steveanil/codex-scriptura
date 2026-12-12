@@ -134,4 +134,15 @@
     .entry { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--color-border); }
     .entry-ref { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); margin: 0 0 var(--space-2); font-family: var(--font-mono, monospace); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.02em; color: var(--color-text-secondary); }
     a { color: var(--color-accent); text-decoration: underline; text-underline-offset: 2px; }
+    /* Phones: the entry's scanned-page link is a 44px tap target; the negative margin keeps the heading row as tall as its text */
+    @media (max-width: 768px) {
+        .entry-ref a {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            min-width: 44px;
+            height: 44px;
+            margin-block: calc((1lh - 44px) / 2);
+        }
+    }
 </style>

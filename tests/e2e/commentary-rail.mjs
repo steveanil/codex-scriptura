@@ -84,19 +84,22 @@ await page.goto(`${BASE}/read?book=Matt&chapter=5`);
 await page.waitForSelector('.verse[data-verse="1"]', { timeout: 60000 });
 const toggle = page.locator('.rail-toggle-btn');
 check('the rail toggle is reachable on a phone', await toggle.isVisible());
-if (await page.locator('.study-rail').count() === 0) await toggle.click();
-await page.waitForSelector('.study-rail');
-if (await page.locator('.commentary-panel').count() === 0) {
-    const item = page.locator('.rail-empty-item', { hasText: 'Commentary' });
-    if (await item.count()) await item.click();
-    else if (await page.locator('.study-rail .rail-tab', { hasText: 'Commentary' }).count()) await page.locator('.study-rail .rail-tab', { hasText: 'Commentary' }).click();
-    else {
-        await page.click('[aria-label="Rail options"]');
-        await page.getByRole('menuitem', { name: 'Open commentary' }).click();
+async function openSheetCommentary() {
+    if (await page.locator('.study-rail').count() === 0) await toggle.click();
+    await page.waitForSelector('.study-rail');
+    if (await page.locator('.commentary-panel').count() === 0) {
+        const item = page.locator('.rail-empty-item', { hasText: 'Commentary' });
+        if (await item.count()) await item.click();
+        else if (await page.locator('.study-rail .rail-tab', { hasText: 'Commentary' }).count()) await page.locator('.study-rail .rail-tab', { hasText: 'Commentary' }).click();
+        else {
+            await page.click('[aria-label="Rail options"]');
+            await page.getByRole('menuitem', { name: 'Open commentary' }).click();
+        }
     }
+    await page.waitForSelector('.commentary-panel .entry', { timeout: 20000 });
+    await page.waitForTimeout(600);
 }
-await page.waitForSelector('.commentary-panel .entry', { timeout: 20000 });
-await page.waitForTimeout(600);
+await openSheetCommentary();
 const box = await page.locator('.study-rail').boundingBox();
 check('on a phone the rail is a sheet across the foot of the screen', box.x === 0 && Math.round(box.width) === 390 && box.y > 200 && box.y + box.height <= 844, JSON.stringify(box));
 const overflow = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, win: window.innerWidth, panel: document.querySelector('.commentary-panel').scrollWidth, panelBox: document.querySelector('.commentary-panel').clientWidth }));
@@ -107,12 +110,24 @@ check('the header, the notice and the first entry can be read in the sheet', awa
 const link = page.locator('.commentary-panel .page-link').first();
 await link.scrollIntoViewIfNeeded();
 const lb = await link.boundingBox();
-check('a scanned-page link is big enough to tap and inside the sheet', lb.height >= 14 && lb.y >= box.y && lb.y + lb.height <= box.y + box.height + 1, JSON.stringify(lb));
+check('a scanned-page link is big enough to tap and inside the sheet', lb.height >= 44 && lb.width >= 44 && lb.y >= box.y && lb.y + lb.height <= box.y + box.height + 1, JSON.stringify(lb));
+// Every link to a scan, under an excerpt or in an entry's heading, is a 44px target on a phone
+const targetSizes = (sel) => page.locator(sel).evaluateAll((els) => els.map((a) => { const words = document.createRange(); words.selectNodeContents(a); const r = a.getBoundingClientRect(); return { label: a.textContent.trim(), words: words.getBoundingClientRect().width, w: r.width, h: r.height }; }));
+const targets = await targetSizes('.commentary-panel .page-link, .commentary-panel .entry-ref a');
+check('every scanned-page link in the section is a 44px target', targets.length > 40 && targets.every((t) => t.w >= 44 && t.h >= 44), `${targets.filter((t) => t.w < 44 || t.h < 44).length} of ${targets.length} smaller`);
 check('the verses stay readable above the sheet', await page.locator('.verse[data-verse="1"]').isVisible());
 if (shots) await page.screenshot({ path: path.join(shots, 'phone-sheet.png') });
 await page.locator('.rail-scrim').click({ position: { x: 195, y: 80 } }).catch(() => {});
 await page.waitForTimeout(400);
 check('tapping outside the sheet puts it away', await page.locator('.study-rail').count() === 0);
+// Luke 1 has entries that sit on one page, whose label ("p. 42") is narrower than a target
+await page.goto(`${BASE}/read?book=Luke&chapter=1`);
+await page.waitForSelector('.verse[data-verse="1"]', { timeout: 60000 });
+await openSheetCommentary();
+await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry?.startsWith('catena-luke-1-'), null, { timeout: 20000 }).catch(() => {});
+const narrow = (await targetSizes('.commentary-panel .entry-ref a')).filter((t) => t.words < 44);
+check('a page label narrower than a target is still a 44px target', narrow.length > 0 && narrow.every((t) => t.w >= 44 && t.h >= 44), narrow.slice(0, 2).map((t) => `"${t.label}" ${Math.round(t.words)}px of text, target ${t.w}x${t.h}`).join('; '));
+await page.locator('.rail-scrim').click({ position: { x: 195, y: 80 } }).catch(() => {});
 await page.setViewportSize({ width: 1440, height: 900 });
 await ctx.close();
 
