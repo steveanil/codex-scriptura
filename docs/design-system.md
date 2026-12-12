@@ -239,12 +239,13 @@ The one right-hand column a reader pane has (`StudyRail.svelte`, state in
 `stores/studyRail.svelte.ts`), and a core host surface: the host owns the
 column, the tab model and every tab's chrome. Three kinds of thing appear
 as tabs, in the order they arrive: core tools (dictionary lookup, Who's
-here, entity detail, lineage, all shipped), resource-backed content (a
-commentary, dictionary or patristic-citation tab at v0.6, a host-owned
-tab kind with the resource as its selected content) and, at v1.1, panels
-registered by executable plugins. Extensible content does not make a tab
-a "plugin panel": at v0.6 nothing on the rail executes third-party code.
-Nothing else may claim the column.
+here, entity detail, lineage, all shipped), resource-backed content (the
+commentary tab, shipped in v0.5.0, then dictionary and patristic-citation
+tabs at v0.6, each a host-owned tab kind with the resource as its
+selected content) and, at v1.1, panels registered by executable plugins.
+Extensible content does not make a tab a "plugin panel": before v1.1
+nothing on the rail executes third-party code. Nothing else may claim
+the column.
 
 - **Header**, fixed 56px: kind icon, title, optional mono qualifier
   ("Person", "Gen 10:2", "Easton's"), overflow menu (close other tabs,
@@ -260,14 +261,29 @@ Nothing else may claim the column.
   `studyRailWidth` in preferences.
 - **Empty state**: the rail open with no tabs lists what it can show and
   how to get there: Who's here (a button, disabled when the chapter has no
-  entities), word lookup (double-click any word), lineage (tap a Table of
-  Nations name), annotations (a button). This is where discoverability for
-  the invisible entry points lives.
-- **Resource tabs** (v0.6.0): a passage-contextual resource type gets one
+  entities), commentary (a button), word lookup (double-click any word),
+  lineage (tap a Table of Nations name), annotations (a button). This is
+  where discoverability for the invisible entry points lives.
+- **Resource tabs**: a passage-contextual resource type gets one
   host-owned tab kind (commentary, dictionary entry, citations); which
   commentary or dictionary fills it is a selection inside the tab, the
   way a pane selects a translation. The host draws the header, qualifier
-  and body; the resource supplies content.
+  and body; the resource supplies content. The commentary tab is built;
+  dictionary-entry and citation tabs arrive at v0.6.0.
+- **Commentary tab** (v0.5.0, #366; `CommentaryPanel.svelte`, tab kind
+  `commentary`): the first resource tab and the pattern for the next. One
+  per pane, with the chapter as its qualifier; it follows the pane's
+  chapter and narrows to the selected verses. The panel names no
+  commentary: it lists what the manifest carries (offline, what is
+  installed) and shows a selector only when there is more than one. Its
+  header (title, author, publisher, license, first source) comes from the
+  resource descriptor. The body sits behind `DatasetGate`, so entries are
+  read only once the dataset's receipt is present. Content is drawn by
+  `CommentaryContent.svelte` from parser tokens, never as HTML. A resource
+  that carries per-excerpt records gets a status line under each excerpt
+  (citation checked and by whom, unverified OCR reading, or unresolved
+  with its question) and a link to the scanned page; a resource without
+  them shows neither. Citations stay text until they are checked.
 - **Plugin contract** (v1.1.0): an executable plugin registers a panel
   through `registerPanel` ([plugin-api.md](plugin-api.md)) and it appears
   as a tab of kind `plugin` through the same `rail.show()`, rendered
@@ -344,7 +360,7 @@ of content it is:
   reader pane: a manuscript transcription, a Church Father, a commentary
   opened for continuous reading. Commentary is either, by reading mode,
   and a rail tab may escalate into a pane the way lineage escalates into
-  the full tree.
+  the full tree. Today only the rail tab exists.
 - An immersive tool with its own interaction model earns a workspace and
   a nav entry: Graph today, timeline and manuscript-explorer tools later.
   D8 lets plugins register views and panels along the same line.
