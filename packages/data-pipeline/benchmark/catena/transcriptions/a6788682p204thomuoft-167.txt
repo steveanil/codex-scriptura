@@ -1,7 +1,7 @@
 # item: a6788682p204thomuoft
 # leaf: 167
 # drafted: Claude, 2026-09-30, from the page image only
-# checked:
+# checked: Steve, 2026-12-12
 == text
 divinity to be in both. AUG. But it is justly asked, how the
 Son can glorify the Father, when the eternal glory of the
