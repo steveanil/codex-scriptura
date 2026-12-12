@@ -1,0 +1,85 @@
+/**
+ * Golden rendering checks for commentary (issues #85, #500): nothing an
+ * importer wrote as markup may reach the reader as text, and nothing it
+ * escaped may go missing.
+ *
+ * The sample in tests/fixtures is real text of the accepted Catena Aurea
+ * corpus and is checked everywhere; CommentaryContent.dom.test.ts renders
+ * the same sample through the component. Every entry of a whole corpus is
+ * checked wherever the pipeline has written one (data/processed is
+ * gitignored), and skipped cleanly elsewhere, as golden-texts.test.ts does
+ * for the translations.
+ */
+
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { commentaryBlockKeys, commentaryEntryProblem, type CommentaryExcerptMeta, type CommentarySourceLocator, type RawCommentaryEntry } from '@codex-scriptura/core';
+import { sha256String } from './core/checksums.js';
+import { dataDir } from './core/paths.js';
+import { intendedText, renderingProblems } from './core/commentary-rendering.js';
+
+type SampleBlock = { markdown: string; tag: string; runs: [kind: string, text: string][]; record?: CommentaryExcerptMeta };
+type Sample = { entry: string; startRef: string; endRef: string; heading?: string; source: CommentarySourceLocator; blocks: SampleBlock[] };
+type SampleFile = { resource: string; corpus: { sha256: string; entries: number }; samples: Sample[] };
+
+const processedDir = path.join(dataDir, 'processed');
+const sample = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../../../tests/fixtures/catena-aurea-sample.json'), 'utf-8')) as SampleFile;
+
+describe(`golden sample - ${sample.resource}`, () => {
+    it('holds blocks and records that still make valid entries', () => {
+        for (const s of sample.samples) {
+            const entry = { id: s.entry, startRef: s.startRef, endRef: s.endRef, heading: s.heading, content: s.blocks.map((b) => b.markdown).join('\n\n'), source: s.source, excerpts: s.blocks.flatMap((b) => (b.record ? [b.record] : [])) };
+            expect(commentaryEntryProblem(entry), s.entry).toBeNull();
+        }
+    });
+
+    for (const s of sample.samples) {
+        it(`${s.entry} reaches the reader as its stored text means`, () => {
+            for (const b of s.blocks) {
+                // The expected rendering in the fixture and the reading of the stored text agree, and the parser shows exactly that
+                expect(b.runs.map(([, text]) => text).join('')).toBe(intendedText(b.markdown));
+                expect(renderingProblems(b.markdown)).toEqual([]);
+            }
+        });
+    }
+});
+
+const corpora = fs.existsSync(processedDir) ? fs.readdirSync(processedDir).filter((f) => /^commentary-[a-z0-9-]+\.json$/.test(f)).sort() : [];
+
+describe.runIf(corpora.length > 0)('every entry of every commentary corpus the pipeline has written', () => {
+    for (const file of corpora) {
+        it(`${file} holds no markup the reader would see as text`, () => {
+            const entries = JSON.parse(fs.readFileSync(path.join(processedDir, file), 'utf-8')) as RawCommentaryEntry[];
+            expect(entries.length).toBeGreaterThan(0);
+            expect(entries.flatMap((e) => renderingProblems(e.content).map((p) => `${e.id}: ${p}`))).toEqual([]);
+        });
+    }
+});
+
+const corpusFile = path.join(processedDir, `commentary-${sample.resource}.json`);
+const corpusText = fs.existsSync(corpusFile) ? fs.readFileSync(corpusFile, 'utf-8') : '';
+// The sample is a copy of one accepted corpus. After a correction changes the corpus it stays what it was, so it is only compared with the version it was copied from.
+const sameCorpus = corpusText !== '' && sha256String(corpusText) === sample.corpus.sha256;
+
+describe.runIf(sameCorpus)(`golden sample - ${sample.resource} against the corpus it was copied from`, () => {
+    // Guarded: a skipped describe body still executes during collection.
+    const byId = new Map((sameCorpus ? (JSON.parse(corpusText) as RawCommentaryEntry[]) : []).map((e) => [e.id, e]));
+
+    it('is the text, the records and the scan locators of that corpus, unchanged', () => {
+        expect(byId.size).toBe(sample.corpus.entries);
+        for (const s of sample.samples) {
+            const entry = byId.get(s.entry);
+            expect(entry, s.entry).toBeDefined();
+            expect({ startRef: entry!.startRef, endRef: entry!.endRef, heading: entry!.heading, source: entry!.source }).toEqual({ startRef: s.startRef, endRef: s.endRef, heading: s.heading, source: s.source });
+            const stored = entry!.content.split('\n\n');
+            const keys = commentaryBlockKeys(entry!.content);
+            const records = new Map((entry!.excerpts ?? []).map((x) => [x.key, x]));
+            for (const b of s.blocks) {
+                const at = stored.indexOf(b.markdown);
+                expect(at, `${s.entry}: ${b.markdown.slice(0, 40)}`).toBeGreaterThanOrEqual(0);
+                expect(records.get(keys[at])).toEqual(b.record);
+            }
+        }
+    });
+});

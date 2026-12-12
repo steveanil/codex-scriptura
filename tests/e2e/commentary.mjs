@@ -6,8 +6,9 @@
  * dataset installing with a receipt, the Study Rail's commentary section in
  * a book with no commentary and in the Gospels, its header, citation status
  * and scanned-page links, following the chapter, narrowing to selected
- * verses, surviving a reload without downloading again, and reading with
- * the network off.
+ * verses, surviving a reload without downloading again, reading with the
+ * network off, and every entry of the corpus shown with none of its markup
+ * left as text.
  */
 import { BASE, ensureServer, launch, makeChecker, openReader } from './harness.mjs';
 
@@ -146,6 +147,54 @@ await page.waitForFunction(() => document.querySelector('.commentary-panel .entr
 ids = await entryIds();
 check('with the network off, the next chapter and its commentary still load', ids.length > 0 && ids.every((id) => id.startsWith('catena-matt-16-')), ids[0]);
 await ctx.setOffline(false);
+
+// ── Emphasis that ends on an escaped asterisk (#500) ──
+for (const [book, chapter, id, citation, opens] of [
+    ['Matt', 6, 'catena-matt-6-25', 'Aug. Mont. ii. 15. 4ox*', 'Augustine. (Aug. Mont. ii. 15. 4ox*) The Lord had taught above'],
+    ['John', 17, 'catena-john-17-9-13', 'Chrys. Hom. lxxxi.1. &gx*', 'Chrysostom. (Chrys. Hom. lxxxi.1. &gx*) He often repeats'],
+]) {
+    await goto(book, chapter);
+    await page.waitForSelector(`.commentary-panel [data-entry="${id}"]`, { timeout: 20000 }).catch(() => {});
+    const shown = await page.locator(`.commentary-panel [data-entry="${id}"] .commentary > p`).evaluateAll((ps, want) => ps.find((p) => [...p.querySelectorAll('em')].some((em) => em.textContent === want))?.textContent ?? null, citation);
+    check(`${id}: the citation is in italics and keeps the asterisk the OCR read`, shown?.startsWith(opens) === true, (shown ?? 'no paragraph holds that citation as emphasis').slice(0, 70));
+}
+
+// ── Every entry of the corpus, as the reader shows it (#85) ──
+// A marker never reaches the reader and an escaped character always does, so in each entry the
+// asterisks and brackets on show must be the ones its stored text escaped, no more and no fewer.
+// Counting them against the stored row lets a literal asterisk stand without forbidding it.
+const MARKS = ['*', '[', ']'];
+const escaped = await page.evaluate(async ([resource, marks]) => {
+    const db = await new Promise((res, rej) => { const r = indexedDB.open('codex-scriptura'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const rows = await new Promise((res, rej) => { const q = db.transaction('commentaryEntries').objectStore('commentaryEntries').index('resourceId').getAll(resource); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    db.close();
+    return Object.fromEntries(rows.map((r) => [r.id, marks.map((m) => r.content.split('\\' + m).length - 1)]));
+}, [RESOURCE, MARKS]);
+const shownIds = new Set();
+const leaks = [];
+let chaptersShown = 0;
+const GOSPELS = [['Matt', 28], ['Mark', 16], ['Luke', 24], ['John', 21]];
+const gospelChapters = GOSPELS.reduce((n, [, chapters]) => n + chapters, 0);
+for (const [book, chapters] of GOSPELS) {
+    await goto(book, 1);
+    for (let chapter = 1; chapter <= chapters; chapter++) {
+        if (chapter > 1) await page.click('#next-chapter');
+        const there = await page.waitForFunction((prefix) => document.querySelector('.commentary-panel .entry')?.dataset.entry?.startsWith(prefix), `catena-${book.toLowerCase()}-${chapter}-`, { timeout: 20000 }).then(() => true, () => false);
+        if (!there) { leaks.push(`${book} ${chapter}: its entries never showed`); continue; }
+        chaptersShown++;
+        const shown = await page.locator('.commentary-panel .entry').evaluateAll((els, marks) => els.map((e) => {
+            const text = [...e.querySelectorAll('.commentary > p, .commentary > blockquote, .commentary > h4')].map((b) => b.textContent).join('\n');
+            return [e.dataset.entry, marks.map((m) => text.split(m).length - 1)];
+        }), MARKS);
+        for (const [id, counts] of shown) {
+            shownIds.add(id);
+            if (String(counts) !== String(escaped[id])) leaks.push(`${id} shows ${counts} of ${MARKS.join(' ')} where its stored text escapes ${escaped[id]}`);
+        }
+    }
+}
+check('every Gospel chapter shows its commentary', chaptersShown === gospelChapters, `${chaptersShown} of ${gospelChapters}`);
+check('every entry of the corpus was shown', shownIds.size === entry.recordCount, `${shownIds.size} of ${entry.recordCount}`);
+check('no entry shows markup as text or loses an escaped character', leaks.length === 0, leaks.slice(0, 3).join(' | '));
 
 check('no page errors', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
 
