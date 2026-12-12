@@ -1,7 +1,7 @@
 # item: catenaaureacomme01thomuoft
 # leaf: 219
 # drafted: Claude, 2026-09-30, from the page image only
-# checked:
+# checked: Steve, 2026-12-12
 == text
 HILARY; For a Jew was not worthy to bear Christ's cross, but
 it was reserved for the faith of the Gentiles both to take the

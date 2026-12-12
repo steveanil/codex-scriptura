@@ -1,7 +1,7 @@
 # item: catenaaureacomme04thomuoft
 # leaf: 370
 # drafted: Claude, 2026-09-30, from the page image only
-# checked:
+# checked: Steve, 2026-11-19
 == text
 firmed and defended it, in the very sense in which they had
 taken it. Jesus answered them, Is it not written in your
