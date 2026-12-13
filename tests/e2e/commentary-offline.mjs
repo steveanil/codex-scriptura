@@ -42,7 +42,8 @@ await page.waitForSelector('.verse[data-verse="1"]', { timeout: 120000 });
 out('fresh profile: the reader opens', true, `${Math.round((Date.now() - t0) / 1000)} s`);
 if (await page.locator('.wn-got-it').count() > 0) await page.click('.wn-got-it');
 let s = await stored();
-for (let i = 0; i < 240 && s.rows !== 822; i++) { await page.waitForTimeout(2000); s = await stored(); }
+// The app writes the receipt after the last row, so a sample can see every row and no receipt yet (#481)
+for (let i = 0; i < 240 && (s.rows !== 822 || !s.v); i++) { await page.waitForTimeout(2000); s = await stored(); }
 out('fresh profile: the Catena installs without being asked for', s.rows === 822 && !!s.v, `${s.rows} rows, receipt ${s.v}, ${Math.round((Date.now() - t0) / 1000)} s after first load`);
 const sw = await page.evaluate(async () => !!(await navigator.serviceWorker?.getRegistration()));
 out('the service worker is registered', sw);
