@@ -59,6 +59,7 @@ describe('CommentaryPanel (issue #366)', () => {
         const head = container.querySelector('.resource')!.textContent!;
         expect(head).toContain('Thomas Aquinas');
         expect(head).toContain('Public domain');
+        expect([...container.querySelectorAll('.resource .byline')].map((p) => p.textContent!.trim())).toEqual(['Thomas Aquinas, J. H. Parker, Oxford, 1841', 'Public domain · source: Catena Aurea, Oxford 1841']);
         expect(container.querySelector('.resource a')?.getAttribute('href')).toBe('https://archive.org/details/catenaaureacomme04thomuoft');
         expect([...container.querySelectorAll('.entry-ref span')].map((s) => s.textContent)).toEqual(['John 1:1-2', 'John 1:4']);
         expect(container.querySelector('.entry strong')?.textContent).toBe('Chrysostom.');

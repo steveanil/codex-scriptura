@@ -99,11 +99,10 @@
         {/if}
         <header class="resource">
             <h3>{current.resource.title}</h3>
+            <p class="byline">{[current.resource.author, current.resource.publisher].filter(Boolean).join(', ')}</p>
+            <!-- The separator is an expression: Svelte trims plain spaces at the edge of a block -->
             <p class="byline">
-                {#if current.resource.author}{current.resource.author}{/if}{#if current.resource.author && current.resource.publisher}, {/if}{#if current.resource.publisher}{current.resource.publisher}{/if}
-            </p>
-            <p class="byline">
-                {current.resource.license.name}{#each current.resource.provenance.slice(0, 1) as p (p.sourceId)} · source: <a href={p.url} target="_blank" rel="noopener noreferrer">{p.name}</a>{/each}
+                {current.resource.license.name}{#each current.resource.provenance.slice(0, 1) as p (p.sourceId)}{' · source: '}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.name}</a>{/each}
             </p>
         </header>
         <DatasetGate datasets={current.datasetId} label={current.resource.title} skeleton="text" lines={6}>
