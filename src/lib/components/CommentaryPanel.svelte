@@ -71,9 +71,17 @@
         return `${bookName} ${a.chapter}:${a.verse}${end}`;
     }
     const hasProvenance = $derived(entries.some((e) => e.excerpts?.length));
+
+    // A new chapter, commentary or selection is read from its top
+    let panel = $state<HTMLDivElement>();
+    const showing = $derived(`${want}|${selectedVerses.join(',')}`);
+    $effect(() => {
+        void showing;
+        if (panel) panel.scrollTop = 0;
+    });
 </script>
 
-<div class="commentary-panel">
+<div class="commentary-panel" bind:this={panel}>
     {#if catalogFailed}
         <InlineError message="The commentary list could not be read." detail={catalogFailed} />
     {:else if catalog === null}
@@ -125,7 +133,8 @@
 </div>
 
 <style>
-    .commentary-panel { padding: var(--space-3) var(--space-4) var(--space-6); }
+    /* The rail body clips its content, so each panel scrolls itself */
+    .commentary-panel { height: 100%; overflow-y: auto; box-sizing: border-box; padding: var(--space-3) var(--space-4) var(--space-6); }
     .resource h3 { margin: 0; font-size: var(--font-size-base, 1rem); font-weight: 600; }
     .byline, .note { margin: var(--space-1) 0 0; font-size: 0.75rem; color: var(--color-text-secondary); }
     .provenance-note { margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border-left: 2px solid var(--color-border); }
