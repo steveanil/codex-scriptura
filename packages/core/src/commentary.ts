@@ -44,10 +44,12 @@ const LINK_HREF = /^https?:\/\/[^\s)]+$/i;
 
 /** Index of `delim` at or after `from`, skipping escaped characters; -1 when absent. A lone `*` never matches half of a `**`. */
 function findClose(s: string, from: number, delim: '*' | '**'): number {
+    let escaped = -1;
     for (let i = from; i < s.length; i++) {
-        if (s[i] === '\\') { i++; continue; }
+        if (s[i] === '\\') { escaped = ++i; continue; }
         if (!s.startsWith(delim, i)) continue;
-        if (delim === '*' && (s[i + 1] === '*' || s[i - 1] === '*')) continue;
+        // An escaped asterisk before the marker is text, not the first half of a "**" (issue #500)
+        if (delim === '*' && (s[i + 1] === '*' || (s[i - 1] === '*' && escaped !== i - 1))) continue;
         // "***" closes an inner *em* first, then the **strong** around it
         if (delim === '**' && s[i + 2] === '*') return i + 1;
         return i;

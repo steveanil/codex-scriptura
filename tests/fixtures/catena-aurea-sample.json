@@ -1,0 +1,390 @@
+{
+  "resource": "catena-aurea",
+  "about": "Whole blocks copied unchanged from the accepted Catena Aurea corpus, with the excerpt record each carries there. tag and runs say how each block must reach the reader; they were derived from the shape the importer writes, not from the parser. Used by CommentaryContent.dom.test.ts and golden-commentary.test.ts.",
+  "corpus": {
+    "sha256": "20ff7a4c64e4ca77b0ec118ecfb86ee80fcf175d7c123b9158d1a02c47845f1e",
+    "entries": 822
+  },
+  "samples": [
+    {
+      "entry": "catena-matt-1-1",
+      "why": "an escaped asterisk straight after a citation closes",
+      "startRef": "Matt.1.1",
+      "endRef": "Matt.1.1",
+      "heading": "Matthew 1:1",
+      "source": { "item": "catenaaureacomme00thomuoft", "leafStart": 32, "leafEnd": 40, "pageStart": "9", "pageEnd": "17" },
+      "blocks": [
+        {
+          "markdown": "**Jerome.** (*Ez.i. 5. Hier. Prolog. in Comm.*) \\* The face of a man' (in Ezekiel's vision) signifies Matthew, who accordingly opens his Gospel with the human genealogy of Christ.",
+          "tag": "p",
+          "runs": [
+            ["strong", "Jerome."],
+            ["text", " ("],
+            ["em", "Ez.i. 5. Hier. Prolog. in Comm."],
+            ["text", ") * The face of a man' (in Ezekiel's vision) signifies Matthew, who accordingly opens his Gospel with the human genealogy of Christ."]
+          ],
+          "record": { "key": "1s20hsuvg0e", "leaf": 32, "citation": "unverified" }
+        }
+      ]
+    },
+    {
+      "entry": "catena-matt-3-1-3",
+      "why": "a verse heading, and an excerpt with no citation",
+      "startRef": "Matt.3.1",
+      "endRef": "Matt.3.3",
+      "heading": "Matthew 3:1-3",
+      "source": { "item": "catenaaureacomme00thomuoft", "leafStart": 114, "leafEnd": 118, "pageStart": "91", "pageEnd": "95" },
+      "blocks": [
+        {
+          "markdown": "## Verse 1",
+          "tag": "h4",
+          "runs": [
+            ["text", "Verse 1"]
+          ]
+        },
+        {
+          "markdown": "**Remigius.** In these words we have not only time, place, and person, respecting St. John, but also his office and employment. First the time, generally; In those days.",
+          "tag": "p",
+          "runs": [
+            ["strong", "Remigius."],
+            ["text", " In these words we have not only time, place, and person, respecting St. John, but also his office and employment. First the time, generally; In those days."]
+          ],
+          "record": { "key": "1ri45jqfw96", "leaf": 114 }
+        }
+      ]
+    },
+    {
+      "entry": "catena-matt-6-25",
+      "why": "the lemma, and a citation that ends on an escaped asterisk (issue #500)",
+      "startRef": "Matt.6.25",
+      "endRef": "Matt.6.25",
+      "heading": "Matthew 6:25",
+      "source": { "item": "catenaaureacomme00thomuoft", "leafStart": 271, "leafEnd": 274, "pageStart": "248", "pageEnd": "251" },
+      "blocks": [
+        {
+          "markdown": "> Therefore I say unto you, Take no thought for your life, what ye shall eat, or what ye shall drink; nor yet for your body, what ye shall put on. Is not the life more than meat, and the body than raiment?",
+          "tag": "blockquote",
+          "runs": [
+            ["text", "Therefore I say unto you, Take no thought for your life, what ye shall eat, or what ye shall drink; nor yet for your body, what ye shall put on. Is not the life more than meat, and the body than raiment?"]
+          ]
+        },
+        {
+          "markdown": "**Augustine.** (*Aug. Mont. ii. 15. 4ox\\**) The Lord had taught above, that whoso desires to love God, and to take heed not to offend, should not think that he can serve two masters; lest though perhaps he may not look for superfluities, yet his heart may become double for the sake of very necessaries, and his thoughts bent to obtain them. Therefore I say unto you, Be not ye careful for your 1 life what ye shall eat, or for your body what ye shall put on.",
+          "tag": "p",
+          "runs": [
+            ["strong", "Augustine."],
+            ["text", " ("],
+            ["em", "Aug. Mont. ii. 15. 4ox*"],
+            ["text", ") The Lord had taught above, that whoso desires to love God, and to take heed not to offend, should not think that he can serve two masters; lest though perhaps he may not look for superfluities, yet his heart may become double for the sake of very necessaries, and his thoughts bent to obtain them. Therefore I say unto you, Be not ye careful for your 1 life what ye shall eat, or for your body what ye shall put on."]
+          ],
+          "record": { "key": "16lrst3rjyr", "leaf": 271, "citation": "unverified" }
+        }
+      ]
+    },
+    {
+      "entry": "catena-matt-13-36-43",
+      "why": "a citation that is one escaped \">\"",
+      "startRef": "Matt.13.36",
+      "endRef": "Matt.13.43",
+      "heading": "Matthew 13:36-43",
+      "source": { "item": "a6788682p201thomuoft", "leafStart": 115, "leafEnd": 118, "pageStart": "508", "pageEnd": "511" },
+      "blocks": [
+        {
+          "markdown": "**Chrysostom.** (*\\>*) Before, though desirous to learn, they had feared to ask; but now they ask freely and confidently because they had heard, To you it is given to know the mystery of the kingdom of heaven; and therefore they ask when alone, not envying the multitude to whom it was not so given. They pass over the parables of the leaven and the mustard-seed as plain; and ask concerning the parable of the tares, which has some agreement with the foregoing parable concerning the seed, and shews somewhat more than that. And accordingly the Lord expounds it to them, as it follows, He answered and said unto them, He that sows the good seed is the Son of man.",
+          "tag": "p",
+          "runs": [
+            ["strong", "Chrysostom."],
+            ["text", " ("],
+            ["em", ">"],
+            ["text", ") Before, though desirous to learn, they had feared to ask; but now they ask freely and confidently because they had heard, To you it is given to know the mystery of the kingdom of heaven; and therefore they ask when alone, not envying the multitude to whom it was not so given. They pass over the parables of the leaven and the mustard-seed as plain; and ask concerning the parable of the tares, which has some agreement with the foregoing parable concerning the seed, and shews somewhat more than that. And accordingly the Lord expounds it to them, as it follows, He answered and said unto them, He that sows the good seed is the Son of man."]
+          ],
+          "record": { "key": "mvow4bz2z3", "leaf": 116, "citation": "unverified" }
+        }
+      ]
+    },
+    {
+      "entry": "catena-matt-22-1-14",
+      "why": "an escaped bracket closing the excerpt",
+      "startRef": "Matt.22.1",
+      "endRef": "Matt.22.14",
+      "heading": "Matthew 22:1-14",
+      "source": { "item": "catenaaureacomme01thomuoft", "leafStart": 9, "leafEnd": 19, "pageEnd": "748" },
+      "blocks": [
+        {
+          "markdown": "**Origen.** Or, by the marriage of Bridegroom with Bride, that is, of Christ with the soul, understand the Assumption of the Word, the produce whereof is good works. \\]",
+          "tag": "p",
+          "runs": [
+            ["strong", "Origen."],
+            ["text", " Or, by the marriage of Bridegroom with Bride, that is, of Christ with the soul, understand the Assumption of the Word, the produce whereof is good works. ]"]
+          ],
+          "record": { "key": "2834rh3ru0l", "leaf": 11 }
+        }
+      ]
+    },
+    {
+      "entry": "catena-matt-26-3-5",
+      "why": "two escaped asterisks inside a citation",
+      "startRef": "Matt.26.3",
+      "endRef": "Matt.26.5",
+      "heading": "Matthew 26:3-5",
+      "source": { "item": "catenaaureacomme01thomuoft", "leafStart": 145, "leafEnd": 147, "pageStart": "874", "pageEnd": "876" },
+      "blocks": [
+        {
+          "markdown": "**Remigius.** (*lrovs a\\*' \\*exugwv*) They are condemned both because they were gathered together, and because they were the Chief Priests; for the more the numbers, and the higher the rank and station of those who band together for any villany, the greater the enormity of what they do, and the heavier the punishment stored up for them. To shew the Lord's innocence and openness, the Evangelist adds, that they might take Jesus by subtilty, and kill him.",
+          "tag": "p",
+          "runs": [
+            ["strong", "Remigius."],
+            ["text", " ("],
+            ["em", "lrovs a*' *exugwv"],
+            ["text", ") They are condemned both because they were gathered together, and because they were the Chief Priests; for the more the numbers, and the higher the rank and station of those who band together for any villany, the greater the enormity of what they do, and the heavier the punishment stored up for them. To shew the Lord's innocence and openness, the Evangelist adds, that they might take Jesus by subtilty, and kill him."]
+          ],
+          "record": { "key": "10s8p3cxf8k", "leaf": 146, "citation": "unverified" }
+        }
+      ]
+    },
+    {
+      "entry": "catena-matt-26-14-16",
+      "why": "a citation checked against the page by an AI reading, with no date on record",
+      "startRef": "Matt.26.14",
+      "endRef": "Matt.26.16",
+      "heading": "Matthew 26:14-16",
+      "source": { "item": "catenaaureacomme01thomuoft", "leafStart": 154, "leafEnd": 156, "pageStart": "883", "pageEnd": "885" },
+      "blocks": [
+        {
+          "markdown": "**Gloss.** (*Gloss. non occ.*) He adds I his distinctive appellation, Scarioth, for there was another Judas.",
+          "tag": "p",
+          "runs": [
+            ["strong", "Gloss."],
+            ["text", " ("],
+            ["em", "Gloss. non occ."],
+            ["text", ") He adds I his distinctive appellation, Scarioth, for there was another Judas."]
+          ],
+          "record": { "key": "f1vwys0z7b", "leaf": 154, "citation": "checked", "reviewer": "ai" }
+        }
+      ]
+    },
+    {
+      "entry": "catena-matt-26-17-19",
+      "why": "an escaped asterisk opening a word",
+      "startRef": "Matt.26.17",
+      "endRef": "Matt.26.19",
+      "heading": "Matthew 26:17-19",
+      "source": { "item": "catenaaureacomme01thomuoft", "leafStart": 156, "leafEnd": 158, "pageStart": "885", "pageEnd": "887" },
+      "blocks": [
+        {
+          "markdown": "**Jerome.** In this also the New Scripture observes the practice of the Old, in which we frequently read, ^He said unto him,’ and \\*In this or that place,’ without any name of person or place.",
+          "tag": "p",
+          "runs": [
+            ["strong", "Jerome."],
+            ["text", " In this also the New Scripture observes the practice of the Old, in which we frequently read, ^He said unto him,’ and *In this or that place,’ without any name of person or place."]
+          ],
+          "record": { "key": "1z88lalr102", "leaf": 157 }
+        }
+      ]
+    },
+    {
+      "entry": "catena-mark-13-28-31",
+      "why": "a plain cited excerpt",
+      "startRef": "Mark.13.28",
+      "endRef": "Mark.13.31",
+      "heading": "Mark 13:28-31",
+      "source": { "item": "catenaaureacomme02thomuoft", "leafStart": 278, "leafEnd": 280, "pageStart": "267", "pageEnd": "269" },
+      "blocks": [
+        {
+          "markdown": "**Bede.** (*Bede ubi sup.*) By generation He either means the whole race of mankind, or specially the Jews.",
+          "tag": "p",
+          "runs": [
+            ["strong", "Bede."],
+            ["text", " ("],
+            ["em", "Bede ubi sup."],
+            ["text", ") By generation He either means the whole race of mankind, or specially the Jews."]
+          ],
+          "record": { "key": "20k17gy0sn7", "leaf": 279, "citation": "unverified" }
+        }
+      ]
+    },
+    {
+      "entry": "catena-mark-14-3-9",
+      "why": "an unresolved citation with its open question",
+      "startRef": "Mark.14.3",
+      "endRef": "Mark.14.9",
+      "heading": "Mark 14:3-9",
+      "source": { "item": "catenaaureacomme02thomuoft", "leafStart": 285, "leafEnd": 290, "pageStart": "274", "pageEnd": "279" },
+      "blocks": [
+        {
+          "markdown": "**Theophylact.** (*Matt. 26, 2.*) Or as is said in Greek, of pistic nard, that is, faithful, because the ointment of the nard was made faithfully and without counterfeit.",
+          "tag": "p",
+          "runs": [
+            ["strong", "Theophylact."],
+            ["text", " ("],
+            ["em", "Matt. 26, 2."],
+            ["text", ") Or as is said in Greek, of pistic nard, that is, faithful, because the ointment of the nard was made faithfully and without counterfeit."]
+          ],
+          "record": { "key": "1j6pgx5qwse", "leaf": 287, "question": "Does the margin reference 'Matt. 26, 2.' belong to this Theophylact excerpt, beside whose end it stands, or to the Augustine excerpt that opens on the next line with Matthew's two days?", "issue": 430, "citation": "unresolved" }
+        }
+      ]
+    },
+    {
+      "entry": "catena-mark-15-38-41",
+      "why": "a plain excerpt with no citation",
+      "startRef": "Mark.15.38",
+      "endRef": "Mark.15.41",
+      "heading": "Mark 15:38-41",
+      "source": { "item": "catenaaureacomme02thomuoft", "leafStart": 337, "leafEnd": 339, "pageStart": "326", "pageEnd": "328" },
+      "blocks": [
+        {
+          "markdown": "**Pseudo-Jerome.** The veil of the temple is rent, that is, the heaven is opened.",
+          "tag": "p",
+          "runs": [
+            ["strong", "Pseudo-Jerome."],
+            ["text", " The veil of the temple is rent, that is, the heaven is opened."]
+          ],
+          "record": { "key": "vi9e3pot4o", "leaf": 338 }
+        }
+      ]
+    },
+    {
+      "entry": "catena-luke-1-30-33",
+      "why": "a plain excerpt with no citation",
+      "startRef": "Luke.1.30",
+      "endRef": "Luke.1.33",
+      "heading": "Luke 1:30-33",
+      "source": { "item": "a6788682p103thomuoft", "leafStart": 47, "leafEnd": 50, "pageStart": "28", "pageEnd": "31" },
+      "blocks": [
+        {
+          "markdown": "**Bede.** Jesus is interpreted Saviour, or Healing.",
+          "tag": "p",
+          "runs": [
+            ["strong", "Bede."],
+            ["text", " Jesus is interpreted Saviour, or Healing."]
+          ],
+          "record": { "key": "bb7b772z4m", "leaf": 48 }
+        }
+      ]
+    },
+    {
+      "entry": "catena-luke-2-13-14",
+      "why": "a plain cited excerpt",
+      "startRef": "Luke.2.13",
+      "endRef": "Luke.2.14",
+      "heading": "Luke 2:13-14",
+      "source": { "item": "a6788682p103thomuoft", "leafStart": 90, "leafEnd": 92, "pageStart": "71", "pageEnd": "73" },
+      "blocks": [
+        {
+          "markdown": "**Augustine.** (*Aug. 13.de Trin.*) For righteousness belongs to good will.",
+          "tag": "p",
+          "runs": [
+            ["strong", "Augustine."],
+            ["text", " ("],
+            ["em", "Aug. 13.de Trin."],
+            ["text", ") For righteousness belongs to good will."]
+          ],
+          "record": { "key": "bebs82e3gk", "leaf": 91, "citation": "unverified" }
+        }
+      ]
+    },
+    {
+      "entry": "catena-john-1-3",
+      "why": "escaped brackets in the running text",
+      "startRef": "John.1.3",
+      "endRef": "John.1.3",
+      "heading": "John 1:3",
+      "source": { "item": "catenaaureacomme04thomuoft", "leafStart": 18, "leafEnd": 22, "pageStart": "11", "pageEnd": "15" },
+      "blocks": [
+        {
+          "markdown": "**Hilary.** (*Hilar. i. ii.de c.17.*) Or thus: \\[It is said\\], the Word indeed was in the beginning, but it may be that He was not before the beginning. But what saith he; All things were made by him. He is infinite by Whom every thing, which is, was made: and since all things were made by Him, time is likewise°. C",
+          "tag": "p",
+          "runs": [
+            ["strong", "Hilary."],
+            ["text", " ("],
+            ["em", "Hilar. i. ii.de c.17."],
+            ["text", ") Or thus: [It is said], the Word indeed was in the beginning, but it may be that He was not before the beginning. But what saith he; All things were made by him. He is infinite by Whom every thing, which is, was made: and since all things were made by Him, time is likewise°. C"]
+          ],
+          "record": { "key": "22bwu5rprao", "leaf": 18, "citation": "unverified" }
+        }
+      ]
+    },
+    {
+      "entry": "catena-john-1-19-23",
+      "why": "escaped brackets inside a citation",
+      "startRef": "John.1.19",
+      "endRef": "John.1.23",
+      "heading": "John 1:19-23",
+      "source": { "item": "catenaaureacomme04thomuoft", "leafStart": 51, "leafEnd": 57, "pageStart": "44", "pageEnd": "50" },
+      "blocks": [
+        {
+          "markdown": "**Chrysostom.** (*Chrys. 20. in Joan. Hom. xvi. \\[xv.\\] Aug.Tr. 4..3. injoh. Orig. tom. vi. c.6.*) Such confidence had they in John, that they were ready to believe him on his own words: witness how it is said, To ask him, Who art thou?",
+          "tag": "p",
+          "runs": [
+            ["strong", "Chrysostom."],
+            ["text", " ("],
+            ["em", "Chrys. 20. in Joan. Hom. xvi. [xv.] Aug.Tr. 4..3. injoh. Orig. tom. vi. c.6."],
+            ["text", ") Such confidence had they in John, that they were ready to believe him on his own words: witness how it is said, To ask him, Who art thou?"]
+          ],
+          "record": { "key": "24i6653iv36", "leaf": 52, "citation": "unverified" }
+        }
+      ]
+    },
+    {
+      "entry": "catena-john-9-18-23",
+      "why": "a citation checked against the page by an AI reading, dated",
+      "startRef": "John.9.18",
+      "endRef": "John.9.23",
+      "heading": "John 9:18-23",
+      "source": { "item": "catenaaureacomme04thomuoft", "leafStart": 341, "leafEnd": 342, "pageStart": "334", "pageEnd": "335" },
+      "blocks": [
+        {
+          "markdown": "**Augustine.** (*Aug. Tr. xliv. s. 10.*) i.e. had been blind, and now saw.",
+          "tag": "p",
+          "runs": [
+            ["strong", "Augustine."],
+            ["text", " ("],
+            ["em", "Aug. Tr. xliv. s. 10."],
+            ["text", ") i.e. had been blind, and now saw."]
+          ],
+          "record": { "key": "1t9diflbwl7", "leaf": 341, "citation": "checked", "reviewed": "2026-11-14", "reviewer": "ai" }
+        }
+      ]
+    },
+    {
+      "entry": "catena-john-10-22-30",
+      "why": "an escaped asterisk after a word",
+      "startRef": "John.10.22",
+      "endRef": "John.10.30",
+      "heading": "John 10:22-30",
+      "source": { "item": "catenaaureacomme04thomuoft", "leafStart": 364, "leafEnd": 368, "pageStart": "357", "pageEnd": "361" },
+      "blocks": [
+        {
+          "markdown": "**Alcuin.** They accuse Him of keeping their minds in suspense and uncertainty, who had come to save their souls\\*.",
+          "tag": "p",
+          "runs": [
+            ["strong", "Alcuin."],
+            ["text", " They accuse Him of keeping their minds in suspense and uncertainty, who had come to save their souls*."]
+          ],
+          "record": { "key": "1tqu1bb5sph", "leaf": 366 }
+        }
+      ]
+    },
+    {
+      "entry": "catena-john-17-9-13",
+      "why": "a citation that ends on an escaped asterisk (issue #500)",
+      "startRef": "John.17.9",
+      "endRef": "John.17.13",
+      "heading": "John 17:9-13",
+      "source": { "item": "a6788682p204thomuoft", "leafStart": 173, "leafEnd": 177, "pageStart": "530", "pageEnd": "534" },
+      "blocks": [
+        {
+          "markdown": "**Chrysostom.** (*Chrys. Hom. lxxxi.1. &gx\\**) He often repeats, Thou hast given Me, to impress on them that it was all according to the Father's will, and that He did not come to rob another, but to take unto Him His own. Then to shew them that this power + had not been lately received from the 1 Father,Headds, And all Mine are Thine,and Thine are Mine: as if to say, Let no one, hearing Me say, Them which Thou hast given Me, suppose that they are separated from the Father; for Mine are His: nor because I said, They are Thine, suppose that they are separate from Me: for whatever is His is Mine.",
+          "tag": "p",
+          "runs": [
+            ["strong", "Chrysostom."],
+            ["text", " ("],
+            ["em", "Chrys. Hom. lxxxi.1. &gx*"],
+            ["text", ") He often repeats, Thou hast given Me, to impress on them that it was all according to the Father's will, and that He did not come to rob another, but to take unto Him His own. Then to shew them that this power + had not been lately received from the 1 Father,Headds, And all Mine are Thine,and Thine are Mine: as if to say, Let no one, hearing Me say, Them which Thou hast given Me, suppose that they are separated from the Father; for Mine are His: nor because I said, They are Thine, suppose that they are separate from Me: for whatever is His is Mine."]
+          ],
+          "record": { "key": "1eyk9o4xkj4", "leaf": 174, "citation": "unverified" }
+        }
+      ]
+    }
+  ]
+}

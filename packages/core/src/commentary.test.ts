@@ -46,6 +46,32 @@ describe('Codex Commentary Markdown v1 (issue #83)', () => {
         expect(parseCommentaryMarkdown('\\*literal\\*')[0].children).toEqual([text('*literal*')]);
     });
 
+    it('closes emphasis that ends on an escaped asterisk (issue #500)', () => {
+        const em = (t: string): CommentaryInline => ({ type: 'em', children: [text(t)] });
+        // The escaped asterisk is text, so the marker after it is the closing one, not half of a "**"
+        expect(parseCommentaryMarkdown('a *b\\** c')[0].children).toEqual([text('a '), em('b*'), text(' c')]);
+        expect(parseCommentaryMarkdown('*\\**')[0].children).toEqual([em('*')]);
+        expect(parseCommentaryMarkdown('**a *b\\**** c')[0].children).toEqual([{ type: 'strong', children: [text('a '), em('b*')] }, text(' c')]);
+        // The two Catena citations that reached the reader wrapped in asterisks, as stored
+        expect(parseCommentaryMarkdown('**Augustine.** (*Aug. Mont. ii. 15. 4ox\\**) The Lord had taught above')[0].children).toEqual([
+            { type: 'strong', children: [text('Augustine.')] }, text(' ('), em('Aug. Mont. ii. 15. 4ox*'), text(') The Lord had taught above'),
+        ]);
+        expect(parseCommentaryMarkdown('**Chrysostom.** (*Chrys. Hom. lxxxi.1. &gx\\**) He often repeats')[0].children).toEqual([
+            { type: 'strong', children: [text('Chrysostom.')] }, text(' ('), em('Chrys. Hom. lxxxi.1. &gx*'), text(') He often repeats'),
+        ]);
+    });
+
+    it('keeps an escaped asterisk as text wherever it stands beside a marker', () => {
+        const em = (t: string): CommentaryInline => ({ type: 'em', children: [text(t)] });
+        expect(parseCommentaryMarkdown('a *b\\* c* d')[0].children).toEqual([text('a '), em('b* c'), text(' d')]);
+        expect(parseCommentaryMarkdown('\\**b*')[0].children).toEqual([text('*'), em('b')]);
+        expect(parseCommentaryMarkdown('*\\*b*')[0].children).toEqual([em('*b')]);
+        expect(parseCommentaryMarkdown('**b\\***')[0].children).toEqual([{ type: 'strong', children: [text('b*')] }]);
+        // An unescaped "**" is still never the end of a single "*"
+        expect(parseCommentaryMarkdown('a *b** c')[0].children).toEqual([text('a *b** c')]);
+        expect(parseCommentaryMarkdown('*b\\\\**')[0].children).toEqual([text('*b\\**')]);
+    });
+
     it('never treats raw HTML as markup', () => {
         const src = '<script>alert(1)</script> <img src=x onerror=alert(1)> <iframe></iframe> <b>bold</b> &amp;';
         const [p] = parseCommentaryMarkdown(src);

@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render } from '@testing-library/svelte';
-import { commentaryBlockKeys } from '@codex-scriptura/core';
+import { commentaryBlockKeys, type CommentaryExcerptMeta, type CommentarySourceLocator } from '@codex-scriptura/core';
 import CommentaryContent from './CommentaryContent.svelte';
 
 afterEach(cleanup);
@@ -82,5 +84,84 @@ describe('CommentaryContent excerpt provenance (issue #85)', () => {
         expect(container.querySelector('.excerpt-meta')).toBeNull();
         // And none at all without records: the plain renderer is unchanged
         expect(render(CommentaryContent, { content }).container.querySelector('.excerpt-meta')).toBeNull();
+    });
+});
+
+/**
+ * The golden test of issue #85: real text of the accepted Catena Aurea
+ * corpus, rendered, with no raw markup left as text. The sample holds every
+ * kind of escaped character the corpus has, in every position beside a
+ * marker, so an asterisk on show is checked against the stored text rather
+ * than forbidden. golden-commentary.test.ts keeps the sample tied to the
+ * corpus and runs the same check over every entry.
+ */
+describe('CommentaryContent on real Catena Aurea excerpts (issue #85)', () => {
+    type Run = [kind: string, text: string];
+    type Sample = { entry: string; source: CommentarySourceLocator; blocks: { markdown: string; tag: string; runs: Run[]; record?: CommentaryExcerptMeta }[] };
+    const { samples } = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../tests/fixtures/catena-aurea-sample.json'), 'utf8')) as { samples: Sample[] };
+    const count = (text: string, part: string) => text.split(part).length - 1;
+    /** The children of a rendered block as [kind, text] runs, without the comment anchors the framework leaves */
+    const runsOf = (el: Element): Run[] => {
+        const runs: Run[] = [];
+        for (const node of el.childNodes) {
+            if (node.nodeType === Node.ELEMENT_NODE) runs.push([(node as Element).tagName.toLowerCase(), node.textContent ?? '']);
+            else if (node.nodeType === Node.TEXT_NODE && node.textContent) {
+                const last = runs.at(-1);
+                if (last?.[0] === 'text') last[1] += node.textContent;
+                else runs.push(['text', node.textContent]);
+            }
+        }
+        return runs;
+    };
+    const renderSample = (s: Sample) => {
+        const { container } = render(CommentaryContent, { content: s.blocks.map((b) => b.markdown).join('\n\n'), excerpts: s.blocks.flatMap((b) => (b.record ? [b.record] : [])), source: s.source });
+        const children = [...container.querySelector('.commentary')!.children];
+        return { blocks: children.filter((el) => !el.classList.contains('excerpt-meta')), children };
+    };
+
+    it('covers the four Gospels, every kind of block and every citation status', () => {
+        expect([...new Set(samples.map((s) => s.entry.split('-')[1]))]).toEqual(['matt', 'mark', 'luke', 'john']);
+        const blocks = samples.flatMap((s) => s.blocks);
+        expect([...new Set(blocks.map((b) => b.tag))].sort()).toEqual(['blockquote', 'h4', 'p']);
+        expect([...new Set(blocks.map((b) => b.record?.citation ?? 'none'))].sort()).toEqual(['checked', 'none', 'unresolved', 'unverified']);
+        for (const escape of ['\\*', '\\[', '\\]', '\\>']) expect(blocks.some((b) => b.markdown.includes(escape)), escape).toBe(true);
+    });
+
+    it.each(samples.map((s) => [s.entry, s] as const))('%s renders as its golden reading, with no markup left as text', (_entry, s) => {
+        const { blocks } = renderSample(s);
+        expect(blocks.map((el) => ({ tag: el.tagName.toLowerCase(), runs: runsOf(el) }))).toEqual(s.blocks.map((b) => ({ tag: b.tag, runs: b.runs })));
+        s.blocks.forEach((b, i) => {
+            // Markers never reach the reader and escaped characters always do: what shows of each is what the stored text escaped
+            for (const c of ['*', '[', ']']) expect(count(blocks[i].textContent ?? '', c), `block ${i + 1}: "${c}" on show`).toBe(count(b.markdown, `\\${c}`));
+        });
+    });
+
+    it('sets the two citations of issue #500 in italics, the asterisk the OCR read still on show', () => {
+        const cited = (entry: string) => renderSample(samples.find((s) => s.entry === entry)!).blocks.flatMap((el) => [...el.querySelectorAll('em')].map((em) => [em.textContent, el.textContent!.slice(0, 44)]));
+        expect(cited('catena-matt-6-25')).toEqual([['Aug. Mont. ii. 15. 4ox*', 'Augustine. (Aug. Mont. ii. 15. 4ox*) The Lor']]);
+        expect(cited('catena-john-17-9-13')).toEqual([['Chrys. Hom. lxxxi.1. &gx*', 'Chrysostom. (Chrys. Hom. lxxxi.1. &gx*) He o']]);
+    });
+
+    it('puts each real excerpt record under its own block, with its status and its scanned page', () => {
+        for (const s of samples) {
+            const { children } = renderSample(s);
+            let at = 0;
+            for (const b of s.blocks) {
+                at++;
+                if (!b.record) continue;
+                const meta = children[at++];
+                expect(meta.classList.contains('excerpt-meta'), `${s.entry}: a status line follows the block`).toBe(true);
+                expect(meta.getAttribute('data-citation')).toBe(b.record.citation ?? 'none');
+                expect(meta.querySelector('.page-link')?.getAttribute('href')).toBe(`https://archive.org/details/${s.source.item}/page/n${b.record.leaf}`);
+            }
+            expect(children).toHaveLength(at);
+            cleanup();
+        }
+        const status = (entry: string) => renderSample(samples.find((s) => s.entry === entry)!).children.find((el) => el.classList.contains('excerpt-meta'))!.textContent!.replace(/\s+/g, ' ').trim();
+        // An AI reading says so, dated when its date is on record and undated when it is not
+        expect(status('catena-john-9-18-23')).toBe('Citation checked against the page (by an AI reading, not yet read by a person, 2026-11-14) Scanned page');
+        expect(status('catena-matt-26-14-16')).toBe('Citation checked against the page (by an AI reading, not yet read by a person) Scanned page');
+        expect(status('catena-mark-14-3-9')).toMatch(/^Citation unresolved Scanned page Open question \(#430\): Does the margin reference/);
+        expect(status('catena-matt-6-25')).toBe('Citation unverified (OCR reading) Scanned page');
     });
 });
