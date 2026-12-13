@@ -213,18 +213,19 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
         precedence: { text: 1 },
         checksum: 'eng-dby.usfx.xml',
     },
-    // Catena Aurea (issue #85): the 1841 Oxford edition of Newman's translation,
-    // one source per scanned part so each carries its own checksum. The
+    // Catena Aurea (issue #85): the Oxford edition of Newman's translation, 1841 to 1845,
+    // one source per scanned part so each carries its own checksum and the year on its
+    // own title page (each read from the page image). The ids keep the edition's first year. The
     // Dominican House of Studies transcription is consulted only to find OCR
     // errors; every correction is entered from the page image.
-    'catena-1841-matt-1': catenaScan('catena-1841-matt-1', 'catenaaureacomme00thomuoft', 'vol. I part 1, St. Matthew i-x'),
-    'catena-1841-matt-2': catenaScan('catena-1841-matt-2', 'a6788682p201thomuoft', 'vol. I part 2, St. Matthew xi-xxi'),
-    'catena-1841-matt-3': catenaScan('catena-1841-matt-3', 'catenaaureacomme01thomuoft', 'vol. I part 3, St. Matthew xxii-xxviii'),
-    'catena-1841-mark': catenaScan('catena-1841-mark', 'catenaaureacomme02thomuoft', 'vol. II, St. Mark'),
-    'catena-1841-luke-1': catenaScan('catena-1841-luke-1', 'a6788682p103thomuoft', 'vol. III part 1, St. Luke i-x'),
-    'catena-1841-luke-2': catenaScan('catena-1841-luke-2', 'p2catenaaureacom03thomuoft', 'vol. III part 2, St. Luke xi-xxiv'),
-    'catena-1841-john-1': catenaScan('catena-1841-john-1', 'catenaaureacomme04thomuoft', 'vol. IV part 1, St. John i-x'),
-    'catena-1841-john-2': catenaScan('catena-1841-john-2', 'a6788682p204thomuoft', 'vol. IV part 2, St. John xi-xxi'),
+    'catena-1841-matt-1': catenaScan('catena-1841-matt-1', 'catenaaureacomme00thomuoft', 'vol. I part 1, St. Matthew i-x', 1841),
+    'catena-1841-matt-2': catenaScan('catena-1841-matt-2', 'a6788682p201thomuoft', 'vol. I part 2, St. Matthew xi-xxi', 1841),
+    'catena-1841-matt-3': catenaScan('catena-1841-matt-3', 'catenaaureacomme01thomuoft', 'vol. I part 3, St. Matthew xxii-xxviii', 1842),
+    'catena-1841-mark': catenaScan('catena-1841-mark', 'catenaaureacomme02thomuoft', 'vol. II, St. Mark', 1842),
+    'catena-1841-luke-1': catenaScan('catena-1841-luke-1', 'a6788682p103thomuoft', 'vol. III part 1, St. Luke i-x', 1843),
+    'catena-1841-luke-2': catenaScan('catena-1841-luke-2', 'p2catenaaureacom03thomuoft', 'vol. III part 2, St. Luke xi-xxiv', 1843),
+    'catena-1841-john-1': catenaScan('catena-1841-john-1', 'catenaaureacomme04thomuoft', 'vol. IV part 1, St. John i-x', 1845),
+    'catena-1841-john-2': catenaScan('catena-1841-john-2', 'a6788682p204thomuoft', 'vol. IV part 2, St. John xi-xxi', 1845),
     naves: {
         id: 'naves',
         name: "Nave's Topical Bible (CrossWire SWORD module)",
@@ -267,13 +268,13 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 };
 
 /**
- * One scanned part of the 1841 edition, digitised by the University of Toronto and hosted by the Internet
+ * One scanned part of the 1841 to 1845 edition, digitised by the University of Toronto and hosted by the Internet
  * Archive (issue #85). The pipeline OCRs the page images of every part itself; the descriptor says so.
  */
-function catenaScan(id: string, item: string, part: string): SourceDataset {
+function catenaScan(id: string, item: string, part: string, year: number): SourceDataset {
     return {
         id,
-        name: `Catena Aurea, Oxford 1841 (${part})`,
+        name: `Catena Aurea, Oxford ${year} (${part})`,
         license: 'public-domain',
         redistributable: true,
         url: `https://archive.org/details/${item}`,
@@ -282,7 +283,7 @@ function catenaScan(id: string, item: string, part: string): SourceDataset {
         checksum: `catena/source/${item}_jp2.zip`,
         acquisition: {
             basis: 'scan',
-            source: `Internet Archive item ${item}: scan of Catena Aurea, Oxford, J. H. Parker; J. G. F. and J. Rivington, London, 1841 (${part}), JP2 page images`,
+            source: `Internet Archive item ${item}: scan of Catena Aurea, Oxford, J. H. Parker; J. G. F. and J. Rivington, London, ${year} (${part}), JP2 page images`,
             method: 'local OCR of the checksum-accepted scan images with pinned RapidOCR and ONNX Runtime (packages/data-pipeline/ocr); scan-derived manual corrections',
             verificationSources: ['Dominican House of Studies transcription of the 1842 printing (isidore.co/aquinas/english/CA*.htm), consulted only to locate OCR errors'],
             thirdPartyTranscriptionReused: false,
