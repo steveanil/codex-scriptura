@@ -238,6 +238,9 @@
             const installed = new Set(availableTranslations.map((t) => t.id));
             const restorable = link.translations.filter((id) => installed.has(id));
             if (restorable.length > 0) selectedTranslations = restorable;
+        } else {
+            // No translations in the address means the default selection
+            selectedTranslations = [...defaultTranslations];
         }
         testamentFilter = link.testament;
         includeVariants = link.variants;

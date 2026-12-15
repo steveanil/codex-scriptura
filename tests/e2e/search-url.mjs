@@ -7,7 +7,7 @@
  * reopens the search, typing adds no history entries, and the older link
  * shapes (?q= alone, ?topic= alone) keep their meaning.
  */
-import { BASE, ensureServer, launch, makeChecker, openReader } from './harness.mjs';
+import { BASE, ensureServer, ensureTranslationInstalled, launch, makeChecker, openReader } from './harness.mjs';
 
 const server = await ensureServer();
 const { check, finish } = makeChecker();
@@ -21,6 +21,7 @@ watch(page);
 const activeMode = (p) => p.locator('#search-mode [role="radio"][aria-checked="true"]').textContent();
 const inputValue = (p) => p.inputValue('#search-input');
 const search = (p) => p.evaluate(() => location.search);
+const activePills = (p) => p.locator('.translation-pill.active').allTextContents().then((t) => t.map((s) => s.trim()).join(','));
 
 async function chooseMode(label) {
     await page.click(`#search-mode [role="radio"]:text-is("${label}")`);
@@ -38,6 +39,8 @@ async function followAndReturn(link) {
 let aborted = false;
 try {
     await openReader(page);
+    // A second translation, so the same-page Back scenario can change the selection
+    await ensureTranslationInstalled(page, 'WEB');
 
     // ── Typing adds no history entries ──
     await page.goto(`${BASE}/search`);
@@ -96,25 +99,29 @@ try {
     check('nav link, then a result and Back: address', navBack === '?q=love&mode=topics&topic=love', navBack);
 
     // ── Back and Forward between two searches on the same page ──
+    // The earlier search uses the default translation, the later one adds WEB
     await page.goto(`${BASE}/search`);
     await page.fill('#search-input', 'bread of life');
     await page.waitForFunction(() => location.search.includes('q=bread'), null, { timeout: 30000 });
     await page.locator('a[href="/search"]:visible').first().click();
     await page.waitForTimeout(1000);
+    await page.click('.translation-pill:text-is("WEB")');
     await page.fill('#search-input', 'kingdom of god');
-    await page.waitForFunction(() => location.search.includes('q=kingdom'), null, { timeout: 30000 });
+    await page.waitForFunction(() => location.search.includes('q=kingdom') && location.search.includes('translations='), null, { timeout: 30000 });
     await page.goBack();
     await page.waitForFunction(() => document.querySelector('#search-input')?.value === 'bread of life', null, { timeout: 10000 }).catch(() => {});
     const backSearch = await search(page);
     check('same-page Back: the screen shows the earlier search', await inputValue(page) === 'bread of life', await inputValue(page));
     check('same-page Back: the address agrees', backSearch === '?q=bread+of+life&mode=fulltext', backSearch);
+    check('same-page Back: only the default translation is selected', await activePills(page) === 'KJV', await activePills(page));
     await page.waitForSelector('.result-card', { timeout: 120000 }).catch(() => {});
     check('same-page Back: its results are on screen', await page.locator('.result-card').count() > 0);
     await page.goForward();
     await page.waitForFunction(() => document.querySelector('#search-input')?.value === 'kingdom of god', null, { timeout: 10000 }).catch(() => {});
     const fwdSearch = await search(page);
     check('same-page Forward: the screen shows the later search', await inputValue(page) === 'kingdom of god', await inputValue(page));
-    check('same-page Forward: the address agrees', fwdSearch === '?q=kingdom+of+god&mode=fulltext', fwdSearch);
+    check('same-page Forward: the address agrees', fwdSearch === '?q=kingdom+of+god&mode=fulltext&translations=KJV%2CWEB', fwdSearch);
+    check('same-page Forward: WEB is selected again', await activePills(page) === 'KJV,WEB', await activePills(page));
 
     // ── Full Text ──
     await page.goto(`${BASE}/search`);
