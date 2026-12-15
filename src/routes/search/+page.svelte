@@ -8,6 +8,7 @@
     import type { Translation, SavedSearch } from '@codex-scriptura/core';
     import type { Testament } from '$lib/search/fulltext';
     import { SearchIndexSet } from '$lib/search/index-set.svelte';
+    import { parseSearchUrl, searchHref, type SearchMode } from '$lib/search/urlState';
     import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
     import type { SegmentOption } from '$lib/components/ui/segmented';
     import FullTextResults from '$lib/components/search/FullTextResults.svelte';
@@ -23,7 +24,6 @@
     // ── Search mode ───────────────────────────────────────
     // The standalone Lexicon mode was folded into Word Study (issue #27):
     // mode=lexicon deep links and saved searches map to concordance.
-    type SearchMode = 'fulltext' | 'concordance' | 'topics' | 'annotations';
     let searchMode = $state<SearchMode>('fulltext');
     // Four modes today; at five the SegmentedControl becomes a dropdown on
     // its own (issue #252), so morphology (#32) and boolean search can join.
@@ -33,7 +33,6 @@
         { value: 'topics', label: 'Topics', title: 'Nave\'s topical index' },
         { value: 'annotations', label: 'Annotations', title: 'Your notes, highlights and theme tags' },
     ];
-    const isSearchMode = (m: string | null): m is SearchMode => MODE_OPTIONS.some((o) => o.value === m);
     const TESTAMENT_OPTIONS: SegmentOption<Testament>[] = [
         { value: 'all', label: 'All' }, { value: 'OT', label: 'OT', title: 'Old Testament' }, { value: 'NT', label: 'NT', title: 'New Testament' }, { value: 'AP', label: 'AP', title: 'Apocrypha' },
     ];
@@ -51,6 +50,9 @@
     let seq = $state(0);
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     let topics = $state<ReturnType<typeof TopicsResults>>();
+    onDestroy(() => {
+        if (debounceTimer) clearTimeout(debounceTimer);
+    });
 
     // ── Indexes ───────────────────────────────────────────
     // Full Text reads them; the pills and the placeholder show their state.
@@ -164,12 +166,15 @@
     // A topic deep link that arrives before the topical index is installed
     // (first run, or the index mid-refresh) finds nothing at mount. It is
     // kept and opened when the index lands, not dropped (issue #457).
-    let pendingTopic = $state<string | null>(null);
+    // `query` is the query the link carried, empty for a bare ?topic= link.
+    let pendingTopic = $state<{ id: string; query: string } | null>(null);
+    let openTopicId = $state<string | null>(null);
 
-    async function openTopic(id: string): Promise<boolean> {
+    /** Opens a topic; a bare ?topic= link has no query, so it takes the topic's name. */
+    async function openTopic(id: string, queryFromName: boolean): Promise<boolean> {
         const topic = await getTopicById(id);
         if (!topic) return false;
-        query = topic.name;
+        if (queryFromName) query = topic.name;
         runSearch();
         await tick();
         topics?.showTopic(topic);
@@ -177,13 +182,38 @@
     }
 
     $effect(() => {
-        const id = pendingTopic;
-        if (!id || !datasetStatus.isInstalled('naves-topics')) return;
+        const pending = pendingTopic;
+        if (!pending || !datasetStatus.isInstalled('naves-topics')) return;
         untrack(() => {
             pendingTopic = null;
             // The index can land long after mount; by then the user may have
             // typed or moved to another mode, and the link must not replace that
-            if (searchMode === 'topics' && !query.trim()) void openTopic(id);
+            if (searchMode === 'topics' && query.trim() === pending.query) void openTopic(pending.id, !pending.query);
+        });
+    });
+
+    // ── The address (issue #513) ──────────────────────────
+    // Mirrored when a search is dispatched (`seq`) or a discrete piece of
+    // state changes, never per keystroke: browsers rate-limit replaceState.
+    // SvelteKit's own replaceState is shallow routing and Back would land on
+    // the URL the page loaded with, so this uses the history API directly,
+    // as the reader does, keeping SvelteKit's entry in history.state.
+    let urlReady = $state(false);
+    let defaultTranslations: string[] = ['KJV'];
+    $effect(() => {
+        void seq;
+        const mode = searchMode;
+        const testament = testamentFilter;
+        const translations = [...selectedTranslations];
+        const variants = includeVariants;
+        const topicId = openTopicId;
+        const pending = pendingTopic;
+        if (!urlReady) return;
+        untrack(() => {
+            // A topic still waiting for the index stays in the address until the user types
+            const topic = topicId ?? (pending && query.trim() === pending.query ? pending.id : null);
+            const href = searchHref({ query, mode, topic, testament, translations, variants }, { translations: defaultTranslations });
+            if (href !== location.pathname + location.search) history.replaceState(history.state, '', href);
         });
     });
 
@@ -195,33 +225,31 @@
         // Default selection: KJV when installed, else the first installed.
         const defaultId = resolveActiveTranslation(undefined, availableTranslations.map((t) => t.id)).id;
         if (defaultId) selectedTranslations = [defaultId];
-        translationsLoaded = true;
+        defaultTranslations = [...selectedTranslations];
 
-        // Deep link: /search?q=word[&mode=fulltext|concordance|topics|annotations].
-        // The reader's dictionary card links here; single words from that
-        // entry point default to Word Study (an exhaustive concordance is
-        // what "search this word in the Bible" means), phrases to Full Text.
-        // mode=lexicon predates the fold into Word Study (issue #27).
-        const q = page.url.searchParams.get('q')?.trim();
-        const topicParam = page.url.searchParams.get('topic')?.trim();
-        if (topicParam) {
-            // /search?topic=forgiveness deep-links straight into a topic
-            searchMode = 'topics';
-            if (!(await openTopic(topicParam))) pendingTopic = topicParam;
-        } else if (q) {
-            query = q;
-            const mode = page.url.searchParams.get('mode');
-            if (isSearchMode(mode)) {
-                searchMode = mode;
-            } else if (mode === 'lexicon' || !q.includes(' ')) {
-                searchMode = 'concordance';
-            }
-            runSearch();
-        } else if (page.url.searchParams.get('mode') === 'annotations') {
-            // The one mode with something to show for an empty query
-            searchMode = 'annotations';
-            runSearch();
+        // Deep link, a bookmark, or Back from a result: the search the
+        // address describes (see urlState.ts for the legacy link shapes).
+        const link = parseSearchUrl(page.url.searchParams);
+        if (link.translations) {
+            // As with a saved search: only what is still installed
+            const installed = new Set(availableTranslations.map((t) => t.id));
+            const restorable = link.translations.filter((id) => installed.has(id));
+            if (restorable.length > 0) selectedTranslations = restorable;
         }
+        translationsLoaded = true;
+        // A bare /search leaves alone whatever was typed while this loaded
+        if (page.url.search) {
+            testamentFilter = link.testament;
+            includeVariants = link.variants;
+            searchMode = link.mode;
+            query = link.query;
+            if (link.topic) {
+                if (!(await openTopic(link.topic, !link.query))) pendingTopic = { id: link.topic, query: link.query };
+            } else {
+                runSearch();
+            }
+        }
+        urlReady = true;
     });
 </script>
 
@@ -361,7 +389,7 @@
         <!-- Results: one component per mode, each owning its results -->
         <div class="search-results">
             {#if searchMode === 'topics'}
-                <TopicsResults bind:this={topics} {query} {seq} />
+                <TopicsResults bind:this={topics} {query} {seq} onTopicChange={(id) => (openTopicId = id)} />
             {:else if searchMode === 'annotations'}
                 <AnnotationResults {query} {seq} testament={testamentFilter} />
             {:else if searchMode === 'concordance'}

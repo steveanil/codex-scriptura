@@ -14,7 +14,7 @@
      * when a search should run; the topical index landing behind a live
      * reader (issue #244) re-runs it on its own.
      */
-    let { query, seq }: { query: string; seq: number } = $props();
+    let { query, seq, onTopicChange }: { query: string; seq: number; onTopicChange?: (id: string | null) => void } = $props();
 
     let results = $state<TopicSummary[]>([]);
     let selected = $state<Topic | null>(null);
@@ -37,6 +37,7 @@
 
     async function run() {
         selected = null;
+        onTopicChange?.(null);
         if (!query.trim()) {
             results = [];
             return;
@@ -51,11 +52,13 @@
 
     async function open(id: string) {
         selected = (await getTopicById(id)) ?? null;
+        onTopicChange?.(selected?.id ?? null);
     }
 
     /** Open a topic the route resolved itself (the ?topic= deep link). */
     export function showTopic(topic: Topic) {
         selected = topic;
+        onTopicChange?.(topic.id);
     }
 
     /** Reader link for a topic ref; ranges land on their first verse. */
@@ -74,7 +77,7 @@
     <DatasetGate datasets="naves-topics" label="topical index" skeleton="row" lines={5}>
         {#if selected}
             <div class="topic-detail">
-                <button class="topic-back" onclick={() => (selected = null)}>
+                <button class="topic-back" onclick={() => { selected = null; onTopicChange?.(null); }}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M19 12H5" /><path d="M12 19l-7-7 7-7" />
                     </svg>

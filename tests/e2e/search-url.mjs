@@ -1,0 +1,156 @@
+/**
+ * The search page keeps its state in the address (issue #513).
+ *
+ * Run with `pnpm test:e2e:search`. In each mode: search, follow a result
+ * into the reader, go Back, and the same query, mode, filters and open
+ * topic must be on screen with their results. Also: a copied search URL
+ * reopens the search, typing adds no history entries, and the older link
+ * shapes (?q= alone, ?topic= alone) keep their meaning.
+ */
+import { BASE, ensureServer, launch, makeChecker, openReader } from './harness.mjs';
+
+const server = await ensureServer();
+const { check, finish } = makeChecker();
+
+const ctx = await launch();
+const page = await ctx.newPage();
+const pageErrors = [];
+const watch = (p) => p.on('pageerror', (e) => pageErrors.push(String(e)));
+watch(page);
+
+const activeMode = (p) => p.locator('#search-mode [role="radio"][aria-checked="true"]').textContent();
+const inputValue = (p) => p.inputValue('#search-input');
+const search = (p) => p.evaluate(() => location.search);
+
+async function chooseMode(label) {
+    await page.click(`#search-mode [role="radio"]:text-is("${label}")`);
+}
+
+/** Follow a result link into the reader, then press Back. */
+async function followAndReturn(link) {
+    await link.click();
+    await page.waitForURL(/\/read\?/, { timeout: 60000 });
+    await page.waitForSelector('.reader-content', { timeout: 60000 });
+    await page.goBack();
+    await page.waitForURL(/\/search/, { timeout: 30000 });
+}
+
+let aborted = false;
+try {
+    await openReader(page);
+
+    // ── Typing adds no history entries ──
+    await page.goto(`${BASE}/search`);
+    await page.waitForSelector('#search-input');
+    const lengthBefore = await page.evaluate(() => history.length);
+    await page.click('#search-input');
+    await page.keyboard.type('lovingkind', { delay: 40 });
+    await page.waitForFunction(() => location.search.includes('q=lovingkind'), null, { timeout: 30000 });
+    const lengthAfter = await page.evaluate(() => history.length);
+    check('typing ten characters adds no history entries', lengthAfter === lengthBefore, `${lengthBefore} -> ${lengthAfter}`);
+
+    // ── Topics: an open topic survives Back ──
+    await page.goto(`${BASE}/search`);
+    await chooseMode('Topics');
+    await page.fill('#search-input', 'love');
+    // On a fresh profile the topical index may still be installing
+    const loveRow = page.locator('.topic-row:has(.topic-row-name:text-is("Love"))');
+    await loveRow.waitFor({ timeout: 200000 });
+    await loveRow.click();
+    await page.waitForSelector('.topic-detail .topic-name:text-is("Love")', { timeout: 10000 });
+    const topicUrl = page.url();
+    await followAndReturn(page.locator('.topic-ref').first());
+    await page.waitForSelector('.topic-detail .topic-name', { timeout: 30000 });
+    check('Topics: query restored after Back', await inputValue(page) === 'love', await inputValue(page));
+    check('Topics: mode restored after Back', await activeMode(page) === 'Topics', await activeMode(page));
+    check('Topics: the Love topic is open after Back', (await page.locator('.topic-detail .topic-name').textContent()) === 'Love');
+    check('Topics: its references are on screen', await page.locator('.topic-ref').count() > 0);
+    const topicSearch = await search(page);
+    check('Topics: the address carries q, mode and topic', topicSearch === '?q=love&mode=topics&topic=love', topicSearch);
+
+    // ── A copied link reopens the same screen ──
+    const fresh = await ctx.newPage();
+    watch(fresh);
+    await fresh.goto(topicUrl);
+    await fresh.waitForSelector('.topic-detail .topic-name', { timeout: 60000 });
+    check('copied link: query', await inputValue(fresh) === 'love', await inputValue(fresh));
+    check('copied link: mode', await activeMode(fresh) === 'Topics');
+    check('copied link: topic open', (await fresh.locator('.topic-detail .topic-name').textContent()) === 'Love');
+    check('copied link: references on screen', await fresh.locator('.topic-ref').count() > 0);
+    check('copied link: address left as it was', fresh.url() === topicUrl, fresh.url());
+    await fresh.close();
+
+    // ── Full Text ──
+    await page.goto(`${BASE}/search`);
+    await page.fill('#search-input', 'bread of life');
+    // The index builds on first use
+    await page.waitForSelector('.result-card', { timeout: 120000 });
+    await followAndReturn(page.locator('.result-card').first());
+    await page.waitForSelector('.result-card', { timeout: 120000 });
+    check('Full Text: query restored after Back', await inputValue(page) === 'bread of life', await inputValue(page));
+    check('Full Text: mode restored after Back', await activeMode(page) === 'Full Text', await activeMode(page));
+    check('Full Text: results on screen', await page.locator('.result-card').count() > 0);
+    const ftSearch = await search(page);
+    check('Full Text: the address matches', ftSearch === '?q=bread+of+life&mode=fulltext', ftSearch);
+
+    // ── Word Study ──
+    await page.goto(`${BASE}/search`);
+    await chooseMode('Word Study');
+    await page.fill('#search-input', 'love');
+    await page.locator('.lex-toggle').first().waitFor({ timeout: 60000 });
+    await page.locator('.lex-toggle').first().click();
+    await followAndReturn(page.locator('.result-card').first());
+    await page.locator('.lex-card').first().waitFor({ timeout: 60000 });
+    check('Word Study: query restored after Back', await inputValue(page) === 'love', await inputValue(page));
+    check('Word Study: mode restored after Back', await activeMode(page) === 'Word Study', await activeMode(page));
+    check('Word Study: results on screen', await page.locator('.lex-card').count() > 0);
+    const wsSearch = await search(page);
+    check('Word Study: the address matches', wsSearch === '?q=love&mode=concordance', wsSearch);
+
+    // ── Filters: testament and word variants ──
+    const unfiltered = await page.locator('.search-meta').textContent();
+    await page.click('[aria-label="Testament"] [role="radio"]:text-is("NT")');
+    await page.check('.variant-toggle input');
+    await page.waitForFunction(() => location.search.includes('variants=1'), null, { timeout: 30000 });
+    // The groups re-render when the filtered search lands; click after that
+    await page.waitForFunction(
+        (before) => { const t = document.querySelector('.search-meta')?.textContent; return !!t && t !== before && !t.includes('Searching'); },
+        unfiltered,
+        { timeout: 60000 },
+    );
+    await page.waitForTimeout(500);
+    await page.locator('.lex-toggle').first().click();
+    const firstNt = page.locator('.result-card').first();
+    await firstNt.waitFor({ timeout: 30000 });
+    await followAndReturn(firstNt);
+    await page.locator('.lex-card').first().waitFor({ timeout: 60000 });
+    const ntChecked = await page.locator('[aria-label="Testament"] [role="radio"]:text-is("NT")').getAttribute('aria-checked');
+    check('Filters: testament NT restored after Back', ntChecked === 'true', String(ntChecked));
+    check('Filters: word variants still ticked after Back', await page.isChecked('.variant-toggle input'));
+    check('Filters: query and mode restored', await inputValue(page) === 'love' && await activeMode(page) === 'Word Study');
+    const filterSearch = await search(page);
+    check('Filters: the address matches', filterSearch === '?q=love&mode=concordance&testament=NT&variants=1', filterSearch);
+
+    // ── Older link shapes ──
+    await page.goto(`${BASE}/search?q=grace`);
+    await page.locator('.lex-card').first().waitFor({ timeout: 60000 });
+    check('?q=grace opens Word Study', await activeMode(page) === 'Word Study', await activeMode(page));
+    check('?q=grace searches grace', await inputValue(page) === 'grace', await inputValue(page));
+
+    await page.goto(`${BASE}/search?topic=forgiveness`);
+    await page.waitForSelector('.topic-detail .topic-name', { timeout: 60000 });
+    const topicName = await page.locator('.topic-detail .topic-name').textContent();
+    check('?topic=forgiveness opens that topic', topicName === 'Forgiveness', topicName);
+    check('?topic=forgiveness is in Topics mode', await activeMode(page) === 'Topics');
+    check('?topic=forgiveness fills the query with the topic name', await inputValue(page) === 'Forgiveness', await inputValue(page));
+} catch (err) {
+    aborted = true;
+    console.log(`FAIL  suite aborted: ${err instanceof Error ? err.message : err}`);
+}
+
+check('no page errors', pageErrors.length === 0, pageErrors.join(' | ').slice(0, 300));
+
+await ctx.close();
+if (server) server.kill();
+if (aborted) process.exit(1);
+finish();
