@@ -35,7 +35,8 @@ export class PaneState {
     // Navigation hooks - set by the workspace. `onBeforeNavigate` fires
     // just before a navigation action mutates the location (and only when
     // it actually will); `onAfterNavigate` fires after the new chapter has
-    // loaded. `goTo(..., { silent: true })` fires neither.
+    // loaded, and not at all for a move a newer one overtook.
+    // `goTo(..., { silent: true })` fires neither.
     onBeforeNavigate: (() => void) | undefined;
     onAfterNavigate: (() => void) | undefined;
 
@@ -57,12 +58,10 @@ export class PaneState {
     rail = new StudyRailState();
     bookSelectorOpen = $state(false);
 
-    // Rapid navigation overlaps loads; only the newest may commit. The
-    // book/chapter lists have their own guard: they must describe the
-    // pane's current translation and book, never a slower query for an
-    // earlier one.
+    // Rapid navigation overlaps loads; only the newest may commit. One
+    // generation covers a whole move, list reads included, so a slower
+    // earlier move can never land over a later one.
     #chapterLoad = new LatestOnly();
-    #listLoad = new LatestOnly();
     #annotations = new BookAnnotations();
     #disposed = false;
 
@@ -82,8 +81,8 @@ export class PaneState {
 
     /** Load the book and chapter lists, then the chapter, for the current location. */
     async load(): Promise<void> {
-        await this.#loadNavigation();
-        await this.#loadChapter();
+        const { translation, book, chapter } = this;
+        await this.#moveTo(this.#beginMove(), translation, book, () => chapter);
     }
 
     /** Set the starting location and load it (workspace boot: restore, not navigation). */
@@ -94,30 +93,54 @@ export class PaneState {
         return this.load();
     }
 
-    async #loadNavigation(): Promise<void> {
-        const isCurrent = this.#listLoad.begin();
-        const { translation, book } = this;
-        const books = await getBookList(translation);
-        if (!isCurrent()) return;
-        this.availableBooks = books;
-        const chapters = await getChapterList(translation, book);
-        if (!isCurrent()) return;
-        this.availableChapters = chapters;
+    /**
+     * Start a move: from here until it commits, the pane shows its loading
+     * state rather than the old text under a half-changed location, and
+     * any move started earlier stops committing (issue #512).
+     */
+    #beginMove(): () => boolean {
+        this.loading = true;
+        return this.#chapterLoad.begin();
     }
 
-    async #loadChapter(): Promise<void> {
-        if (this.#disposed) return;
-        const isCurrent = this.#chapterLoad.begin();
+    /**
+     * Read the lists for the target, then switch translation, book, both
+     * lists and chapter in one step, so the heading, the title and the
+     * chapter strip flip together, and load the chapter. Resolves true
+     * when the chapter committed.
+     */
+    async #moveTo(
+        isCurrent: () => boolean,
+        translation: string,
+        book: string,
+        pickChapter: (chapters: number[]) => number,
+        knownBooks?: string[],
+    ): Promise<boolean> {
+        const [books, chapters] = await Promise.all([
+            knownBooks ?? getBookList(translation),
+            getChapterList(translation, book),
+        ]);
+        if (!isCurrent()) return false;
+        this.translation = translation;
+        this.book = book;
+        this.availableBooks = books;
+        this.availableChapters = chapters;
+        this.chapter = pickChapter(chapters);
+        return this.#loadChapter(isCurrent);
+    }
+
+    async #loadChapter(isCurrent: () => boolean): Promise<boolean> {
+        if (this.#disposed) return false;
         this.loading = true;
         this.selectedVerses = [];
         let loaded = await getChapter(this.translation, this.book, this.chapter);
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
 
         // Fall forward, then backward, to find a non-empty chapter
         if (loaded.length === 0) {
             for (const ch of chapterFallbackOrder(this.availableChapters, this.chapter)) {
                 const tryVs = await getChapter(this.translation, this.book, ch);
-                if (!isCurrent()) return;
+                if (!isCurrent()) return false;
                 if (tryVs.length > 0) {
                     this.chapter = ch;
                     loaded = tryVs;
@@ -130,9 +153,10 @@ export class PaneState {
         // The loading gate covers annotations too: resolves on the book's
         // first emission, at once when the book has not changed.
         await this.#annotations.follow(this.book);
-        if (!isCurrent()) return;
+        if (!isCurrent()) return false;
         this.loading = false;
         await this.refreshEnrichment();
+        return isCurrent();
     }
 
     /**
@@ -164,62 +188,53 @@ export class PaneState {
     async navigateToBook(bookId: string): Promise<void> {
         if (bookId === this.book) return;
         this.onBeforeNavigate?.();
-        this.book = bookId;
         this.bookSelectorOpen = false;
-        await this.#loadNavigation();
-        this.chapter = this.availableChapters[0] ?? 1;
-        await this.#loadChapter();
-        this.onAfterNavigate?.();
+        const isCurrent = this.#beginMove();
+        if (await this.#moveTo(isCurrent, this.translation, bookId, (chs) => chs[0] ?? 1)) {
+            this.onAfterNavigate?.();
+        }
     }
 
     async navigateToChapter(ch: number): Promise<void> {
         if (ch === this.chapter) return;
         this.onBeforeNavigate?.();
+        const isCurrent = this.#beginMove();
         this.chapter = ch;
-        await this.#loadChapter();
-        this.onAfterNavigate?.();
+        if (await this.#loadChapter(isCurrent)) this.onAfterNavigate?.();
     }
 
     async prevChapter(): Promise<void> {
         // Nearest earlier chapter rather than indexOf-1: the current chapter
         // may not exist in this translation's chapter list at all.
         const target = [...this.availableChapters].reverse().find((c) => c < this.chapter);
+        const bookIdx = this.availableBooks.indexOf(this.book);
+        if (target === undefined && bookIdx <= 0) return;
+        this.onBeforeNavigate?.();
+        const isCurrent = this.#beginMove();
+        let landed: boolean;
         if (target !== undefined) {
-            this.onBeforeNavigate?.();
             this.chapter = target;
+            landed = await this.#loadChapter(isCurrent);
         } else {
-            const bookIdx = this.availableBooks.indexOf(this.book);
-            if (bookIdx > 0) {
-                this.onBeforeNavigate?.();
-                this.book = this.availableBooks[bookIdx - 1];
-                await this.#loadNavigation();
-                this.chapter = this.availableChapters[this.availableChapters.length - 1] ?? 1;
-            } else {
-                return;
-            }
+            landed = await this.#moveTo(isCurrent, this.translation, this.availableBooks[bookIdx - 1], (chs) => chs[chs.length - 1] ?? 1);
         }
-        await this.#loadChapter();
-        this.onAfterNavigate?.();
+        if (landed) this.onAfterNavigate?.();
     }
 
     async nextChapter(): Promise<void> {
         const target = this.availableChapters.find((c) => c > this.chapter);
+        const bookIdx = this.availableBooks.indexOf(this.book);
+        if (target === undefined && bookIdx >= this.availableBooks.length - 1) return;
+        this.onBeforeNavigate?.();
+        const isCurrent = this.#beginMove();
+        let landed: boolean;
         if (target !== undefined) {
-            this.onBeforeNavigate?.();
             this.chapter = target;
+            landed = await this.#loadChapter(isCurrent);
         } else {
-            const bookIdx = this.availableBooks.indexOf(this.book);
-            if (bookIdx < this.availableBooks.length - 1) {
-                this.onBeforeNavigate?.();
-                this.book = this.availableBooks[bookIdx + 1];
-                await this.#loadNavigation();
-                this.chapter = this.availableChapters[0] ?? 1;
-            } else {
-                return;
-            }
+            landed = await this.#moveTo(isCurrent, this.translation, this.availableBooks[bookIdx + 1], (chs) => chs[0] ?? 1);
         }
-        await this.#loadChapter();
-        this.onAfterNavigate?.();
+        if (landed) this.onAfterNavigate?.();
     }
 
     /** Book and chapter in one navigation (the passage picker): one load, hooks fire once. */
@@ -230,31 +245,31 @@ export class PaneState {
         }
         this.onBeforeNavigate?.();
         this.bookSelectorOpen = false;
+        const isCurrent = this.#beginMove();
+        const pick = (chs: number[]) => chs.includes(chapter) ? chapter : chs[0] ?? 1;
+        let landed: boolean;
         if (bookId !== this.book) {
-            this.book = bookId;
-            await this.#loadNavigation();
+            landed = await this.#moveTo(isCurrent, this.translation, bookId, pick);
+        } else {
+            this.chapter = pick(this.availableChapters);
+            landed = await this.#loadChapter(isCurrent);
         }
-        this.chapter = this.availableChapters.includes(chapter) ? chapter : this.availableChapters[0] ?? 1;
-        await this.#loadChapter();
-        this.onAfterNavigate?.();
+        if (landed) this.onAfterNavigate?.();
     }
 
     async switchTranslation(id: string): Promise<void> {
         if (id === this.translation) return;
         this.onBeforeNavigate?.();
-        this.translation = id;
-        await this.#loadNavigation();
+        const isCurrent = this.#beginMove();
+        const { book, chapter } = this;
+        const books = await getBookList(id);
+        if (!isCurrent()) return;
         // The new translation may not contain the current book (e.g. OEB's
         // partial canon) or chapter - fall back instead of rendering empty.
-        if (!this.availableBooks.includes(this.book)) {
-            this.book = this.availableBooks[0] ?? this.book;
-            this.chapter = 1;
-            await this.#loadNavigation();
-        } else if (!this.availableChapters.includes(this.chapter)) {
-            this.chapter = this.availableChapters[0] ?? 1;
-        }
-        await this.#loadChapter();
-        this.onAfterNavigate?.();
+        const landed = books.includes(book)
+            ? await this.#moveTo(isCurrent, id, book, (chs) => chs.includes(chapter) ? chapter : chs[0] ?? 1, books)
+            : await this.#moveTo(isCurrent, id, books[0] ?? book, () => 1, books);
+        if (landed) this.onAfterNavigate?.();
     }
 
     /**
@@ -265,13 +280,15 @@ export class PaneState {
      */
     async goTo(target: PassageTarget, opts: { silent?: boolean } = {}): Promise<void> {
         if (!opts.silent) this.onBeforeNavigate?.();
+        const isCurrent = this.#beginMove();
+        let landed: boolean;
         if (target.book !== this.book) {
-            this.book = target.book;
-            await this.#loadNavigation();
+            landed = await this.#moveTo(isCurrent, this.translation, target.book, () => target.chapter);
+        } else {
+            this.chapter = target.chapter;
+            landed = await this.#loadChapter(isCurrent);
         }
-        this.chapter = target.chapter;
-        await this.#loadChapter();
-        if (!opts.silent) this.onAfterNavigate?.();
+        if (landed && !opts.silent) this.onAfterNavigate?.();
     }
 
     // ─── Serialisation ────────────────────────────────────────
