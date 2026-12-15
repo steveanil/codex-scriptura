@@ -27,7 +27,7 @@
     import { ui } from '$lib/stores/ui.svelte';
     import { navHistory, type NavEntry } from '$lib/stores/navHistory.svelte';
     import { PaneState, type PaneLocation, persistSplitPanes, restoreSplitLayout } from '$lib/stores/splitPanes.svelte';
-    import { targetFromUrl, type NavigationIntent } from '$lib/reader/navigation';
+    import { modeForNavigation, targetFromUrl, type NavigationIntent } from '$lib/reader/navigation';
     import { notesForSelection, notesForAnchors } from '$lib/annotations/create';
     import { deleteWithUndo } from '$lib/annotations/remove.svelte';
     import { scratchPad } from '$lib/stores/scratchPad.svelte';
@@ -197,13 +197,14 @@
         });
     }
 
-    /** Breadcrumb click: records both ends like a move, but persists nothing. */
+    /** Breadcrumb click: records both ends like a move and brings the URL and saved location along. */
     async function jumpToHistoryEntry(entry: NavEntry) {
         if (entry.book === pane0.book && entry.chapter === pane0.chapter) return;
         visitCurrent();
         await pane0.goTo({ book: entry.book, chapter: entry.chapter }, { silent: true });
         // Record the destination as visited so backStack knows where we are
         visitCurrent();
+        persistSettings();
         requestAnimationFrame(() => {
             const scrollEl = leadScrollEl();
             if (scrollEl) scrollEl.scrollTop = entry.scrollTop;
@@ -529,15 +530,19 @@
     }
 
     // ─── Navigation ───────────────────────────────────────────
-    // Every "go to this passage" comes through here. The panes' hooks do
-    // the bookkeeping: pane 0 records history and persists settings and
-    // the URL, an extra pane persists the split layout. Following the URL
-    // ('replace') and going back ('return') record nothing.
+    // Every "go to this passage" comes through here. Every move of pane 0
+    // ends with the URL and the saved last location on the chapter shown;
+    // only moves the reader made ('open') go into the trail. The panes'
+    // hooks do that bookkeeping for an 'open' move (an extra pane persists
+    // the split layout). Going back ('return') and following the browser's
+    // own Back and Forward ('replace') move silently, add nothing to the
+    // trail, and persist here instead.
     async function navigate(intent: NavigationIntent) {
         if (intent.mode === 'return') {
             const entry = navHistory.goBack();
             if (!entry) return;
             await pane0.goTo({ book: entry.book, chapter: entry.chapter }, { silent: true });
+            persistSettings();
             requestAnimationFrame(() => {
                 const scrollEl = leadScrollEl();
                 if (scrollEl) scrollEl.scrollTop = entry.scrollTop;
@@ -559,6 +564,7 @@
         if (!pane) return;
         const silent = intent.mode === 'replace';
         await pane.goTo(target, { silent });
+        if (silent && idx === 0) persistSettings();
         const verse = target.verse;
         if (verse === undefined) return;
         // A URL-driven move has always waited 100 ms before flashing
@@ -579,13 +585,15 @@
     // The mount init below reads the URL itself; afterNavigate also fires
     // for the navigation that mounted this component, and that early load
     // ran on the default translation before init switched to the
-    // persisted one (issue #400).
+    // persisted one (issue #400). After that, a link or goto (the command
+    // palette) to a reader URL is a move the reader made, so it goes into
+    // the trail; the browser's own Back and Forward only follow the URL.
     let initialised = false;
 
-    afterNavigate(async ({ to }) => {
+    afterNavigate(async ({ to, type }) => {
         if (!to || !initialised) return;
         const target = targetFromUrl(to.url, pane0);
-        if (target) await navigate({ target, mode: 'replace' });
+        if (target) await navigate({ target, mode: modeForNavigation(type) });
     });
 
     onMount(() => {

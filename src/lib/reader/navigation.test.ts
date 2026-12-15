@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { targetFromUrl } from './navigation';
+import { modeForNavigation, targetFromUrl } from './navigation';
 
 const here = { book: 'Gen', chapter: 4 };
 const url = (s: string) => new URL(s, 'https://example.test');
@@ -31,5 +31,18 @@ describe('targetFromUrl', () => {
 
     it('ignores a hash that is not a verse anchor', () => {
         expect(targetFromUrl(url('/read?book=Ps&chapter=23#top'), here)).toEqual({ book: 'Ps', chapter: 23 });
+    });
+});
+
+describe('modeForNavigation', () => {
+    it("follows the browser's own Back and Forward without recording a visit", () => {
+        expect(modeForNavigation('popstate')).toBe('replace');
+        expect(modeForNavigation('enter')).toBe('replace');
+    });
+
+    it('treats a link, a goto or a form as a move the reader made', () => {
+        expect(modeForNavigation('link')).toBe('open');
+        expect(modeForNavigation('goto')).toBe('open');
+        expect(modeForNavigation('form')).toBe('open');
     });
 });

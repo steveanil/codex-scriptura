@@ -14,6 +14,7 @@
 		"test": "vitest run",
 		"test:watch": "vitest",
 		"test:e2e": "node tests/e2e/split-view.mjs",
+		"test:e2e:history": "node tests/e2e/reader-history.mjs",
 		"test:e2e:scratch": "node tests/e2e/scratch-pad.mjs",
 		"test:e2e:coverage": "node tests/e2e/topic-coverage.mjs",
 		"test:e2e:commentary": "node tests/e2e/commentary.mjs",

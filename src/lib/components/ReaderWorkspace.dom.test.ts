@@ -5,7 +5,8 @@ import type { VerseRecord } from '@codex-scriptura/core';
 
 // Pins how the workspace routes "go to this passage" (issue #362): which
 // moves record history, which persist settings and the URL, which pane
-// moves and which verse flashes. ReaderPane, the sidebar and the preview
+// moves and which verse flashes. Every move of pane 0 ends with the URL
+// and the saved location on the chapter shown (issues #471, #520). ReaderPane, the sidebar and the preview
 // card are stubs that only raise the callbacks; PaneState and navHistory
 // are real.
 
@@ -31,12 +32,13 @@ vi.mock('@codex-scriptura/db', async (importOriginal) => ({
     ...db,
 }));
 
+type AfterNav = (nav: { to: { url: URL } | null; type: string }) => Promise<void>;
 const routing = vi.hoisted(() => ({
-    afterNavigate: undefined as undefined | ((nav: { to: { url: URL } | null }) => Promise<void>),
+    afterNavigate: undefined as undefined | AfterNav,
 }));
 vi.mock('$app/navigation', () => ({
     goto: vi.fn(),
-    afterNavigate: (fn: (nav: { to: { url: URL } | null }) => Promise<void>) => { routing.afterNavigate = fn; },
+    afterNavigate: (fn: AfterNav) => { routing.afterNavigate = fn; },
 }));
 
 const prefs = vi.hoisted(() => ({
@@ -170,7 +172,7 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
         })]);
     });
 
-    it('going back records nothing and persists neither settings nor the URL', async () => {
+    it('going back records nothing but brings settings and the URL along', async () => {
         await boot(['KJV:Gen.1']);
         await fireEvent.click(within(panes()[0]).getByText('xref'));
         await waitFor(() => expect(visited()).toEqual(['Gen.1', 'Exod.2']));
@@ -181,12 +183,13 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
         await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
         await backAtGenesis1();
         expect(visited()).toEqual(['Gen.1', 'Exod.2']);
-        expect(prefs.update).not.toHaveBeenCalled();
-        expect(splitWrites()).toEqual([]);
-        expect(window.location.search).toBe('?book=Exod&chapter=2');
+        expect(prefs.update).toHaveBeenCalledTimes(1);
+        expect(prefs.update).toHaveBeenCalledWith({ activeTranslation: 'KJV', lastBook: 'Gen', lastChapter: 1 });
+        expect(splitWrites()).toHaveLength(1);
+        expect(window.location.search).toBe('?book=Gen&chapter=1');
     });
 
-    it('a breadcrumb jump records both ends but persists neither settings nor the URL', async () => {
+    it('a breadcrumb jump records both ends and brings settings and the URL along', async () => {
         await boot(['KJV:Gen.1']);
         await fireEvent.click(within(panes()[0]).getByText('xref'));
         await waitFor(() => expect(visited()).toEqual(['Gen.1', 'Exod.2']));
@@ -196,20 +199,35 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
 
         await fireEvent.click(screen.getByRole('button', { name: 'Genesis 1' }));
         await backAtGenesis1();
-        expect(prefs.update).not.toHaveBeenCalled();
-        expect(splitWrites()).toEqual([]);
-        expect(window.location.search).toBe('?book=Exod&chapter=2');
+        expect(visited()).toEqual(['Gen.1', 'Exod.2']);
+        expect(prefs.update).toHaveBeenCalledTimes(1);
+        expect(prefs.update).toHaveBeenCalledWith({ activeTranslation: 'KJV', lastBook: 'Gen', lastChapter: 1 });
+        expect(splitWrites()).toHaveLength(1);
+        expect(window.location.search).toBe('?book=Gen&chapter=1');
         // Both ends were visited: going back from here lands on Exodus 2
         expect(navHistory.goBack()).toMatchObject({ book: 'Exod', chapter: 2 });
     });
 
-    it('a URL change moves pane 0 without recording or persisting, and flashes the #verse- anchor', async () => {
+    it("the browser's Back or Forward moves pane 0 without recording, saves the location, and flashes the #verse- anchor", async () => {
         await boot(['KJV:Gen.1']);
-        await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Ps&chapter=3#verse-7') } });
+        window.history.replaceState(null, '', '/read?book=Ps&chapter=3#verse-7');
+        await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Ps&chapter=3#verse-7') }, type: 'popstate' });
         expect(locations()).toEqual(['KJV:Ps.3']);
         expect(visited()).toEqual([]);
-        expect(prefs.update).not.toHaveBeenCalled();
-        expect(splitWrites()).toEqual([]);
+        expect(prefs.update).toHaveBeenCalledTimes(1);
+        expect(prefs.update).toHaveBeenCalledWith({ activeTranslation: 'KJV', lastBook: 'Ps', lastChapter: 3 });
+        expect(window.location.search + window.location.hash).toBe('?book=Ps&chapter=3#verse-7');
+        await waitFor(() => expect(stubLog.flashes).toEqual(['KJV:Ps.3:7']));
+    });
+
+    it('a goto to a reader URL (the command palette) is a move: it records both ends and saves the location', async () => {
+        await boot(['KJV:Gen.1']);
+        window.history.pushState(null, '', '/read?book=Ps&chapter=3#verse-7');
+        await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Ps&chapter=3#verse-7') }, type: 'goto' });
+        expect(locations()).toEqual(['KJV:Ps.3']);
+        expect(visited()).toEqual(['Gen.1', 'Ps.3']);
+        expect(prefs.update).toHaveBeenCalledTimes(1);
+        expect(prefs.update).toHaveBeenCalledWith({ activeTranslation: 'KJV', lastBook: 'Ps', lastChapter: 3 });
         await waitFor(() => expect(stubLog.flashes).toEqual(['KJV:Ps.3:7']));
     });
 
