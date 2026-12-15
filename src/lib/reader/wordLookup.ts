@@ -69,6 +69,21 @@ export function stems(word: string): string[] {
     return out;
 }
 
+/**
+ * The whole word around a selection of `text[start, end)`, grown over letters,
+ * apostrophes and the joiners inside names (hyphen-minus, en dash), so a
+ * double-click on "Beth" in "Beth–el" can look up Bethel. An em dash stays a
+ * boundary: other translations put it between clauses.
+ */
+export function tokenAround(text: string, start: number, end: number): string {
+    const inWord = /[\p{L}'\u2019\-\u2013]/u;
+    while (start < end && /\s/.test(text[start])) start++;
+    while (end > start && /\s/.test(text[end - 1])) end--;
+    while (start > 0 && inWord.test(text[start - 1])) start--;
+    while (end < text.length && inWord.test(text[end])) end++;
+    return text.slice(start, end).replace(/^[\-\u2013]+|[\-\u2013]+$/g, '');
+}
+
 type Named = { name: string };
 
 /**
@@ -86,17 +101,26 @@ function nameKeys(name: string): { whole: string; words: string[] } {
 }
 
 /**
- * Returns null when the selection has fewer than two letters: a verse number,
- * punctuation or a lone "I" or "O" is not worth opening anything for.
+ * `token` is the dash-joined word the selection sits in (see `tokenAround`).
+ * When it is longer than the selection it is tried first, as a whole name and
+ * as a dictionary term.
+ *
+ * Returns null when neither has two letters: a verse number, punctuation or a
+ * lone "I" or "O" is not worth opening anything for.
  */
 export async function resolveWord(
     word: string,
     enrichment: ChapterEnrichment | null,
     lookupDictionary: (term: string) => Promise<DictionaryEntry | undefined>,
+    token?: string,
 ): Promise<WordLookupResult | null> {
     const exact = letters(word);
     const forms = [...new Set([exact, normalizeWord(word)])].filter(f => f.length >= 2);
-    if (forms.length === 0) return null;
+    const tokenExact = token ? letters(token) : exact;
+    const tokenForms = tokenExact === exact || !token
+        ? []
+        : [...new Set([tokenExact, normalizeWord(token)])].filter(f => f.length >= 2 && !forms.includes(f));
+    if (forms.length === 0 && tokenForms.length === 0) return null;
 
     if (enrichment) {
         // The text capitalises the proper-noun part of a longer name ("Spirit",
@@ -111,11 +135,12 @@ export async function resolveWord(
         ] as const;
         // A whole name anywhere in the chapter beats a word of a longer name,
         // so "Sheba" opens Sheba before "Queen of Sheba".
-        for (const pass of ['whole', 'words'] as const) {
+        for (const pass of ['token', 'whole', 'words'] as const) {
             if (pass === 'words' && !capitalised) break;
             for (const [kind, list] of kinds) {
                 const hit = (list as Named[]).find(n => {
                     const keys = nameKeys(n.name);
+                    if (pass === 'token') return tokenForms.includes(keys.whole);
                     return pass === 'whole'
                         ? forms.includes(keys.whole)
                         : keys.words.some(w => forms.includes(w));
@@ -125,10 +150,11 @@ export async function resolveWord(
         }
     }
 
-    const terms = [...new Set([...forms, ...forms.flatMap(stems)])];
+    const terms = [...new Set([...tokenForms, ...forms, ...forms.flatMap(stems)])];
     for (const term of terms) {
         const entry = await lookupDictionary(term);
-        if (entry) return { kind: 'dictionary', key: exact, entry };
+        // Keyed by what was found, so "Beth" in Beth-el and in Beth-lehem are two tabs
+        if (entry) return { kind: 'dictionary', key: tokenForms.includes(term) ? tokenExact : exact, entry };
     }
     return { kind: 'none', key: exact };
 }

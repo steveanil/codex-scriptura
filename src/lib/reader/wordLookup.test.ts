@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Person, Place, BibleEvent, DictionaryEntry } from '@codex-scriptura/core';
-import { normalizeWord, resolveWord, stems, type ChapterEnrichment } from './wordLookup';
+import { normalizeWord, resolveWord, stems, tokenAround, type ChapterEnrichment } from './wordLookup';
 
 const person = (name: string) => ({ id: `p-${name}`, name }) as Person;
 const place = (name: string) => ({ id: `l-${name}`, name }) as Place;
@@ -60,6 +60,39 @@ describe('stems', () => {
         expect(stems('cities')).toEqual(['city', 'citie']);
         expect(stems('churches')).toEqual(['church', 'churche']);
         expect(stems('fires')).toEqual(['fire']);
+    });
+});
+
+describe('tokenAround', () => {
+    // The offsets of `part` in `text`, as a double-click would select it
+    const around = (text: string, part: string) => {
+        const start = text.indexOf(part);
+        return tokenAround(text, start, start + part.length);
+    };
+
+    it('grows a selection to the whole dash-joined name, from either half', () => {
+        const text = 'and removed from thence unto a mountain on the east of Beth\u2013el, and pitched his tent';
+        expect(around(text, 'Beth')).toBe('Beth\u2013el');
+        // "el" at offsets 8-10 of "of Beth\u2013el, and"
+        expect(tokenAround('of Beth\u2013el, and', 8, 10)).toBe('Beth\u2013el');
+        expect(around('Abel-meholah', 'meholah')).toBe('Abel-meholah');
+    });
+
+    it('stops at the start and end of the text', () => {
+        expect(around('Beer\u2013sheba', 'Beer')).toBe('Beer\u2013sheba');
+        expect(around('Beer\u2013sheba', 'sheba')).toBe('Beer\u2013sheba');
+    });
+
+    it('treats an em dash as a boundary', () => {
+        expect(around('Yahweh\u2014he is God', 'Yahweh')).toBe('Yahweh');
+        expect(around('Yahweh\u2014he is God', 'he')).toBe('he');
+    });
+
+    it('keeps a possessive, and leaves a plain word alone', () => {
+        expect(around('Nahor, Abraham\u2019s brother', 'Abraham')).toBe('Abraham\u2019s');
+        expect(around('he builded an altar unto the LORD', 'altar')).toBe('altar');
+        // A selection that took the space after the word does not grow into the next one
+        expect(around('an altar unto', 'altar ')).toBe('altar');
     });
 });
 
@@ -211,5 +244,46 @@ describe('resolveWord', () => {
     it('a part of a hyphenated name finds it, since a double-click stops at the dash', async () => {
         const kadesh = place('Kadesh-barnea');
         expect(await resolveWord('Kadesh', { persons: [], places: [kadesh], events: [] }, dictionary(['kadesh']))).toEqual({ kind: 'place', entity: kadesh });
+    });
+
+    describe('with the dash-joined token around the selection', () => {
+        const bethel = place('Bethel (of Judah)');
+        const ai = place('Hai');
+
+        it('"Beth" in "Beth\u2013el" opens Bethel', async () => {
+            const names = { persons: [], places: [ai, bethel], events: [] };
+            expect(await resolveWord('Beth', names, dictionary(['beth']), 'Beth\u2013el')).toEqual({ kind: 'place', entity: bethel });
+        });
+
+        it('"Kadesh" in "Kadesh\u2013barnea" opens it through the whole name, before a word of another name', async () => {
+            const meribah = place('Meribah-kadesh');
+            const barnea = place('Kadesh-barnea');
+            const names = { persons: [], places: [meribah, barnea], events: [] };
+            expect(await resolveWord('Kadesh', names, dictionary([]), 'Kadesh\u2013barnea')).toEqual({ kind: 'place', entity: barnea });
+            // Without the token the first name with that word wins
+            expect(await resolveWord('Kadesh', names, dictionary([]))).toEqual({ kind: 'place', entity: meribah });
+        });
+
+        it('a token that matches nothing behaves like no token', async () => {
+            const names = { persons: [], places: [ai], events: [] };
+            const withToken = dictionary(['beth']);
+            const without = dictionary(['beth']);
+            expect(await resolveWord('Beth', names, withToken, 'Beth\u2013el')).toEqual(await resolveWord('Beth', names, without));
+            expect(await resolveWord('Hai', names, dictionary([]), 'Hai')).toEqual({ kind: 'place', entity: ai });
+        });
+
+        it('asks the dictionary for the token first, then the word, each once', async () => {
+            const lookup = dictionary(['beth']);
+            expect(await resolveWord('Beth', null, lookup, 'Beth\u2013el')).toEqual({ kind: 'dictionary', key: 'beth', entry: entry('beth') });
+            expect(lookup.mock.calls).toEqual([['bethel'], ['beth']]);
+
+            const found = dictionary(['bethel', 'beth']);
+            expect(await resolveWord('Beth', null, found, 'Beth\u2013el')).toEqual({ kind: 'dictionary', key: 'bethel', entry: entry('bethel') });
+            expect(found.mock.calls).toEqual([['bethel']]);
+
+            const possessive = dictionary([]);
+            await resolveWord('sheba\u2019s', null, possessive, 'Beer\u2013sheba\u2019s');
+            expect(possessive.mock.calls).toEqual([['beershebas'], ['beersheba'], ['shebas'], ['sheba']]);
+        });
     });
 });
