@@ -15,3 +15,8 @@ export function formatDate(ts: number | null | undefined): string {
     if (!ts) return 'never';
     return new Date(ts).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
+
+/** "1 verse", "2 verses", "1,234 verses". Pass `many` when the plural is not word + s. */
+export function plural(n: number, word: string, many = `${word}s`): string {
+    return `${n.toLocaleString()} ${n === 1 ? word : many}`;
+}

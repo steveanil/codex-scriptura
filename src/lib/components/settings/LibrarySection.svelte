@@ -3,6 +3,7 @@
     import { translationLibrary } from '$lib/stores/translationLibrary.svelte';
     import Button from '$lib/components/ui/Button.svelte';
     import SettingsCard from './SettingsCard.svelte';
+    import { plural } from '$lib/utils/format';
     import { LIBRARY_CATEGORIES, countFor, filterItems, libraryItems, type LibraryFilter } from '$lib/library';
 
     let { onChanged }: { onChanged?: () => void } = $props();
@@ -66,7 +67,7 @@
                     <div class="m">{item.meta}</div>
                     {#if entry.error}<div class="m failed" role="alert">Download failed: {entry.error}</div>{/if}
                 </div>
-                <div class="size">{#if item.verseCount > 0}{item.verseCount.toLocaleString()} verses{/if}</div>
+                <div class="size">{#if item.verseCount > 0}{plural(item.verseCount, 'verse')}{/if}</div>
                 <div class="act">
                     {#if entry.downloading}
                         {@const pct = Math.round((entry.progress ?? 0) * 100)}

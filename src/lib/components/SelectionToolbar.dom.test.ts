@@ -50,6 +50,8 @@ describe('SelectionToolbar', () => {
         pane.selectedVerses = [1, 2, 4];
         await waitFor(() => expect(toolbar()).not.toBeNull());
         expect(screen.getByText('3 verses selected')).toBeTruthy();
+        pane.selectedVerses = [2];
+        await waitFor(() => expect(screen.getByText('1 verse selected')).toBeTruthy());
         expect(document.querySelector('#scratch-pad-send')).toBeNull();
         expect(document.querySelector('.selection-toolbar .action-btn:last-child')?.textContent?.trim()).toBe('Clear');
     });
