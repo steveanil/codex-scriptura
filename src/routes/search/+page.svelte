@@ -2,6 +2,7 @@
     import { onDestroy, onMount, tick, untrack } from 'svelte';
     import { resolveActiveTranslation } from '$lib/utils/activeTranslation';
     import { page } from '$app/state';
+    import { afterNavigate } from '$app/navigation';
     import { toast } from '$lib/stores/toast.svelte';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import { getInstalledTranslations, getSavedSearches, saveSearch, deleteSavedSearch, parseStrongsQuery, getTopicById } from '@codex-scriptura/db';
@@ -200,21 +201,63 @@
     // as the reader does, keeping SvelteKit's entry in history.state.
     let urlReady = $state(false);
     let defaultTranslations: string[] = ['KJV'];
+
+    function writeAddress() {
+        // A topic still waiting for the index stays in the address until the user types
+        const pending = pendingTopic;
+        const topic = openTopicId ?? (pending && query.trim() === pending.query ? pending.id : null);
+        const href = searchHref(
+            { query, mode: searchMode, topic, testament: testamentFilter, translations: selectedTranslations, variants: includeVariants },
+            { translations: defaultTranslations },
+        );
+        if (href !== location.pathname + location.search) history.replaceState(history.state, '', href);
+    }
+
     $effect(() => {
         void seq;
-        const mode = searchMode;
-        const testament = testamentFilter;
-        const translations = [...selectedTranslations];
-        const variants = includeVariants;
-        const topicId = openTopicId;
-        const pending = pendingTopic;
+        void searchMode;
+        void testamentFilter;
+        void selectedTranslations.join(',');
+        void includeVariants;
+        void openTopicId;
+        void pendingTopic;
         if (!urlReady) return;
-        untrack(() => {
-            // A topic still waiting for the index stays in the address until the user types
-            const topic = topicId ?? (pending && query.trim() === pending.query ? pending.id : null);
-            const href = searchHref({ query, mode, topic, testament, translations, variants }, { translations: defaultTranslations });
-            if (href !== location.pathname + location.search) history.replaceState(history.state, '', href);
-        });
+        untrack(writeAddress);
+    });
+
+    /**
+     * The search an address describes: a deep link, a bookmark, or Back to
+     * one (see urlState.ts for the legacy link shapes). Resolves once a
+     * topic it names is open, or kept pending for the topical index.
+     */
+    async function applyLink(params: URLSearchParams) {
+        const link = parseSearchUrl(params);
+        pendingTopic = null;
+        if (link.translations) {
+            // As with a saved search: only what is still installed
+            const installed = new Set(availableTranslations.map((t) => t.id));
+            const restorable = link.translations.filter((id) => installed.has(id));
+            if (restorable.length > 0) selectedTranslations = restorable;
+        }
+        testamentFilter = link.testament;
+        includeVariants = link.variants;
+        searchMode = link.mode;
+        query = link.query;
+        if (link.topic) {
+            if (!(await openTopic(link.topic, !link.query))) pendingTopic = { id: link.topic, query: link.query };
+        } else {
+            runSearch();
+        }
+    }
+
+    // A navigation to this route while it is on screen (the sidebar's Search
+    // link, or Back and Forward between two searches) does not remount it.
+    // The navigation that mounted it is ignored: onMount reads that one.
+    afterNavigate(({ to }) => {
+        if (!urlReady || to?.route.id !== '/search') return;
+        // The bare link keeps what is on screen; an address with a search is applied
+        if (to.url.search) void applyLink(to.url.searchParams);
+        else writeAddress();
     });
 
     onMount(async () => {
@@ -227,28 +270,10 @@
         if (defaultId) selectedTranslations = [defaultId];
         defaultTranslations = [...selectedTranslations];
 
-        // Deep link, a bookmark, or Back from a result: the search the
-        // address describes (see urlState.ts for the legacy link shapes).
-        const link = parseSearchUrl(page.url.searchParams);
-        if (link.translations) {
-            // As with a saved search: only what is still installed
-            const installed = new Set(availableTranslations.map((t) => t.id));
-            const restorable = link.translations.filter((id) => installed.has(id));
-            if (restorable.length > 0) selectedTranslations = restorable;
-        }
-        translationsLoaded = true;
         // A bare /search leaves alone whatever was typed while this loaded
-        if (page.url.search) {
-            testamentFilter = link.testament;
-            includeVariants = link.variants;
-            searchMode = link.mode;
-            query = link.query;
-            if (link.topic) {
-                if (!(await openTopic(link.topic, !link.query))) pendingTopic = { id: link.topic, query: link.query };
-            } else {
-                runSearch();
-            }
-        }
+        const restoring = page.url.search ? applyLink(page.url.searchParams) : undefined;
+        translationsLoaded = true;
+        await restoring;
         urlReady = true;
     });
 </script>

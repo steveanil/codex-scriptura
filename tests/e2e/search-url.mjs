@@ -80,6 +80,42 @@ try {
     check('copied link: address left as it was', fresh.url() === topicUrl, fresh.url());
     await fresh.close();
 
+    // ── The sidebar's Search link, clicked while a topic is open ──
+    // A navigation to the route already on screen does not remount the page
+    await page.locator('a[href="/search"]:visible').first().click();
+    await page.waitForTimeout(1000);
+    const navSearch = await search(page);
+    check('nav link: the address keeps q, mode and topic', navSearch === '?q=love&mode=topics&topic=love', navSearch);
+    check('nav link: the screen is unchanged', await inputValue(page) === 'love'
+        && await page.locator('.topic-detail .topic-name:text-is("Love")').count() === 1);
+    await followAndReturn(page.locator('.topic-ref').first());
+    await page.waitForSelector('.topic-detail .topic-name', { timeout: 30000 }).catch(() => {});
+    check('nav link, then a result and Back: topic restored', await inputValue(page) === 'love'
+        && await page.locator('.topic-detail .topic-name:text-is("Love")').count() === 1, await inputValue(page));
+    const navBack = await search(page);
+    check('nav link, then a result and Back: address', navBack === '?q=love&mode=topics&topic=love', navBack);
+
+    // ── Back and Forward between two searches on the same page ──
+    await page.goto(`${BASE}/search`);
+    await page.fill('#search-input', 'bread of life');
+    await page.waitForFunction(() => location.search.includes('q=bread'), null, { timeout: 30000 });
+    await page.locator('a[href="/search"]:visible').first().click();
+    await page.waitForTimeout(1000);
+    await page.fill('#search-input', 'kingdom of god');
+    await page.waitForFunction(() => location.search.includes('q=kingdom'), null, { timeout: 30000 });
+    await page.goBack();
+    await page.waitForFunction(() => document.querySelector('#search-input')?.value === 'bread of life', null, { timeout: 10000 }).catch(() => {});
+    const backSearch = await search(page);
+    check('same-page Back: the screen shows the earlier search', await inputValue(page) === 'bread of life', await inputValue(page));
+    check('same-page Back: the address agrees', backSearch === '?q=bread+of+life&mode=fulltext', backSearch);
+    await page.waitForSelector('.result-card', { timeout: 120000 }).catch(() => {});
+    check('same-page Back: its results are on screen', await page.locator('.result-card').count() > 0);
+    await page.goForward();
+    await page.waitForFunction(() => document.querySelector('#search-input')?.value === 'kingdom of god', null, { timeout: 10000 }).catch(() => {});
+    const fwdSearch = await search(page);
+    check('same-page Forward: the screen shows the later search', await inputValue(page) === 'kingdom of god', await inputValue(page));
+    check('same-page Forward: the address agrees', fwdSearch === '?q=kingdom+of+god&mode=fulltext', fwdSearch);
+
     // ── Full Text ──
     await page.goto(`${BASE}/search`);
     await page.fill('#search-input', 'bread of life');
