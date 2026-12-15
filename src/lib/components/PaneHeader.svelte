@@ -14,12 +14,15 @@
         translations,
         canClose = false,
         onClose,
+        onVerse,
     }: {
         pane: PaneState;
         translations: Translation[];
         /** The primary pane cannot be closed. */
         canClose?: boolean;
         onClose?: () => void;
+        /** Passed to the picker: shows a typed reference's verse in this pane. */
+        onVerse?: (verse: number) => void;
     } = $props();
 
     // Pill strip only when it fits (issue #246); otherwise the trigger is the chapter control.
@@ -84,7 +87,7 @@
     </div>
 </div>
 
-<PassagePicker {pane} {translations} inPane />
+<PassagePicker {pane} {translations} inPane {onVerse} />
 
 <style>
     .pane-header {

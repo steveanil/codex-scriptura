@@ -812,7 +812,7 @@
 
     <!-- Passage picker (solo; split panes carry their own) -->
     {#if extraPanes.length === 0}
-        <PassagePicker pane={pane0} {translations} {readingTimeMinutes} />
+        <PassagePicker pane={pane0} {translations} {readingTimeMinutes} onVerse={(v) => requestAnimationFrame(() => paneRefAt(0)?.flashVerse(v))} />
     {/if}
 
     <!-- Workspace toolbar: split-view controls (issue #24) -->
@@ -864,7 +864,7 @@
         <!-- Primary pane (pane 0) -->
         <div class="pane-wrapper" style="flex: {paneWeights[0] ?? 1} 1 0%">
             {#if extraPanes.length > 0}
-                <PaneHeader pane={pane0} {translations} />
+                <PaneHeader pane={pane0} {translations} onVerse={(v) => requestAnimationFrame(() => paneRefAt(0)?.flashVerse(v))} />
             {/if}
             {@render readerPane(pane0, 0)}
         </div>
@@ -881,7 +881,7 @@
                 ondblclick={resetLayout}
             ></div>
             <div class="pane-wrapper pane-extra" style="flex: {paneWeights[idx + 1] ?? 1} 1 0%">
-                <PaneHeader {pane} {translations} canClose onClose={() => removePane(idx)} />
+                <PaneHeader {pane} {translations} canClose onClose={() => removePane(idx)} onVerse={(v) => requestAnimationFrame(() => paneRefAt(idx + 1)?.flashVerse(v))} />
                 {@render readerPane(pane, idx + 1)}
             </div>
         {/each}

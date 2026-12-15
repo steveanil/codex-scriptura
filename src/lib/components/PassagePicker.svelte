@@ -15,6 +15,7 @@
         translations,
         inPane = false,
         readingTimeMinutes = null,
+        onVerse,
     }: {
         /** The pane whose book/translation the picker navigates. */
         pane: PaneState;
@@ -23,6 +24,8 @@
         inPane?: boolean;
         /** Estimated reading time of the current chapter, shown next to the location. */
         readingTimeMinutes?: number | null;
+        /** Show a typed reference's verse ("John 3:16") in this pane once it has moved. */
+        onVerse?: (verse: number) => void;
     } = $props();
 
     let query = $state('');
@@ -62,9 +65,12 @@
         return translations.find((t) => t.id === id)?.coverage;
     }
 
-    function go(book: string, chapter: number) {
+    async function go(book: string, chapter: number, verse?: number) {
         if (!available.has(book)) return;
-        pane.navigateTo(book, chapter);
+        await pane.navigateTo(book, chapter);
+        // navigateTo falls back to another chapter when this one does not
+        // exist, and the verse must not be flashed there.
+        if (verse !== undefined && pane.book === book && pane.chapter === chapter) onVerse?.(verse);
     }
 
     function onKey(e: KeyboardEvent) {
@@ -77,7 +83,7 @@
         } else if (e.key === 'Enter') {
             e.preventDefault();
             const target = enterTarget(query, highlighted, pane.book);
-            if (target) go(target.book, target.chapter);
+            if (target) go(target.book, target.chapter, target.verse);
             else pane.bookSelectorOpen = false;
         }
     }

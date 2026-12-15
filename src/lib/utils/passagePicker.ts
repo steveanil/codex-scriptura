@@ -14,16 +14,17 @@ export function filterBooks(query: string, books: readonly BookMeta[] = BOOKS): 
     return books.filter((b) => b.name.toLowerCase().includes(q));
 }
 
-export type PickerTarget = { book: string; chapter: number };
+export type PickerTarget = { book: string; chapter: number; verse?: number };
 
 /**
- * What Enter should do: a typed reference wins ("Ps 23"); otherwise the
+ * What Enter should do: a typed reference wins ("Ps 23", "John 3:16"; a
+ * range like "Gen 1:1-3" targets its first verse); otherwise the
  * highlighted book at chapter 1, or nothing when it is the current book
  * (the picker just closes).
  */
 export function enterTarget(query: string, highlighted: string | null, currentBook: string): PickerTarget | null {
     const ref = parseReference(query);
-    if (ref) return { book: ref.book, chapter: ref.chapter };
+    if (ref) return { book: ref.book, chapter: ref.chapter, verse: ref.verse };
     if (highlighted && highlighted !== currentBook) return { book: highlighted, chapter: 1 };
     return null;
 }
