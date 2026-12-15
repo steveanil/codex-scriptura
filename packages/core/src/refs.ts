@@ -165,6 +165,26 @@ export function parseOsisId(osisId: string): ParsedOsisId | undefined {
     return { book: m[1], chapter: parseInt(m[2], 10), verse: parseInt(m[3], 10) };
 }
 
+/** Parsed OSIS passage id: a whole chapter ("Ruth.1") or one verse ("Ruth.1.16"). */
+export type ParsedOsisPassage = { book: string; chapter: number; verse?: number };
+
+const OSIS_PASSAGE = /^([^.\s]+)\.(\d+)(?:\.(\d+))?$/;
+
+/**
+ * Like parseOsisId, but a chapter-level id ("Ruth.1") also parses, with no
+ * verse. Kept separate because parseOsisId's callers rely on it rejecting
+ * chapter ids. Sub-verse suffixes, ranges and malformed input still
+ * return undefined.
+ */
+export function parseOsisPassage(osisId: string): ParsedOsisPassage | undefined {
+    const m = OSIS_PASSAGE.exec(osisId);
+    if (!m) return undefined;
+    const chapter = parseInt(m[2], 10);
+    return m[3] === undefined
+        ? { book: m[1], chapter }
+        : { book: m[1], chapter, verse: parseInt(m[3], 10) };
+}
+
 const BOOK_ORDER = new Map(BOOKS.map((b, i) => [b.osisId, i]));
 
 /**
