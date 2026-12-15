@@ -15,48 +15,120 @@ export type WordLookupResult =
     | { kind: 'dictionary'; key: string; entry: DictionaryEntry }
     | { kind: 'none'; key: string };
 
-/** Lowercase letters only, with at most one common suffix cut when at least three letters stay. */
-export function normalizeWord(word: string): string {
-    let w = word.toLowerCase().replace(/[^a-z]/g, '');
-    if (w.length <= 3) return w;
-    const suffixes = ['tion', 'ness', 'ment', 'able', 'ible', 'ing', 'ed', 'er', 'es', 's'];
-    for (const suffix of suffixes) {
-        if (w.endsWith(suffix) && w.length - suffix.length >= 3) {
-            return w.slice(0, -suffix.length);
-        }
-    }
-    return w;
+// Small words that occur in multi-word names ("Covenant with Abraham",
+// "Valley of the Son of Hinnom"). On their own they say nothing about which
+// name was meant.
+const FUNCTION_WORDS = new Set([
+    'a', 'all', 'am', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'his', 'in', 'into',
+    'is', 'of', 'on', 'out', 'the', 'this', 'to', 'up', 'upon', 'with',
+]);
+
+function letters(word: string): string {
+    return word.toLowerCase().replace(/[^a-z]/g, '');
 }
 
+/** Lowercase letters only, after removing a possessive ending ("Isaac's", "Moses'"). */
+export function normalizeWord(word: string): string {
+    return letters(word.replace(/['’]s?$/i, ''));
+}
+
+/**
+ * Dictionary stems to try when the word itself is not a headword. Only
+ * endings that are inflections in the text are cut, so `water`, `mention`
+ * and `mother` keep their endings.
+ */
+export function stems(word: string): string[] {
+    const out: string[] = [];
+    const add = (stem: string) => {
+        if (stem.length >= 3 && stem !== word && !out.includes(stem)) out.push(stem);
+    };
+
+    if (word.endsWith('ness') || word.endsWith('ment')) {
+        add(word.slice(0, -4));
+    } else if (word.endsWith('ing') || word.endsWith('ed')) {
+        const ing = word.endsWith('ing');
+        const base = word.slice(0, ing ? -3 : -2);
+        // "hated" is hate + d: a one-syllable base ending in vowel + consonant
+        // would have doubled that consonant ("hatted"), so `hat` is not the base.
+        if (!/^[^aeiou]*[aeiou][^aeiouwxy]$/.test(base)) add(base);
+        // "-ed" after a silent e is just "d" (dyed, loved); "-ing" drops the e
+        // (hoping), but "being" and "dying" are not bee and dye.
+        if (!ing || base.length >= 3) add(base + 'e');
+        // Undo the doubling of "stopped" and "sinning", but not of "earring",
+        // nor of "pulled", whose base ends in ll.
+        if (/(^|[^aeiou])[aeiou]([^aeiouwxylsfz])\2$/.test(base)) add(base.slice(0, -1));
+    } else if (word.endsWith('ies')) {
+        add(word.slice(0, -3) + 'y');
+        add(word.slice(0, -1));
+    } else if (/(ss|x|z|ch|sh)es$/.test(word)) {
+        add(word.slice(0, -2));
+        add(word.slice(0, -1));
+    } else if (/[^su]s$/.test(word)) {
+        add(word.slice(0, -1));
+    }
+    return out;
+}
+
+type Named = { name: string };
+
+/**
+ * The whole name, and its words when it has several, without the "(son of
+ * Shem)" style qualifier. Hyphens split words too: the text writes
+ * "Kadesh–barnea" and a double-click selects only "Kadesh".
+ */
+function nameKeys(name: string): { whole: string; words: string[] } {
+    const base = name.replace(/\s*\(.*\)\s*$/, '');
+    const parts = base.split(/[\s\-\u2013\u2014]+/).map(normalizeWord).filter(Boolean);
+    return {
+        whole: normalizeWord(base),
+        words: parts.length > 1 ? parts.filter(w => !FUNCTION_WORDS.has(w)) : [],
+    };
+}
+
+/**
+ * Returns null when the selection has fewer than two letters: a verse number,
+ * punctuation or a lone "I" or "O" is not worth opening anything for.
+ */
 export async function resolveWord(
     word: string,
     enrichment: ChapterEnrichment | null,
     lookupDictionary: (term: string) => Promise<DictionaryEntry | undefined>,
-): Promise<WordLookupResult> {
-    const normalized = normalizeWord(word);
-    const original = word.toLowerCase().replace(/[^a-z]/g, '');
+): Promise<WordLookupResult | null> {
+    const exact = letters(word);
+    const forms = [...new Set([exact, normalizeWord(word)])].filter(f => f.length >= 2);
+    if (forms.length === 0) return null;
 
     if (enrichment) {
-        const person = enrichment.persons.find(p => {
-            const n = p.name.toLowerCase();
-            return n === original || n === normalized || n.startsWith(normalized);
-        });
-        if (person) return { kind: 'person', entity: person };
-
-        const place = enrichment.places.find(p => {
-            const n = p.name.toLowerCase();
-            return n === original || n === normalized || n.startsWith(normalized);
-        });
-        if (place) return { kind: 'place', entity: place };
-
-        const event = enrichment.events.find(e => {
-            const n = e.name.toLowerCase();
-            return n === original || n.includes(original);
-        });
-        if (event) return { kind: 'event', entity: event };
+        // The text capitalises the proper-noun part of a longer name ("Spirit",
+        // "Sinai") but not its common words ("an evil spirit", "the Red sea",
+        // "the holy place"), so a word of a longer name only counts when it is
+        // capitalised where it was clicked.
+        const capitalised = /^[^a-z]*[A-Z]/.test(word);
+        const kinds = [
+            ['person', enrichment.persons],
+            ['place', enrichment.places],
+            ['event', enrichment.events],
+        ] as const;
+        // A whole name anywhere in the chapter beats a word of a longer name,
+        // so "Sheba" opens Sheba before "Queen of Sheba".
+        for (const pass of ['whole', 'words'] as const) {
+            if (pass === 'words' && !capitalised) break;
+            for (const [kind, list] of kinds) {
+                const hit = (list as Named[]).find(n => {
+                    const keys = nameKeys(n.name);
+                    return pass === 'whole'
+                        ? forms.includes(keys.whole)
+                        : keys.words.some(w => forms.includes(w));
+                });
+                if (hit) return { kind, entity: hit } as WordLookupResult;
+            }
+        }
     }
 
-    const entry = (await lookupDictionary(original)) ?? (await lookupDictionary(normalized));
-    if (entry) return { kind: 'dictionary', key: original, entry };
-    return { kind: 'none', key: original };
+    const terms = [...new Set([...forms, ...forms.flatMap(stems)])];
+    for (const term of terms) {
+        const entry = await lookupDictionary(term);
+        if (entry) return { kind: 'dictionary', key: exact, entry };
+    }
+    return { kind: 'none', key: exact };
 }

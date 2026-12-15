@@ -486,6 +486,7 @@
     // ─── Word double-click lookup ───────────────────────────
     async function lookupWord(word: string) {
         const found = await resolveWord(word, enrichment, lookupDictionary);
+        if (!found) return;
         if (found.kind === 'person' || found.kind === 'place' || found.kind === 'event') {
             selectEntity(found.kind, found.entity);
         } else if (found.kind === 'dictionary') {
