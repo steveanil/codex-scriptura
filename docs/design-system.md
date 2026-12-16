@@ -270,14 +270,47 @@ the column.
   way a pane selects a translation. The host draws the header, qualifier
   and body; the resource supplies content. The commentary tab is built;
   dictionary-entry and citation tabs arrive at v0.6.0.
-- **Commentary tab** (v0.5.0, #366; `CommentaryPanel.svelte`, tab kind
-  `commentary`): the first resource tab and the pattern for the next. One
-  per pane, with the chapter as its qualifier; it follows the pane's
-  chapter and narrows to the selected verses. The panel names no
-  commentary: it lists what the manifest carries (offline, what is
-  installed) and shows a selector only when there is more than one. Its
-  header (title, author, publisher, license, first source) comes from the
-  resource descriptor. The body sits behind `DatasetGate`, so entries are
+- **Commentary tab** (v0.5.0, #366, #537; `CommentaryPanel.svelte`, tab
+  kind `commentary`): the first resource tab and the pattern for the next.
+  One per pane, with the chapter it shows as its qualifier. It shows one
+  passage (one stored entry) at a time, never the whole chapter in one
+  scroll, and keeps three things apart:
+  - **Reading**: the passage on show. Previous, next, the outline and the
+    links at the passage's foot change it.
+  - **Selected**: the passages that cover the reader's verse selection.
+    Derived, never stored; marked in the outline and named at the foot.
+  - **Following**: whether a new selection moves Reading. A toggle on the
+    bar, on by default.
+
+  **The selection does not own the panel.** Selecting verses is also how a
+  reader highlights, notes, tags and copies them, so only a newly selected
+  verse moves the panel, only while Following is on, and only when another
+  passage covers it. Clearing or narrowing the selection, highlighting,
+  copying and a verse inside the passage being read move nothing, scroll
+  position included. With Following off the reader moves nothing at all;
+  one quiet line under the bar says where the selection or the reader is,
+  with "Go there". The rules are pure functions in
+  `lib/commentary-reading.ts`; the place (Reading, Following, the chapter,
+  the outline and the block at the top) is copied to the tab's payload, so
+  hiding the rail or showing another tab comes back to it.
+
+  **Passage bar**: one fixed row above the only scroller, never a second
+  permanent row: previous, the passage's reference with its place ("3/14")
+  as a button that opens the outline, next, Follow (`aria-pressed`). At
+  either end previous and next stay focusable with `aria-disabled`. The
+  reference truncates before anything wraps. Controls are 32px on desktop
+  and 44px on phones. Under the bar the passage reads lemma (clamped to two
+  lines, a button that shows all of it), excerpts, then a foot with the
+  scanned-page link, another selected passage and the next passage. The
+  **outline** takes the passage's place: the commentary's title, the
+  selector, "About this text" (byline, licence, source, the OCR notice),
+  then one row per passage (reference, the start of its lemma, its number
+  of excerpts), the current row marked with `aria-current`.
+
+  The panel names no commentary: it lists what the manifest carries
+  (offline, what is installed) and shows a selector only when there is
+  more than one. Its header (title, author, publisher, license, first
+  source) comes from the resource descriptor. The body sits behind `DatasetGate`, so entries are
   read only once the dataset's receipt is present. Content is drawn by
   `CommentaryContent.svelte` from parser tokens, never as HTML. A resource
   that carries per-excerpt records gets a status line under each excerpt
@@ -305,7 +338,8 @@ have something to follow:
   and body are unchanged.
 - **Verse badges** get taller padding on touch.
 - **A link that stands alone in a rail tab** (the commentary's scanned-page
-  links) is a 44px target with room of its own: its row grows to hold the
+  links, and the links and controls on its passage bar and at a passage's
+  foot) is a 44px target with room of its own: its row grows to hold the
   box, the box takes the place of the margins around it, and no other
   text or link lies under it. Do not get the size from a negative margin.
   A box laid over its neighbours loses its lower edge to whatever follows
