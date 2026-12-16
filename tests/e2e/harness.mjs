@@ -121,6 +121,41 @@ export async function waitForAsync(page, check, { timeout = 10000, interval = 10
     }
 }
 
+/** The id of the commentary passage on show, or null (issue #537). */
+export const passageOnShow = (page) => page.evaluate(() => document.querySelector('.commentary-panel .entry')?.dataset.entry ?? null);
+
+/** Open the commentary's outline if it is closed. */
+export async function openOutline(page) {
+    if (await page.getAttribute('.commentary-panel .passage-ref', 'aria-expanded') !== 'true') await page.click('.commentary-panel .passage-ref');
+    await page.waitForSelector('.commentary-panel .passage-outline', { timeout: 10000 });
+}
+
+/** Go to a passage the way a reader does: the bar's reference, then its row in the outline. */
+export async function showPassage(page, id) {
+    await openOutline(page);
+    await page.click(`.commentary-panel .outline-row[data-entry="${id}"]`);
+    await page.waitForSelector(`.commentary-panel .entry[data-entry="${id}"]`, { timeout: 10000 });
+}
+
+/**
+ * Step with "next" from the first passage of the panel's chapter to the
+ * last, calling `visit(id)` on each. Returns the ids in the order shown.
+ */
+export async function eachPassage(page, visit = async () => {}) {
+    await openOutline(page);
+    const first = await page.locator('.commentary-panel .outline-row').first().getAttribute('data-entry');
+    await showPassage(page, first);
+    const seen = [];
+    for (;;) {
+        const id = await passageOnShow(page);
+        seen.push(id);
+        await visit(id);
+        if (await page.getAttribute('.commentary-panel .passage-next', 'aria-disabled') === 'true') return seen;
+        await page.click('.commentary-panel .passage-next');
+        await page.waitForFunction((prev) => { const id = document.querySelector('.commentary-panel .entry')?.dataset.entry; return !!id && id !== prev; }, id, { timeout: 10000 });
+    }
+}
+
 /** Tiny check collector: `check(name, ok, detail)`, then `finish()` exits 0/1. */
 export function makeChecker() {
     const results = [];

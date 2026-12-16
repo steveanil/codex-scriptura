@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
-import { BASE, ensureServer, launch, makeChecker, openReader } from './harness.mjs';
+import { BASE, eachPassage, ensureServer, launch, makeChecker, openOutline, openReader, showPassage } from './harness.mjs';
 
 const shots = process.argv[2];
 const server = await ensureServer();
@@ -60,7 +60,7 @@ await page.click('#next-chapter');
 await page.waitForFunction(() => /John\s+4/.test(document.querySelector('.reader-content')?.textContent ?? ''), null, { timeout: 10000 }).catch(() => {});
 await page.locator('.study-rail .rail-tab', { hasText: 'Commentary' }).click();
 await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry?.startsWith('catena-john-4-'), null, { timeout: 20000 }).catch(() => {});
-check('a commentary tab left in the background has followed the chapter when it is brought back', allFrom(await entryIds(page), 'catena-john-4-') && /John 4/.test(await page.locator('.study-rail .rail-header').innerText()), (await entryIds(page))[0]);
+check('a commentary tab left in the background has followed the chapter when it is brought back, named on the bar, with the header naming the commentary', allFrom(await entryIds(page), 'catena-john-4-') && /^John 4:/.test(await page.locator('.commentary-panel .ref-name').innerText()) && await page.locator('.study-rail .rail-qualifier').innerText() === 'Catena Aurea', (await entryIds(page))[0]);
 await page.locator('.study-rail .rail-tab[aria-selected="true"]').focus();
 await page.keyboard.press('ArrowLeft');
 check('the arrow keys move between tabs', (await tabs(page))[0] === "Who's here*", (await tabs(page)).join(' | '));
@@ -80,24 +80,23 @@ check('showing the rail again brings the commentary back as it was', allFrom(awa
 
 // ── Scrolling ──
 // Real wheel input. scrollIntoView, which the rest of this suite uses, also moves a clipped box that a person cannot scroll (issue #505).
-const titleTop = () => page.locator('.commentary-panel header.resource h3').evaluate((h) => h.getBoundingClientRect().top);
+const textTop = () => page.locator('.commentary-panel .entry').evaluate((e) => e.getBoundingClientRect().top);
 const wheelOverCommentary = async (dy) => {
-    const body = await page.locator('.study-rail .rail-body').boundingBox();
-    const before = await titleTop();
+    const body = await page.locator('.commentary-panel .passage-scroll').boundingBox();
+    const before = await textTop();
     await page.mouse.move(body.x + body.width / 2, body.y + body.height / 2);
     await page.mouse.wheel(0, dy);
     await page.waitForTimeout(300);
-    return Math.round(before - await titleTop());
+    return Math.round(before - await textTop());
 };
 let moved = await wheelOverCommentary(600);
 check('a wheel over the commentary scrolls it', moved === 600, `moved ${moved}px`);
-// Narrowing to a verse swaps the list under the reader, who should land on the entry's heading and not partway down it
-await page.locator('.verse[data-verse="2"]').click();
-await page.waitForFunction(() => document.querySelectorAll('.commentary-panel .entry').length === 1, null, { timeout: 10000 }).catch(() => {});
-const narrowed = await page.evaluate(() => { const p = document.querySelector('.commentary-panel'); return { entries: p.querySelectorAll('.entry').length, top: Math.round(p.scrollTop), room: p.scrollHeight - p.clientHeight }; });
-check('narrowing to a selected verse starts at the top', narrowed.entries === 1 && narrowed.room > 600 && narrowed.top === 0, JSON.stringify(narrowed));
-await page.locator('.verse[data-verse="2"]').click();
-await page.waitForFunction(() => document.querySelectorAll('.commentary-panel .entry').length > 1, null, { timeout: 10000 }).catch(() => {});
+// Going to another passage swaps the text under the reader, who should land on its lemma and not partway down it
+await page.locator('.verse[data-verse="8"]').click();
+await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry === 'catena-john-4-7-12', null, { timeout: 10000 }).catch(() => {});
+const narrowed = await page.evaluate(() => { const p = document.querySelector('.commentary-panel .passage-scroll'); return { entries: p.querySelectorAll('.entry').length, top: Math.round(p.scrollTop), room: p.scrollHeight - p.clientHeight }; });
+check('selecting a verse in another passage starts that passage at the top', narrowed.entries === 1 && narrowed.room > 600 && narrowed.top === 0, JSON.stringify(narrowed));
+await page.locator('.verse[data-verse="8"]').click();
 await page.setViewportSize({ width: 390, height: 844 });
 await page.waitForTimeout(400);
 moved = await wheelOverCommentary(300);
@@ -138,17 +137,24 @@ const box = await page.locator('.study-rail').boundingBox();
 check('on a phone the rail is a sheet across the foot of the screen', box.x === 0 && Math.round(box.width) === 390 && box.y > 200 && box.y + box.height <= 844, JSON.stringify(box));
 const overflow = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, win: window.innerWidth, panel: document.querySelector('.commentary-panel').scrollWidth, panelBox: document.querySelector('.commentary-panel').clientWidth }));
 check('nothing overflows sideways', overflow.doc <= overflow.win && overflow.panel <= overflow.panelBox, JSON.stringify(overflow));
-const wide = await page.locator('.commentary-panel .excerpt-meta, .commentary-panel .page-link, .commentary-panel header.resource, .commentary-panel p').evaluateAll((els) => els.filter((e) => { const r = e.getBoundingClientRect(); return r.right > window.innerWidth + 1 || r.left < -1; }).length);
+const wide = await page.locator('.commentary-panel .excerpt-meta, .commentary-panel .page-link, .commentary-panel .passage-bar, .commentary-panel .passage-foot, .commentary-panel p').evaluateAll((els) => els.filter((e) => { const r = e.getBoundingClientRect(); return r.right > window.innerWidth + 1 || r.left < -1; }).length);
 check('every status line, link and paragraph sits inside the screen', wide === 0, `${wide} outside`);
-check('the header, the notice and the first entry can be read in the sheet', await page.locator('.commentary-panel header.resource h3').isVisible() && await page.locator('.commentary-panel .provenance-note').count() === 1);
+check('the bar and the first passage can be read in the sheet', await page.locator('.commentary-panel .passage-bar').isVisible() && await page.locator('.commentary-panel .entry .commentary > p').first().isVisible());
+// The header and the notice are one step away, in the outline
+await openOutline(page);
+await page.click('.commentary-panel details.about summary');
+check('the header and the notice can be read in the sheet from the outline', await page.locator('.commentary-panel header.resource h3').isVisible() && await page.locator('.commentary-panel .provenance-note').isVisible());
+await page.click('.commentary-panel .passage-ref');
+await page.waitForSelector('.commentary-panel .entry');
 const link = page.locator('.commentary-panel .page-link').first();
 await link.scrollIntoViewIfNeeded();
 const lb = await link.boundingBox();
 check('a scanned-page link is big enough to tap and inside the sheet', lb.height >= 44 && lb.width >= 44 && lb.y >= box.y && lb.y + lb.height <= box.y + box.height + 1, JSON.stringify(lb));
-// Every link to a scan, under an excerpt or in an entry's heading, is a 44px target on a phone
+// Every link to a scan, under an excerpt or at a passage's foot, is a 44px target on a phone, in every passage of the chapter
 const targetSizes = (sel) => page.locator(sel).evaluateAll((els) => els.map((a) => { const words = document.createRange(); words.selectNodeContents(a); const r = a.getBoundingClientRect(); return { label: a.textContent.trim(), words: words.getBoundingClientRect().width, w: r.width, h: r.height }; }));
-const targets = await targetSizes('.commentary-panel .page-link, .commentary-panel .entry-ref a');
-check('every scanned-page link in the section is a 44px target', targets.length > 40 && targets.every((t) => t.w >= 44 && t.h >= 44), `${targets.filter((t) => t.w < 44 || t.h < 44).length} of ${targets.length} smaller`);
+const chapterTargets = async (sel) => { const all = []; await eachPassage(page, async () => { all.push(...await targetSizes(sel)); }); return all; };
+const targets = await chapterTargets('.commentary-panel .page-link, .commentary-panel .passage-foot .foot-link');
+check('every scanned-page link and foot link in the chapter is a 44px target', targets.length > 40 && targets.every((t) => t.w >= 44 && t.h >= 44), `${targets.filter((t) => t.w < 44 || t.h < 44).length} of ${targets.length} smaller`);
 check('the verses stay readable above the sheet', await page.locator('.verse[data-verse="1"]').isVisible());
 if (shots) await page.screenshot({ path: path.join(shots, 'phone-sheet.png') });
 await page.locator('.rail-scrim').click({ position: { x: 195, y: 80 } }).catch(() => {});
@@ -159,15 +165,18 @@ await page.goto(`${BASE}/read?book=Luke&chapter=1`);
 await page.waitForSelector('.verse[data-verse="1"]', { timeout: 60000 });
 await openSheetCommentary();
 await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry?.startsWith('catena-luke-1-'), null, { timeout: 20000 }).catch(() => {});
-const narrow = (await targetSizes('.commentary-panel .entry-ref a')).filter((t) => t.words < 44);
+const narrow = (await chapterTargets('.commentary-panel .passage-foot .scan-link')).filter((t) => t.words < 44);
 check('a page label narrower than a target is still a 44px target', narrow.length > 0 && narrow.every((t) => t.w >= 44 && t.h >= 44), narrow.slice(0, 2).map((t) => `"${t.label}" ${Math.round(t.words)}px of text, target ${t.w}x${t.h}`).join('; '));
 
 // A box's size says nothing about what a tap inside it reaches, so the rest asks the browser.
 // Chrome hit-tests a point as a 1px square and gives a square on a boundary to the later element,
 // so points are taken 2px inside an edge, never on it.
-const LINKS = '.page-link, .entry-ref a';
-const surveyTargets = () => page.evaluate((LINKS) => {
-    const panel = document.querySelector('.commentary-panel');
+// The survey covers the buttons at a passage's foot too; only the links to scans are tapped, since a button moves the panel
+const LINKS = '.page-link, .passage-foot .foot-link';
+const TAPPED = '.page-link, .passage-foot a';
+const surveyPassage = () => page.evaluate((LINKS) => {
+    // The text that scrolls: the bar above it stays put, so it is measured apart
+    const panel = document.querySelector('.commentary-panel .passage-scroll');
     const origin = () => panel.getBoundingClientRect().top;
     const name = (a) => `${a.closest('.entry').dataset.entry} "${a.textContent.trim()}"`;
     // Every rendered line of text that is not a link's own label, measured from the section's top so scrolling cannot skew it
@@ -177,7 +186,9 @@ const surveyTargets = () => page.evaluate((LINKS) => {
         if (!n.textContent.trim() || n.parentElement.closest(LINKS)) continue;
         const range = document.createRange();
         range.selectNodeContents(n);
-        for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0) lines.push({ top: r.top - origin(), bottom: r.bottom - origin(), left: r.left, right: r.right });
+        // A clamped lemma still reports the lines it hides; only those inside its box are on screen
+        const clamp = n.parentElement.closest('.lemma-text')?.getBoundingClientRect();
+        for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0 && (!clamp || r.bottom <= clamp.bottom + 0.5)) lines.push({ top: r.top - origin(), bottom: r.bottom - origin(), left: r.left, right: r.right });
     }
     const boxes = [...panel.querySelectorAll(LINKS)].map((a) => { const r = a.getBoundingClientRect(); return { a, w: r.width, h: r.height, top: r.top - origin(), bottom: r.bottom - origin(), left: r.left, right: r.right }; });
     const meet = (p, q) => Math.min(p.right, q.right) - Math.max(p.left, q.left) > 0.5 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 0.5;
@@ -194,6 +205,15 @@ const surveyTargets = () => page.evaluate((LINKS) => {
     });
     return { links: boxes.length, small, lost, cut, overText, overLink };
 }, LINKS);
+const surveyTargets = async () => {
+    const all = { links: 0, small: [], lost: [], cut: [], overText: [], overLink: [] };
+    await eachPassage(page, async () => {
+        const s = await surveyPassage();
+        all.links += s.links;
+        for (const k of ['small', 'lost', 'cut', 'overText', 'overLink']) all[k].push(...s[k]);
+    });
+    return all;
+};
 const tapAt = async (x, y) => {
     await page.evaluate(() => { window.__tapped = 'nothing'; });
     await page.mouse.click(x, y);
@@ -203,10 +223,13 @@ const tapAt = async (x, y) => {
 // The point is scrolled to the middle of the sheet first, so a tap cannot land outside it and close it.
 const tapPoint = (link, which) => link.evaluate((a, which) => {
     // The box the section moves in, whether or not a person can scroll it
-    let scroller = a.closest('.commentary-panel');
+    let scroller = a.closest('.passage-scroll');
     while (scroller.parentElement && !(scroller.scrollHeight > scroller.clientHeight + 1 && getComputedStyle(scroller).overflowY !== 'visible')) scroller = scroller.parentElement;
     const firstAndLast = (el) => { if (!el) return []; const range = document.createRange(); range.selectNodeContents(el); return [...range.getClientRects()].filter((q) => q.width > 0 && q.height > 0); };
     const meta = a.closest('.excerpt-meta');
+    const foot = a.closest('.passage-foot');
+    // At the foot the line above is the last block of text, never the status row with its own link
+    const lastText = () => [...(foot.previousElementSibling?.matches('.commentary') ? foot.previousElementSibling.children : [foot.previousElementSibling])].filter((el) => el && !el.classList.contains('excerpt-meta')).at(-1);
     const find = () => {
         const r = a.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
         const near = (q, y) => q && { x: Math.min(Math.max(cx, q.left + 2), q.right - 2), y: y(q) };
@@ -214,9 +237,10 @@ const tapPoint = (link, which) => link.evaluate((a, which) => {
         if (which === 'bottom') return { x: cx, y: r.bottom - 2 };
         if (which === 'left') return { x: r.left + 2, y: cy };
         if (which === 'right') return { x: r.right - 2, y: cy };
-        if (which === 'above') return near(meta ? firstAndLast(meta.previousElementSibling).at(-1) : undefined, (q) => q.bottom - 2);
-        if (which === 'below') return near(firstAndLast(meta ? (meta.querySelector('.question') ?? meta.nextElementSibling) : a.closest('.entry').querySelector('.commentary > *'))[0], (q) => q.top + 2);
-        const q = firstAndLast(meta ? meta.querySelector('.status') : a.previousElementSibling)[0];
+        if (which === 'above') return near(firstAndLast(meta ? meta.previousElementSibling : lastText()).at(-1), (q) => q.bottom - 2);
+        if (which === 'below') return meta ? near(firstAndLast(meta.querySelector('.question') ?? meta.nextElementSibling)[0], (q) => q.top + 2) : undefined;
+        if (foot) return undefined;
+        const q = firstAndLast(meta.querySelector('.status'))[0];
         return q && { x: q.left + q.width / 2, y: q.top + q.height / 2 };
     };
     let at = find();
@@ -228,7 +252,7 @@ const tapPoint = (link, which) => link.evaluate((a, which) => {
 }, which);
 // Real clicks around every scanned-page link of one entry
 async function tapAround(entryId) {
-    const links = page.locator(`.commentary-panel .entry[data-entry="${entryId}"]`).locator(LINKS);
+    const links = page.locator(`.commentary-panel .entry[data-entry="${entryId}"]`).locator(TAPPED);
     const out = { links: await links.count(), together: 0, wrong: [], opened: [], onText: 0 };
     for (let i = 0; i < out.links; i++) {
         for (const edge of ['top', 'bottom', 'left', 'right']) {
@@ -272,6 +296,7 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
             await page.waitForTimeout(300);
             const where = `${c.book} ${c.chapter} at ${w}px, text ${scale}%`;
             const s = await surveyTargets();
+            await showPassage(page, c.entry);
             check(`${where}: every scanned-page link is a 44px target and its whole box takes its taps`, s.links > 40 && s.small.length + s.lost.length + s.cut.length === 0, `${s.links} links: ${s.small.length} small, ${s.lost.length} lose part of their box, ${s.cut.length} with a label taller than the box${s.lost.length ? `, first ${s.lost[0]}` : ''}`);
             check(`${where}: no target lies over other text or another link`, s.overText.length + s.overLink.length === 0, `${s.overText.length} over text, ${s.overLink.length} over a link${s.overText.length ? `, first ${s.overText[0]}` : ''}`);
             const t = await tapAround(c.entry);
@@ -324,15 +349,32 @@ await page.click('.rail-toggle-btn');
 await page.locator('.rail-empty-item', { hasText: 'Commentary' }).click();
 await page.waitForSelector('.commentary-panel .entry', { timeout: 20000 });
 const pick = page.locator('.commentary-panel .resource-pick select');
+const openAbout = async () => {
+    await openOutline(page);
+    if (!(await page.locator('.commentary-panel details.about').evaluate((d) => d.open))) await page.click('.commentary-panel details.about summary');
+};
+const allCatena = allFrom(await entryIds(page), 'catena-john-3-');
+await openAbout();
 check('with two installed the section offers a choice', await pick.count() === 1 && JSON.stringify(await pick.locator('option').allInnerTexts()) === JSON.stringify(['Catena Aurea', 'Fixture Commentary']));
-check('it opens on the first, the Catena', allFrom(await entryIds(page), 'catena-john-3-') && /Thomas Aquinas/.test(await page.locator('.commentary-panel header.resource').innerText()));
+check('it opens on the first, the Catena', allCatena && /Thomas Aquinas/.test(await page.locator('.commentary-panel header.resource').innerText()));
 await page.evaluate(() => { window.__sameDocument = true; });
+// selectOption does not focus the control, so it is focused first, as a keyboard user's choice would be
+await pick.focus();
 await pick.selectOption(FIX.resource);
+// The choice is made in the outline, which stays open on the other commentary's passages with the selector still focused
+await page.waitForSelector('.commentary-panel .outline-row[data-entry="fx-john-3-16"]', { timeout: 10000 }).catch(() => {});
+const outlineKept = await page.evaluate(() => ({ rows: [...document.querySelectorAll('.commentary-panel .outline-row')].map((r) => r.dataset.entry).join(','), focus: !!document.activeElement?.matches('.commentary-panel .resource-pick select') }));
+check('choosing the other keeps the outline open on its passages, and focus on the selector', outlineKept.rows === 'fx-john-3-16' && outlineKept.focus, JSON.stringify(outlineKept));
+await page.click('.commentary-panel .passage-ref');
 await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry === 'fx-john-3-16', null, { timeout: 10000 }).catch(() => {});
+const fixtureIds = await entryIds(page);
+const fixtureText = await page.locator('.commentary-panel').innerText();
+const fixtureMeta = await page.locator('.commentary-panel .excerpt-meta').count();
+await openAbout();
 let head = await page.locator('.commentary-panel header.resource').innerText();
-check('choosing the other shows its entries and its own author, publisher and source', JSON.stringify(await entryIds(page)) === '["fx-john-3-16"]' && /Fixture Commentary/.test(head) && /Fixture Author/.test(head) && /Fixture Press, 1900/.test(head) && (await page.locator('.commentary-panel header.resource a').getAttribute('href')) === 'https://example.org/fixture', head.replace(/\s+/g, ' ').slice(0, 100));
-check('nothing of the first commentary is left on show', !/Chrysostom|Augustine/.test(await page.locator('.commentary-panel').innerText()) && /A second commentary speaks here/.test(await page.locator('.commentary-panel').innerText()));
-check('a commentary with no excerpt records shows no OCR notice or status lines', await page.locator('.commentary-panel .provenance-note').count() === 0 && await page.locator('.commentary-panel .excerpt-meta').count() === 0);
+check('choosing the other shows its entries and its own author, publisher and source', JSON.stringify(fixtureIds) === '["fx-john-3-16"]' && /Fixture Commentary/.test(head) && /Fixture Author/.test(head) && /Fixture Press, 1900/.test(head) && (await page.locator('.commentary-panel header.resource a').getAttribute('href')) === 'https://example.org/fixture', head.replace(/\s+/g, ' ').slice(0, 100));
+check('nothing of the first commentary is left on show', !/Chrysostom|Augustine/.test(fixtureText) && /A second commentary speaks here/.test(fixtureText));
+check('a commentary with no excerpt records shows no OCR notice or status lines', await page.locator('.commentary-panel .provenance-note').count() === 0 && fixtureMeta === 0);
 await page.click('#next-chapter');
 await page.waitForFunction(() => /nothing on John 4/.test(document.querySelector('.commentary-panel')?.textContent ?? ''), null, { timeout: 10000 }).catch(() => {});
 check('the choice holds across a chapter change, with its own empty state', /This commentary has nothing on John 4/.test(await page.locator('.commentary-panel').innerText()) && (await pick.inputValue()) === FIX.resource);
