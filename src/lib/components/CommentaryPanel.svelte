@@ -217,6 +217,8 @@
     }
     function toggleOutline() {
         if (!settled?.rows || entries.length === 0) return;
+        // The view changes at once, and a scroll that has not rested yet would be dropped with it
+        commitTop();
         set({ ...place, outline: !place.outline });
     }
     function toggleFollow() {
