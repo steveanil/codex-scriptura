@@ -32,13 +32,16 @@ afterEach(cleanup);
 const trigger = (c: HTMLElement, type: string) => c.querySelector<HTMLButtonElement>(`[data-clear="${type}"]`)!;
 const hints = (c: HTMLElement) => [...c.querySelectorAll('.hint')].map((h) => h.textContent);
 
+// The number is written in the runner's locale, which need not use ASCII digits
+const n = (count: number) => count.toLocaleString();
+
 describe('UserDataClears', () => {
     it('shows a live count per kind and disables the button at zero', async () => {
         const { container } = render(UserDataClears);
         await vi.waitFor(() => expect(hints(container)).toEqual([
-            '3 highlights.',
-            '2 notes. Your tag list is kept.',
-            '1 theme tag. The Themes page will be empty.',
+            `${n(3)} highlights.`,
+            `${n(2)} notes. Your tag list is kept.`,
+            `${n(1)} theme tag. The Themes page will be empty.`,
         ]));
         expect(trigger(container, 'theme').disabled).toBe(false);
 
@@ -52,7 +55,7 @@ describe('UserDataClears', () => {
         await vi.waitFor(() => expect(trigger(container, 'highlight').disabled).toBe(false));
 
         await fireEvent.click(trigger(container, 'highlight'));
-        await vi.waitFor(() => expect(getByRole('alert').textContent).toContain('Delete 3 highlights? Notes and theme tags stay.'));
+        await vi.waitFor(() => expect(getByRole('alert').textContent).toContain(`Delete ${n(3)} highlights? Notes and theme tags stay.`));
         expect(getByRole('alert').textContent).not.toContain('backup');
         const cancel = getByRole('button', { name: 'Cancel' });
         expect(document.activeElement).toBe(cancel);
@@ -71,7 +74,7 @@ describe('UserDataClears', () => {
         await fireEvent.click(trigger(container, 'highlight'));
         await vi.waitFor(() => expect(container.querySelectorAll('.confirm')).toHaveLength(1));
         await fireEvent.click(trigger(container, 'note'));
-        await vi.waitFor(() => expect(getByRole('alert').textContent).toContain('Delete 2 notes?'));
+        await vi.waitFor(() => expect(getByRole('alert').textContent).toContain(`Delete ${n(2)} notes?`));
         expect(container.querySelectorAll('.confirm')).toHaveLength(1);
 
         await fireEvent.click(getByRole('button', { name: 'Cancel' }));
@@ -93,21 +96,21 @@ describe('UserDataClears', () => {
         await vi.waitFor(() => expect(trigger(container, 'highlight').disabled).toBe(false));
 
         await fireEvent.click(trigger(container, 'highlight'));
-        await vi.waitFor(() => getByRole('button', { name: 'Delete 3 highlights' }));
-        await fireEvent.click(getByRole('button', { name: 'Delete 3 highlights' }));
+        await vi.waitFor(() => getByRole('button', { name: `Delete ${n(3)} highlights` }));
+        await fireEvent.click(getByRole('button', { name: `Delete ${n(3)} highlights` }));
 
-        await vi.waitFor(() => expect(toast.items.map((t) => t.message)).toContain('3 highlights deleted'));
+        await vi.waitFor(() => expect(toast.items.map((t) => t.message)).toContain(`${n(3)} highlights deleted`));
         expect((await db.annotations.toArray()).map((a) => a.id).sort()).toEqual(['n1', 'n2', 't1']);
         expect(onChange).toHaveBeenCalledTimes(1);
         await vi.waitFor(() => expect(trigger(container, 'highlight').disabled).toBe(true));
         expect(container.querySelector('.confirm')).toBeNull();
         expect(document.activeElement?.id).toBe('clears-heading');
 
-        const t = toast.items.find((t) => t.message === '3 highlights deleted')!;
+        const t = toast.items.find((t) => t.message === `${n(3)} highlights deleted`)!;
         expect(t.action?.label).toBe('Undo');
         await toast.act(t.id);
         expect(await db.annotations.orderBy('id').toArray()).toEqual([...SEED].sort((a, b) => a.id.localeCompare(b.id)));
         expect(onChange).toHaveBeenCalledTimes(2);
-        await vi.waitFor(() => expect(hints(container)[0]).toBe('3 highlights.'));
+        await vi.waitFor(() => expect(hints(container)[0]).toBe(`${n(3)} highlights.`));
     });
 });

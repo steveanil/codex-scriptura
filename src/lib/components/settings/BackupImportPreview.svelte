@@ -3,7 +3,7 @@
     import Button from '$lib/components/ui/Button.svelte';
     import { planImport, summarize, type Backup, type Collision, type LocalState, type TypePlan } from '$lib/utils/backup-format';
     import { formatOsisLabel } from '$lib/utils/verse-render';
-    import { formatDate } from '$lib/utils/format';
+    import { formatDate, plural } from '$lib/utils/format';
 
     /** Rendered rows per list; the rest are counted, so a file with thousands of records stays usable. */
     const LIST_CAP = 50;
@@ -43,7 +43,6 @@
     const localOnlyCount = $derived(total((p) => p.localOnly));
     const replaceRevertCount = $derived(total((p) => p.older));
 
-    const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
     const clip = (s: string) => (s.length > 90 ? `${s.slice(0, 90).trimEnd()}…` : s);
 
     type Item = { key: string; label: string; snippet?: string; was?: string };
@@ -112,7 +111,7 @@
 
 <div class="preview" role="region" aria-label="Backup preview">
     <p class="title">{name}</p>
-    <p class="line">Written {formatDate(summary.exportedAt)} by build {summary.app}: {plural(summary.notes, 'note')}, {plural(summary.highlights, 'highlight')}, {plural(summary.themes, 'theme tag')}, {plural(summary.tags, 'tag')}, {plural(summary.savedSearches, 'saved search')}{summary.scratchPad ? ', the scratch pad' : ''}.</p>
+    <p class="line">Written {formatDate(summary.exportedAt)} by build {summary.app}: {plural(summary.notes, 'note')}, {plural(summary.highlights, 'highlight')}, {plural(summary.themes, 'theme tag')}, {plural(summary.tags, 'tag')}, {plural(summary.savedSearches, 'saved search', 'saved searches')}{summary.scratchPad ? ', the scratch pad' : ''}.</p>
 
     <table class="counts">
         <caption class="line">What a merge does with each record</caption>

@@ -5,6 +5,7 @@
  * is not observable from a page.
  */
 import { db } from '@codex-scriptura/db';
+import { plural } from './format';
 
 export type StorageItem = {
     id: string;
@@ -37,7 +38,7 @@ export async function measureStorage(installedTranslations: { id: string; abbrev
         kind: 'annotations',
         bytes: JSON.stringify(annotations).length + JSON.stringify(tags).length + JSON.stringify(searches).length,
         approx: false,
-        detail: `${annotations.length.toLocaleString()} annotations`,
+        detail: plural(annotations.length, 'annotation'),
     });
 
     const indexes = await db.searchIndexes.toArray();

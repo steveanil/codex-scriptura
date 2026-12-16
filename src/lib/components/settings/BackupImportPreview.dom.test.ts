@@ -29,28 +29,31 @@ const local: LocalState = {
 };
 const props = () => ({ name: 'backup.json', backup, local, onMerge: vi.fn(), onReplace: vi.fn(), onCancel: vi.fn() });
 
+// The number is written in the runner's locale, which need not use ASCII digits
+const n = (count: number) => count.toLocaleString();
+
 describe('BackupImportPreview', () => {
     it('counts what a merge does per type', () => {
         const { getByRole } = render(BackupImportPreview, props());
         const row = getByRole('row', { name: /Annotations/ });
-        expect([...row.querySelectorAll('td')].map((td) => td.textContent)).toEqual(['1', '120', '1', '1']);
+        expect([...row.querySelectorAll('td')].map((td) => td.textContent)).toEqual([n(1), n(120), n(1), n(1)]);
     });
 
     it('lists the records merge will overwrite, capped, with the local text they replace', async () => {
         const { getByText, container } = render(BackupImportPreview, props());
-        await fireEvent.click(getByText('Show the 120 records merge will overwrite'));
+        await fireEvent.click(getByText(`Show the ${n(120)} records merge will overwrite`));
         const items = container.querySelectorAll('details')[0].querySelectorAll('.items li');
         expect(items).toHaveLength(50);
         expect(items[0].textContent).toContain('Gen 1:1 · note');
         expect(items[0].textContent).toContain('“backup text 1”');
         expect(items[0].textContent).toContain('Here now: “local text 1”');
-        expect(getByText('and 70 more records')).toBeTruthy();
+        expect(getByText(`and ${n(70)} more records`)).toBeTruthy();
     });
 
     it('says what replace removes, and replaces only after the user confirms', async () => {
         const p = props();
         const { getByRole, getByText } = render(BackupImportPreview, p);
-        const consequence = 'Replace makes this browser match the backup: it deletes 1 record that only this browser has, puts back the older backup copy of 1 record edited here since and replaces the settings here.';
+        const consequence = `Replace makes this browser match the backup: it deletes ${n(1)} record that only this browser has, puts back the older backup copy of ${n(1)} record edited here since and replaces the settings here.`;
         expect(getByText(consequence)).toBeTruthy();
         const ask = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
         await fireEvent.click(getByRole('button', { name: 'Replace everything' }));
