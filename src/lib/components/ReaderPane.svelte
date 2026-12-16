@@ -8,6 +8,7 @@
     import { calloutIndex, focusCallout, footnoteKeydown, toggleFootnote, type OpenFootnote } from '$lib/utils/footnotes';
     import StudyRail from '$lib/components/StudyRail.svelte';
     import CommentaryPanel from '$lib/components/CommentaryPanel.svelte';
+    import type { CommentaryPlace } from '$lib/commentary-reading';
     import DatasetGate from '$lib/components/DatasetGate.svelte';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import { RAIL_DEFAULT_WIDTH, clampRailWidth, type RailTab } from '$lib/stores/studyRail.svelte';
@@ -245,6 +246,13 @@
         rail.show({ id: 'commentary', kind: 'commentary', title: 'Commentary', qualifier: `${bookName} ${chapter}` });
     }
 
+    // The commentary keeps its place in the tab (issue #537). It may stay
+    // on a chapter the reader has left, so its qualifier is the chapter it
+    // shows, and the panel is its only writer.
+    function saveCommentaryPlace(place: CommentaryPlace) {
+        rail.update<CommentaryPlace>('commentary', { payload: place, qualifier: `${bookDisplayName(place.book)} ${place.chapter}` });
+    }
+
     // The Who's here tab follows the chapter: same tab, new qualifier and
     // count. Only the chapter inputs are tracked; touching rail.tabs inside
     // a tracked read would re-run the effect on its own write.
@@ -253,7 +261,6 @@
         const badge = entityCount;
         untrack(() => {
             if (rail.has('entities')) rail.update('entities', { qualifier, badge });
-            if (rail.has('commentary')) rail.update('commentary', { qualifier });
         });
     });
 
@@ -769,7 +776,14 @@
                         </a>
                     </div>
                 {:else if tab.kind === 'commentary'}
-                    <CommentaryPanel {bookId} {bookName} {chapter} selectedVerses={pane.selectedVerses} />
+                    <CommentaryPanel
+                        {bookId}
+                        {chapter}
+                        selectedVerses={pane.selectedVerses}
+                        readerSettled={!pane.loading}
+                        saved={tab.payload as CommentaryPlace | undefined}
+                        onSave={saveCommentaryPlace}
+                    />
                 {:else if tab.kind === 'lineage'}
                     {@const p = tab.payload as LineagePayload}
                     <LineageRail rootId={p.rootId} onReroot={rerootLineage} />

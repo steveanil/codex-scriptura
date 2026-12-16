@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-    answerReader, choosePassage, chooseResource, joinReader, newPlace, passageSpan, placeChange, readerLine, resolvePassage, selectedPassages,
+    answerReader, choosePassage, chooseResource, joinReader, newPlace, passageSpan, readerLine, samePlace, resolvePassage, selectedPassages,
     type CommentaryPlace, type Passage, type ReaderPlace,
 } from './commentary-reading';
 
@@ -207,12 +207,14 @@ describe('R7: another commentary', () => {
 });
 
 describe('saving', () => {
-    it('tells a scroll from a move', () => {
-        const a = at('m1-1', { answered: reader([2]) });
-        expect(placeChange(a, null)).toBe('more');
-        expect(placeChange(a, { ...a, answered: reader([2]) })).toBe('none');
-        expect(placeChange({ ...a, top: { block: 1, offset: 2 } }, a)).toBe('top');
-        expect(placeChange({ ...a, passageId: 'm1-2' }, a)).toBe('more');
-        expect(placeChange({ ...a, answered: reader([2, 3]) }, a)).toBe('more');
+    it('sees a change in any field, and none in a copy', () => {
+        const a = at('m1-1', { answered: reader([2]), top: { block: 1, offset: 2 } });
+        expect(samePlace(a, null)).toBe(false);
+        expect(samePlace(a, { ...a, answered: reader([2]), top: { block: 1, offset: 2 } })).toBe(true);
+        expect(samePlace({ ...a, top: { block: 1, offset: 3 } }, a)).toBe(false);
+        expect(samePlace({ ...a, top: null }, a)).toBe(false);
+        expect(samePlace({ ...a, passageId: 'm1-2' }, a)).toBe(false);
+        expect(samePlace({ ...a, answered: reader([2, 3]) }, a)).toBe(false);
+        expect(samePlace({ ...a, following: false }, a)).toBe(false);
     });
 });

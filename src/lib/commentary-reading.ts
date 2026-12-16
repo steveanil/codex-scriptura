@@ -47,7 +47,7 @@ function firstCovering(passages: Passage[], book: string, chapter: number, verse
     });
 }
 
-const inChapter = (place: CommentaryPlace, reader: ReaderPlace | null): reader is ReaderPlace => !!reader && reader.book === place.book && reader.chapter === place.chapter;
+const inChapter = (place: CommentaryPlace, reader: ReaderPlace | null) => !!reader && reader.book === place.book && reader.chapter === place.chapter;
 const sameReader = (a: ReaderPlace | null, b: ReaderPlace) => !!a && a.book === b.book && a.chapter === b.chapter && a.verses.length === b.verses.length && a.verses.every((v, i) => v === b.verses[i]);
 const lowest = (verses: number[]) => (verses.length ? Math.min(...verses) : null);
 
@@ -57,7 +57,7 @@ function goTo(place: CommentaryPlace, passageId: string | null): CommentaryPlace
 
 /** The passages covering the reader's selection, when the reader is in the panel's chapter. */
 export function selectedPassages(place: CommentaryPlace, reader: ReaderPlace | null, passages: Passage[]): string[] {
-    if (!inChapter(place, reader) || reader.verses.length === 0) return [];
+    if (!reader || !inChapter(place, reader) || reader.verses.length === 0) return [];
     return passages.filter((p) => {
         const [from, to] = passageSpan(p, place.book, place.chapter);
         return reader.verses.some((v) => v >= from && v <= to);
@@ -71,7 +71,7 @@ export function selectedPassages(place: CommentaryPlace, reader: ReaderPlace | n
  */
 export function resolvePassage(place: CommentaryPlace, reader: ReaderPlace | null, passages: Passage[]): CommentaryPlace {
     if (place.passageId !== null && passages.some((p) => p.id === place.passageId)) return place;
-    const v = inChapter(place, reader) ? lowest(reader.verses) : null;
+    const v = reader && inChapter(place, reader) ? lowest(reader.verses) : null;
     const id = (v !== null ? firstCovering(passages, place.book, place.chapter, v) : undefined)?.id ?? passages[0]?.id ?? null;
     return id === place.passageId ? place : goTo(place, id);
 }
@@ -132,11 +132,11 @@ export function readerLine(place: CommentaryPlace, reader: ReaderPlace | null, p
     return selected.length && !selected.includes(place.passageId ?? '') ? { kind: 'selected', passageId: selected[0] } : null;
 }
 
-/** Whether two places differ, and whether only in `top`, so a scroll can be saved later than a move. */
-export function placeChange(a: CommentaryPlace, b: CommentaryPlace | null): 'none' | 'top' | 'more' {
-    if (!b) return 'more';
+/** Whether two places are the same in every field, so the panel saves only a real change. */
+export function samePlace(a: CommentaryPlace, b: CommentaryPlace | null): boolean {
+    if (!b) return false;
     const answeredSame = a.answered === b.answered || (!!a.answered && !!b.answered && sameReader(a.answered, b.answered));
-    if (a.resourceId !== b.resourceId || a.following !== b.following || a.book !== b.book || a.chapter !== b.chapter
-        || a.passageId !== b.passageId || a.outline !== b.outline || !answeredSame) return 'more';
-    return a.top?.block === b.top?.block && a.top?.offset === b.top?.offset ? 'none' : 'top';
+    return a.resourceId === b.resourceId && a.following === b.following && a.book === b.book && a.chapter === b.chapter
+        && a.passageId === b.passageId && a.outline === b.outline && answeredSame
+        && a.top?.block === b.top?.block && a.top?.offset === b.top?.offset;
 }
