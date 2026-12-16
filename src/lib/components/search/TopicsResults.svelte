@@ -6,6 +6,7 @@
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import DatasetGate from '$lib/components/DatasetGate.svelte';
     import SearchStatus from './SearchStatus.svelte';
+    import { LatestOnly } from '$lib/utils/latestOnly';
 
     /**
      * Topics mode (Nave's, issue #28): the topics matching a subject, and
@@ -13,7 +14,7 @@
      * when a search should run; the topical index landing behind a live
      * reader (issue #244) re-runs it on its own.
      */
-    let { query, seq }: { query: string; seq: number } = $props();
+    let { query, seq, onTopicChange }: { query: string; seq: number; onTopicChange?: (id: string | null) => void } = $props();
 
     let results = $state<TopicSummary[]>([]);
     let selected = $state<Topic | null>(null);
@@ -34,27 +35,53 @@
         untrack(() => { void run(); });
     });
 
+    // A late search or topic lookup must not write over a newer one
+    const searches = new LatestOnly();
+    const opens = new LatestOnly();
+    $effect(() => () => {
+        searches.cancel();
+        opens.cancel();
+    });
+
     async function run() {
+        const isCurrent = searches.begin();
+        opens.cancel();
         selected = null;
+        onTopicChange?.(null);
         if (!query.trim()) {
             results = [];
+            searching = false;
             return;
         }
         searching = true;
         try {
-            results = await searchTopics(query);
+            const found = await searchTopics(query);
+            if (isCurrent()) results = found;
         } finally {
-            searching = false;
+            if (isCurrent()) searching = false;
         }
     }
 
     async function open(id: string) {
-        selected = (await getTopicById(id)) ?? null;
+        const isCurrent = opens.begin();
+        const topic = (await getTopicById(id)) ?? null;
+        if (!isCurrent()) return;
+        selected = topic;
+        onTopicChange?.(selected?.id ?? null);
+    }
+
+    /** Back to the matching topics; a see-also lookup still on its way must not reopen one. */
+    function closeTopic() {
+        opens.cancel();
+        selected = null;
+        onTopicChange?.(null);
     }
 
     /** Open a topic the route resolved itself (the ?topic= deep link). */
     export function showTopic(topic: Topic) {
+        opens.cancel();
         selected = topic;
+        onTopicChange?.(topic.id);
     }
 </script>
 
@@ -67,7 +94,7 @@
     <DatasetGate datasets="naves-topics" label="topical index" skeleton="row" lines={5}>
         {#if selected}
             <div class="topic-detail">
-                <button class="topic-back" onclick={() => (selected = null)}>
+                <button class="topic-back" onclick={closeTopic}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M19 12H5" /><path d="M12 19l-7-7 7-7" />
                     </svg>
