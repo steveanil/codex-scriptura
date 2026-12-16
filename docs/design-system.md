@@ -297,7 +297,9 @@ the column.
   Clear or highlight is never taken for a lookup.
   With Following off the reader moves nothing at all; one quiet line
   under the bar says where the selection or the reader is, with "Go
-  there". The rules are pure functions in `lib/commentary-reading.ts`;
+  there". With Following on, the same line says when no passage covers a
+  newly selected verse; that notice lasts only until the reader's next
+  change. The rules are pure functions in `lib/commentary-reading.ts`;
   the place (Reading, Following, the chapter, the outline and the block
   at the top) is copied to the tab's payload, so hiding the rail or
   showing another tab comes back to it.

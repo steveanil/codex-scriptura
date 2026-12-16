@@ -62,7 +62,7 @@
     });
 
     let place = $state.raw<CommentaryPlace>(untrack(() => saved ?? newPlace(readerNow())));
-    /** R2's verse that no passage covers, shown until the next move. */
+    /** R2's verse that no passage covers, shown until the reader's next change or a move. */
     let uncovered = $state<number | null>(null);
     function set(next: CommentaryPlace, notice: number | null = null) {
         if (notice !== null) uncovered = notice;
@@ -111,6 +111,7 @@
     // The reader and revert count this effect last saw: a run for the entries alone is no reader change
     let seenReader: ReaderPlace | null = null;
     let seenReverts = readerReverts;
+    const sameSelection = (a: ReaderPlace, b: ReaderPlace) => a.book === b.book && a.chapter === b.chapter && a.verses.length === b.verses.length && a.verses.every((v, i) => v === b.verses[i]);
 
     // Answer the reader, and place the passage once the chapter's entries are in
     $effect(() => {
@@ -120,6 +121,8 @@
             let next = rows ? resolvePassage(place, r, rows) : place;
             let notice: number | null = null;
             const changed = r !== seenReader;
+            // A new reader object with the same verses is no change of selection
+            const newSelection = changed && !!r && !(seenReader && sameSelection(seenReader, r));
             const reverted = changed && readerReverts !== seenReverts;
             const prior = changed ? last : null;
             if (changed) {
@@ -138,6 +141,9 @@
                 }
             }
             if (next !== place || notice !== null) set(next, notice);
+            // The notice belongs to the reader's latest change: a new one that sets none takes it away,
+            // while a run for the entries alone may set it but never takes it away
+            if (notice === null && newSelection) uncovered = null;
         });
     });
 

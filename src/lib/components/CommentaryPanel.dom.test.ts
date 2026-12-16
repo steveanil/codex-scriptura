@@ -203,6 +203,67 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
     });
 
+    describe('the notice for a verse no passage covers lasts until the reader\'s next change', () => {
+        const noticeText = (c: HTMLElement) => c.querySelector('.reader-line')?.textContent ?? null;
+        // John 1 here has 1:1-2 and 1:4, so verses 3 and 5 are covered by nothing
+        async function withNotice(props: Record<string, unknown> = {}) {
+            await receipt(DATASET);
+            const view = mount({ selectedVerses: [1], ...props });
+            await vi.waitFor(() => expect(refs(view.container)).toEqual(['catena-john-1-1']));
+            await view.rerender({ selectedVerses: [1, 3] });
+            await vi.waitFor(() => expect(noticeText(view.container)).toBe('Nothing in this commentary covers verse 3.'));
+            return view;
+        }
+        const settle = () => new Promise((r) => setTimeout(r, 30));
+
+        it('goes when the selection is emptied, or the verse deselected', async () => {
+            const a = await withNotice();
+            await a.rerender({ selectedVerses: [] });
+            await settle();
+            expect(noticeText(a.container)).toBeNull();
+            expect(refs(a.container)).toEqual(['catena-john-1-1']);
+            cleanup();
+            const b = await withNotice();
+            await b.rerender({ selectedVerses: [1] });
+            await settle();
+            expect(noticeText(b.container)).toBeNull();
+        });
+
+        it('goes when a covered verse of the passage being read is added, and the passage stays', async () => {
+            const { container, rerender } = await withNotice();
+            await rerender({ selectedVerses: [1, 2, 3] });
+            await settle();
+            expect(noticeText(container)).toBeNull();
+            expect(refs(container)).toEqual(['catena-john-1-1']);
+        });
+
+        it('goes with Follow off and does not come back with Follow on', async () => {
+            const { container } = await withNotice();
+            await fireEvent.click(q(container, '.follow-toggle'));
+            expect(noticeText(container)).toBeNull();
+            await fireEvent.click(q(container, '.follow-toggle'));
+            await settle();
+            expect(noticeText(container)).toBeNull();
+        });
+
+        it('names another uncovered verse when one is added, and goes when the panel moves', async () => {
+            const { container, rerender } = await withNotice();
+            await rerender({ selectedVerses: [1, 3, 5] });
+            await vi.waitFor(() => expect(noticeText(container)).toBe('Nothing in this commentary covers verse 5.'));
+            await rerender({ selectedVerses: [1, 3, 4, 5] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            expect(noticeText(container)).toBeNull();
+        });
+
+        it('goes when a double-click puts the selection back', async () => {
+            const { container, rerender } = await withNotice();
+            await rerender({ selectedVerses: [1], selectionReverts: 1 });
+            await settle();
+            expect(noticeText(container)).toBeNull();
+            expect(refs(container)).toEqual(['catena-john-1-1']);
+        });
+    });
+
     it('with Follow off stays put, names the selected passage, and goes there on request or when Follow is turned on', async () => {
         await receipt(DATASET);
         const { container, rerender } = mount();
