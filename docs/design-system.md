@@ -272,7 +272,8 @@ the column.
   dictionary-entry and citation tabs arrive at v0.6.0.
 - **Commentary tab** (v0.5.0, #366, #537; `CommentaryPanel.svelte`, tab
   kind `commentary`): the first resource tab and the pattern for the next.
-  One per pane, with the chapter it shows as its qualifier. It shows one
+  One per pane, with the commentary's title as its qualifier ("Commentary
+  Catena Aurea"); where it is reading is on its own passage bar. It shows one
   passage (one stored entry) at a time, never the whole chapter in one
   scroll, and keeps three things apart:
   - **Reading**: the passage on show. Previous, next, the outline and the
@@ -287,9 +288,11 @@ the column.
   selected verse moves the panel, only while Following is on, and only
   when another passage covers it. Clearing or narrowing the selection,
   highlighting, copying and a verse inside the passage being read move
-  nothing, scroll position included. A followed move is taken back when
-  the same verses are deselected within 600 ms, so the double-click of a
-  word lookup (select, then deselect) does not lose the reading place.
+  nothing, scroll position included. A word lookup never moves the panel:
+  the reader counts the second click of a double-click, which puts the
+  selection back as it was before the first, and the panel undoes that
+  pair of changes, moved or not. There is no time window; a deselect,
+  Clear or highlight is never taken for a lookup.
   With Following off the reader moves nothing at all; one quiet line
   under the bar says where the selection or the reader is, with "Go
   there". The rules are pure functions in `lib/commentary-reading.ts`;
@@ -299,16 +302,24 @@ the column.
 
   **Passage bar**: one fixed row above the only scroller, never a second
   permanent row: previous, the passage's reference with its place ("3/14")
-  as a button that opens the outline, next, Follow (`aria-pressed`). At
-  either end previous and next stay focusable with `aria-disabled`. The
-  reference truncates before anything wraps. Controls are 32px on desktop
-  and 44px on phones. Under the bar the passage reads lemma (clamped to two
-  lines, with a toggle only when it overflows), excerpts, then a foot with the
-  scanned-page link, another selected passage and the next passage. The
+  as a button that opens the outline, next, and Follow, a labelled toggle
+  (the word, no icon; `aria-pressed`, the same width on and off). At
+  either end previous and next stay focusable with `aria-disabled`. When
+  the reference and its count do not both fit, the count gives way first
+  (its position is still spoken), and only a reference too long on its own
+  ends in an ellipsis. Controls are 32px on desktop and 44px on phones. A
+  control that removes itself (Go there, a foot button, the lemma toggle)
+  leaves focus in the panel. Under the bar the passage reads lemma (clamped
+  to two lines, with a toggle only when it overflows), excerpts, then a
+  foot: the scanned-page link on the left as a link, and on the right
+  another selected passage and the next passage as quiet bordered buttons,
+  since they move the panel. The
   **outline** takes the passage's place: the commentary's title, the
   selector, "About this text" (byline, licence, source, the OCR notice),
   then one row per passage (reference, the start of its lemma, its number
-  of excerpts), the current row marked with `aria-current`.
+  of excerpts), the current row marked with `aria-current` and a row that
+  covers a selected verse tagged "selected". Choosing another commentary
+  keeps the outline, and its selector, open.
 
   The panel names no commentary: it lists what the manifest carries
   (offline, what is installed) and shows a selector only when there is
