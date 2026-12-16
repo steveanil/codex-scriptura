@@ -169,11 +169,13 @@
     let lemmaEl = $state<HTMLElement>();
     let lemmaMore = $state<HTMLButtonElement>();
     let lemmaLess = $state<HTMLButtonElement>();
-    // Each lemma button replaces the other, so focus moves to the one that takes its place
+    // Each lemma button replaces the other, so focus moves to the one that takes its place.
+    // "Show less" sits under the whole lemma: reaching it must not scroll the text just opened away.
     async function setLemmaOpen(open: boolean) {
         lemmaOpen = open;
         await tick();
-        (open ? lemmaLess : lemmaMore)?.focus();
+        if (open) lemmaLess?.focus({ preventScroll: true });
+        else lemmaMore?.focus();
     }
     $effect(() => {
         // The element is reused from passage to passage, so a new passage is measured again
