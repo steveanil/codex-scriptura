@@ -88,8 +88,8 @@ const pill = (id: string) => [...document.querySelectorAll<HTMLButtonElement>('.
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 /** Mount at an address and wait until the page has read the installed translations. */
-async function mount(href: string) {
-    window.history.replaceState(null, '', href);
+async function mount(href: string, state: unknown = null) {
+    window.history.replaceState(state, '', href);
     render(SearchPage);
     await waitFor(() => expect(db.getSavedSearches).toHaveBeenCalled());
     await settle();
@@ -201,5 +201,47 @@ describe('search page link restores (issue #513)', () => {
         navigate('/search?q=bread+of+life&mode=fulltext&translations=OEB');
         await waitFor(() => expect(activePills()).toEqual(['KJV']));
         await waitFor(() => expect(address()).toBe('/search?q=bread+of+life&mode=fulltext'));
+    });
+
+    it('an Annotations search keeps its words out of the address and on the history entry', async () => {
+        // SvelteKit keeps its own keys on the entry; they must survive
+        await mount('/search', { 'sveltekit:index': 7 });
+        await chooseMode('Annotations');
+        await type('#grace');
+        // Past the debounce, when the search runs and the address is written
+        await new Promise((r) => setTimeout(r, 300));
+        expect(location.search).toBe('?mode=annotations');
+        expect(location.href).not.toMatch(/grace/i);
+        expect(window.history.state['sveltekit:index']).toBe(7);
+
+        // Back from the reader mounts the page again on the same entry
+        cleanup();
+        render(SearchPage);
+        await waitFor(() => expect(input().value).toBe('#grace'));
+        expect(activeMode()).toBe('Annotations');
+        await new Promise((r) => setTimeout(r, 300));
+        expect(location.search).toBe('?mode=annotations');
+
+        // Leaving Annotations takes the words off the entry
+        await chooseMode('Full Text');
+        await waitFor(() => expect(location.search).toBe('?q=%23grace&mode=fulltext'));
+        expect(window.history.state).toEqual({ 'sveltekit:index': 7 });
+    });
+
+    it('an Annotations address that carries q is honoured, then rewritten without it', async () => {
+        await mount('/search?q=%23hope&mode=annotations');
+        await waitFor(() => expect(input().value).toBe('#hope'));
+        expect(activeMode()).toBe('Annotations');
+        await waitFor(() => expect(location.search).toBe('?mode=annotations'));
+
+        // Back and Forward to that entry on the same page bring the words back
+        navigate('/search?q=love&mode=fulltext');
+        await waitFor(() => expect(input().value).toBe('love'));
+        window.history.back();
+        await new Promise((r) => window.addEventListener('popstate', r, { once: true }));
+        routing.afterNavigate!({ to: { url: new URL(location.href), route: { id: '/search' } }, type: 'popstate' });
+        await waitFor(() => expect(input().value).toBe('#hope'));
+        expect(activeMode()).toBe('Annotations');
+        expect(location.search).toBe('?mode=annotations');
     });
 });

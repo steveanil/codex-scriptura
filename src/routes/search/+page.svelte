@@ -9,7 +9,7 @@
     import type { Translation, SavedSearch } from '@codex-scriptura/core';
     import type { Testament } from '$lib/search/fulltext';
     import { SearchIndexSet } from '$lib/search/index-set.svelte';
-    import { parseSearchUrl, searchHref, type SearchMode } from '$lib/search/urlState';
+    import { ANNOTATIONS_QUERY_KEY, parseSearchUrl, searchHref, type SearchMode } from '$lib/search/urlState';
     import { LatestOnly } from '$lib/utils/latestOnly';
     import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
     import type { SegmentOption } from '$lib/components/ui/segmented';
@@ -224,7 +224,21 @@
             { query, mode: searchMode, topic, testament: testamentFilter, translations: selectedTranslations, variants: includeVariants },
             { translations: defaultTranslations },
         );
-        if (href !== location.pathname + location.search) history.replaceState(history.state, '', href);
+        const stored = searchMode === 'annotations' && query.trim() ? query.trim() : null;
+        if (href === location.pathname + location.search && stored === storedAnnotationsQuery()) return;
+        let entry = history.state;
+        if (stored !== storedAnnotationsQuery()) {
+            entry = { ...entry };
+            if (stored) entry[ANNOTATIONS_QUERY_KEY] = stored;
+            else delete entry[ANNOTATIONS_QUERY_KEY];
+        }
+        history.replaceState(entry, '', href);
+    }
+
+    /** The Annotations query kept on the current history entry, out of the address. */
+    function storedAnnotationsQuery(): string | null {
+        const value: unknown = history.state?.[ANNOTATIONS_QUERY_KEY];
+        return typeof value === 'string' && value ? value : null;
     }
 
     $effect(() => {
@@ -258,7 +272,9 @@
         testamentFilter = link.testament;
         includeVariants = link.variants;
         searchMode = link.mode;
-        query = link.query;
+        // An address in Annotations mode carries no words; the entry may hold them.
+        // One that does carry q was built on purpose and is honoured.
+        query = link.mode === 'annotations' && !link.query ? storedAnnotationsQuery() ?? '' : link.query;
         if (link.topic) {
             const opened = await openTopic(link.topic, !link.query, isCurrent);
             if (!isCurrent()) return;

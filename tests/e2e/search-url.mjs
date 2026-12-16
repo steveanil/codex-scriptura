@@ -201,6 +201,39 @@ try {
     check('Forward from a bare /search: the query is back', await inputValue(page) === 'mercy', await inputValue(page));
     check('Forward from a bare /search: the address agrees', mercyAddress === '?q=mercy&mode=fulltext', mercyAddress);
 
+    // ── Annotations: the query stays out of the address ──
+    await page.goto(`${BASE}/search`);
+    await chooseMode('Annotations');
+    await page.click('#search-input');
+    await page.keyboard.type('#grace', { delay: 40 });
+    await page.waitForFunction(() => location.search.includes('mode=annotations'), null, { timeout: 30000 });
+    await page.waitForTimeout(1000);
+    const annSearch = await page.evaluate(() => location.href);
+    check('Annotations: no q in the address', !new URL(annSearch).searchParams.has('q'), annSearch);
+    check('Annotations: the words are nowhere in the address', !annSearch.toLowerCase().includes('grace'), annSearch);
+    await page.locator('a[href="/read"][aria-label="Read"]:visible').first().click();
+    await page.waitForURL(/\/read/, { timeout: 60000 });
+    await page.goBack();
+    await page.waitForURL(/\/search/, { timeout: 30000 });
+    await page.waitForFunction(() => document.querySelector('#search-input')?.value === '#grace', null, { timeout: 10000 }).catch(() => {});
+    const annBack = await page.evaluate(() => location.href);
+    check('Annotations, after Back: the query is restored', await inputValue(page) === '#grace', await inputValue(page));
+    check('Annotations, after Back: the mode is Annotations', await activeMode(page) === 'Annotations', await activeMode(page));
+    check('Annotations, after Back: still no q in the address', !new URL(annBack).searchParams.has('q'), annBack);
+    // The words do not survive a reload: with ssr = false, SvelteKit's boot
+    // navigation rewrites the entry's state with only its own keys.
+    const stateBeforeReload = await page.evaluate(() => JSON.stringify(history.state));
+    await page.reload();
+    await page.waitForSelector('#search-input');
+    await page.waitForFunction(() => document.querySelector('#search-mode [role="radio"][aria-checked="true"]')?.textContent?.trim() === 'Annotations', null, { timeout: 10000 }).catch(() => {});
+    await page.waitForTimeout(1000);
+    const stateAfterReload = await page.evaluate(() => JSON.stringify(history.state));
+    console.log(`NOTE  Annotations reload: input ${JSON.stringify(await inputValue(page))}; history.state before ${stateBeforeReload}; after ${stateAfterReload}`);
+    const annReload = await page.evaluate(() => location.href);
+    check('Annotations, after a reload: the mode is Annotations', await activeMode(page) === 'Annotations', await activeMode(page));
+    check('Annotations, after a reload: still no q in the address', !new URL(annReload).searchParams.has('q'), annReload);
+    check('Annotations, after a reload: the words are nowhere in the address', !annReload.toLowerCase().includes('grace'), annReload);
+
     // ── Older link shapes ──
     await page.goto(`${BASE}/search?q=grace`);
     await page.locator('.lex-card').first().waitFor({ timeout: 60000 });

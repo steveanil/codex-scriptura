@@ -5,6 +5,13 @@ import type { Testament } from './fulltext';
 
 export type SearchMode = 'fulltext' | 'concordance' | 'topics' | 'annotations';
 
+/**
+ * An Annotations search looks through the user's own notes and tags, so its
+ * words stay out of the address (browser history, and the request a reload
+ * sends). The page keeps them on the history entry under this key instead.
+ */
+export const ANNOTATIONS_QUERY_KEY = 'codex:annotationsQuery';
+
 const MODES: readonly SearchMode[] = ['fulltext', 'concordance', 'topics', 'annotations'];
 const TESTAMENTS: readonly Testament[] = ['OT', 'NT', 'AP'];
 
@@ -59,7 +66,7 @@ export function parseSearchUrl(params: URLSearchParams): SearchUrlRequest {
 export function searchHref(state: SearchUrlState, defaults: { translations: string[] }): string {
     const params = new URLSearchParams();
     const query = state.query.trim();
-    if (query) params.set('q', query);
+    if (query && state.mode !== 'annotations') params.set('q', query);
     // Always written beside a query: without it a single word would reopen
     // in Word Study rather than the mode it was searched in.
     if (query || state.mode !== 'fulltext') params.set('mode', state.mode);

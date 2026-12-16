@@ -25,6 +25,13 @@ describe('searchHref', () => {
         expect(href).toBe('/search?q=love&mode=concordance&testament=NT&translations=KJV%2CWEB&variants=1');
     });
 
+    it('never writes the query of an Annotations search, only its mode and testament', () => {
+        expect(searchHref({ ...base, query: '#grace', mode: 'annotations', testament: 'OT' }, defaults)).toBe(
+            '/search?mode=annotations&testament=OT',
+        );
+        expect(searchHref({ ...base, query: 'my private note', mode: 'annotations' }, defaults)).toBe('/search?mode=annotations');
+    });
+
     it('writes the topic only in Topics mode', () => {
         expect(searchHref({ ...base, query: 'love', topic: 'love' }, defaults)).toBe('/search?q=love&mode=fulltext');
         expect(searchHref({ ...base, query: 'love', mode: 'topics', topic: 'love' }, defaults)).toBe(
@@ -48,7 +55,6 @@ describe('round trip', () => {
         ['Topics: typed query differs from the topic', { ...base, query: 'lov', mode: 'topics', topic: 'love' }],
         ['empty Topics', { ...base, mode: 'topics' }],
         ['empty Annotations', { ...base, mode: 'annotations' }],
-        ['Annotations by tag', { ...base, query: '#grace', mode: 'annotations', testament: 'OT' }],
         ['other translations', { ...base, query: 'grace', translations: ['WEB', 'ASV'] }],
         ['Apocrypha only', { ...base, query: 'wisdom', testament: 'AP' }],
         ['filters with no query', { ...base, testament: 'NT', translations: ['BSB'] }],
@@ -58,6 +64,13 @@ describe('round trip', () => {
     it.each(states)('%s', (_name, state) => {
         const got = parse(searchHref(state, defaults));
         expect({ ...got, translations: got.translations ?? defaults.translations }).toEqual(state);
+    });
+
+    // Its query lives on the history entry instead (see the search page)
+    it('Annotations by tag: everything but the query', () => {
+        const state: SearchUrlState = { ...base, query: '#grace', mode: 'annotations', testament: 'OT' };
+        const got = parse(searchHref(state, defaults));
+        expect({ ...got, translations: got.translations ?? defaults.translations }).toEqual({ ...state, query: '' });
     });
 });
 
