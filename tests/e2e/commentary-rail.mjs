@@ -60,7 +60,7 @@ await page.click('#next-chapter');
 await page.waitForFunction(() => /John\s+4/.test(document.querySelector('.reader-content')?.textContent ?? ''), null, { timeout: 10000 }).catch(() => {});
 await page.locator('.study-rail .rail-tab', { hasText: 'Commentary' }).click();
 await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry?.startsWith('catena-john-4-'), null, { timeout: 20000 }).catch(() => {});
-check('a commentary tab left in the background has followed the chapter when it is brought back', allFrom(await entryIds(page), 'catena-john-4-') && /John 4/.test(await page.locator('.study-rail .rail-header').innerText()), (await entryIds(page))[0]);
+check('a commentary tab left in the background has followed the chapter when it is brought back, named on the bar, with the header naming the commentary', allFrom(await entryIds(page), 'catena-john-4-') && /^John 4:/.test(await page.locator('.commentary-panel .ref-name').innerText()) && await page.locator('.study-rail .rail-qualifier').innerText() === 'Catena Aurea', (await entryIds(page))[0]);
 await page.locator('.study-rail .rail-tab[aria-selected="true"]').focus();
 await page.keyboard.press('ArrowLeft');
 check('the arrow keys move between tabs', (await tabs(page))[0] === "Who's here*", (await tabs(page)).join(' | '));

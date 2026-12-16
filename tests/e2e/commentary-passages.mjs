@@ -60,6 +60,8 @@ const waitPassage = (id) => page.waitForFunction((id) => document.querySelector(
 const scrollTop = () => page.locator(SCROLL).evaluate((el) => Math.round(el.scrollTop));
 const following = async () => (await page.getAttribute(`${PANEL} .follow-toggle`, 'aria-pressed')) === 'true';
 const railHeader = () => page.locator('.study-rail .rail-header').innerText();
+const qualifier = () => page.locator('.study-rail .rail-qualifier').innerText().catch(() => '');
+const barName = () => page.locator(`${PANEL} .ref-name`).innerText();
 
 /** A real click at the centre of an element, once the browser agrees that the point is that element's. */
 async function clickAt(selector) {
@@ -107,6 +109,32 @@ async function wheelPassage(dy) {
     await page.mouse.wheel(0, dy);
     await page.waitForTimeout(400);
 }
+/** A point on a letter of a word in verse `n`, clear of its number, badges and links, scrolled into view first. */
+const wordIn = (n) => page.evaluate((n) => {
+    const verse = document.querySelector(`.verse[data-verse="${n}"]`);
+    verse.scrollIntoView({ block: 'center', behavior: 'instant' });
+    for (const r of verse.getClientRects()) {
+        for (let x = r.left + 40; x < r.right - 10; x += 12) {
+            const y = r.top + r.height / 2;
+            const el = document.elementFromPoint(x, y);
+            if (el?.closest('.verse')?.dataset.verse !== String(n) || el.closest('sup, .verse-num, a, button')) continue;
+            const range = document.caretRangeFromPoint(x, y);
+            if (range && /\w/.test(range.startContainer.textContent?.[range.startOffset] ?? '')) return { x, y };
+        }
+    }
+    return null;
+}, n);
+/** Back from a word lookup's tab to the commentary's. */
+async function backToCommentary() {
+    await page.waitForFunction(() => !document.querySelector('.commentary-panel'), null, { timeout: 10000 }).catch(() => {});
+    const opened = await page.locator(PANEL).count() === 0;
+    await page.locator('.study-rail .rail-tab', { hasText: 'Commentary' }).click();
+    await page.waitForSelector(`${PANEL} .entry`);
+    await page.waitForTimeout(300);
+    return opened;
+}
+const isSelected = (n) => page.locator(`.verse[data-verse="${n}"]`).evaluate((el) => el.classList.contains('selected'));
+const clearSelection = async () => { if (await page.locator('.selection-toolbar').count()) await page.getByRole('button', { name: 'Clear', exact: true }).click(); };
 /** The chapter's entries as stored, in the order the app reads them. */
 const storedEntries = (chapterId) => page.evaluate(async (chapterId) => {
     const db = await new Promise((res, rej) => { const r = indexedDB.open('codex-scriptura'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -230,10 +258,10 @@ await page.getByRole('button', { name: 'Clear', exact: true }).click();
 await clickAt(`${PANEL} .follow-toggle`);
 await moveReader('Luke 3', 'Luke 3');
 await page.waitForTimeout(600);
-check('not following: the panel and the rail header stay on Matthew 1 when the reader goes to Luke 3', await passageOnShow(page) === 'catena-matt-1-12-15' && /Matthew 1/.test(await railHeader()), `${await passageOnShow(page)}, header ${(await railHeader()).replace(/\s+/g, ' ')}`);
+check('not following: the panel stays on Matthew 1 when the reader goes to Luke 3, and the rail header still names the commentary', await passageOnShow(page) === 'catena-matt-1-12-15' && await qualifier() === 'Catena Aurea' && /^Commentary\s+Catena Aurea/.test(await railHeader()), `${await passageOnShow(page)}, header ${(await railHeader()).replace(/\s+/g, ' ')}`);
 check('the line under the bar says where the reader is', await line() === 'Reader is at Luke 3. Go there', await line());
 await clickAt(`${PANEL} .follow-toggle`);
-check('rejoining goes to Luke 3', await waitPassage('catena-luke-3-1-2') && /Luke 3/.test(await railHeader()), `${await passageOnShow(page)}, header ${(await railHeader()).replace(/\s+/g, ' ')}`);
+check('rejoining goes to Luke 3, named on the bar, with the header still naming the commentary', await waitPassage('catena-luke-3-1-2') && /^Luke 3:/.test(await barName()) && await qualifier() === 'Catena Aurea', `${await passageOnShow(page)}, bar ${await barName()}, header ${(await railHeader()).replace(/\s+/g, ' ')}`);
 
 // ── A verse in two passages ──
 await moveReader('Matt 1', 'Matthew 1');
@@ -242,8 +270,8 @@ await page.locator('.verse[data-verse="6"]').click();
 const toBoundary = await waitPassage('catena-matt-1-3-6');
 const foot = (await page.locator(`${PANEL} .passage-foot`).innerText()).replace(/\s+/g, ' ');
 await openOutline(page);
-const marked = await page.locator(`${PANEL} .outline-row:has(.row-mark)`).evaluateAll((rows) => rows.map((r) => r.dataset.entry));
-check('verse 6 goes to Matthew 1:3-6, marks 1:3-6 and 1:6-8 in the outline, and names 1:6-8 at the foot', toBoundary && JSON.stringify(marked) === '["catena-matt-1-3-6","catena-matt-1-6-8"]' && foot.includes('Also selected: Matthew 1:6-8'), `${marked.join(', ')}; foot "${foot}"`);
+const marked = await page.locator(`${PANEL} .outline-row:has(.row-mark)`).evaluateAll((rows) => rows.map((r) => `${r.dataset.entry} ${r.querySelector('.row-mark').textContent}`));
+check('verse 6 goes to Matthew 1:3-6, tags 1:3-6 and 1:6-8 "selected" in the outline, and names 1:6-8 at the foot', toBoundary && JSON.stringify(marked) === '["catena-matt-1-3-6 selected","catena-matt-1-6-8 selected"]' && foot.includes('Also selected: Matthew 1:6-8'), `${marked.join(', ')}; foot "${foot}"`);
 await clickAt(`${PANEL} .passage-ref`);
 await page.getByRole('button', { name: 'Clear', exact: true }).click();
 
@@ -356,36 +384,52 @@ const longest = await page.locator(`${PANEL} .row-lemma`).evaluateAll((els) => M
 check('an outline row carries only the start of its lemma', longest <= 111, `${longest} characters at most`);
 
 // ── A word lookup does not move the commentary ──
-// A double-click selects the verse and deselects it; the move the first click made is taken back
+// A double-click's second click puts the selection back as it was before the first, and the panel with it
 await goto('Matt', 1);
 await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
 await byOutline('catena-matt-1-12-15');
 await wheelPassage(1200);
 const reading = { id: await passageOnShow(page), top: await topBlock(), scrollTop: await scrollTop() };
-const inVerse1 = await page.evaluate(() => {
-    for (const r of document.querySelector('.verse[data-verse="1"]').getClientRects()) {
-        for (let x = r.left + 40; x < r.right - 10; x += 12) {
-            const y = r.top + r.height / 2;
-            const el = document.elementFromPoint(x, y);
-            const verse = el?.closest('.verse');
-            if (verse?.dataset.verse !== '1' || el.closest('sup, .verse-num, a, button')) continue;
-            const range = document.caretRangeFromPoint(x, y);
-            if (range && /\w/.test(range.startContainer.textContent?.[range.startOffset] ?? '')) return { x, y };
-        }
-    }
-    return null;
-});
+const inVerse1 = await wordIn(1);
 await page.mouse.dblclick(inVerse1.x, inVerse1.y);
-await page.waitForFunction(() => !document.querySelector('.commentary-panel'), null, { timeout: 10000 }).catch(() => {});
-const lookupOpened = await page.locator('.study-rail .rail-tab', { hasText: 'Commentary' }).count() === 1 && await page.locator(PANEL).count() === 0;
-await page.locator('.study-rail .rail-tab', { hasText: 'Commentary' }).click();
-await page.waitForSelector(`${PANEL} .entry`);
-await page.waitForTimeout(300);
+const lookupOpened = await backToCommentary();
 const back = { id: await passageOnShow(page), top: await topBlock() };
 check('a double-click word lookup in verse 1 leaves the commentary on its passage and block', lookupOpened && reading.scrollTop > 1000 && back.id === reading.id && back.top.block === reading.top.block && Math.abs(back.top.offset - reading.top.offset) <= 2, `${JSON.stringify(reading)} -> ${JSON.stringify(back)}, lookup tab opened: ${lookupOpened}`);
 await page.mouse.click(inVerse1.x, inVerse1.y);
 check('one click on verse 1 still follows to Matthew 1:1', await waitPassage('catena-matt-1-1'));
 await page.getByRole('button', { name: 'Clear', exact: true }).click();
+// In a verse already selected, after stepping away from its passage by hand: the first click deselects, the second selects it again
+await page.locator('.verse[data-verse="12"]').click();
+await waitPassage('catena-matt-1-12-15');
+await byOutline('catena-matt-1-8-11');
+const inVerse12 = await wordIn(12);
+await page.mouse.dblclick(inVerse12.x, inVerse12.y);
+const lookup12 = await backToCommentary();
+check('a double-click lookup in selected verse 12, after stepping by hand to Matthew 1:8-11, leaves the commentary there and verse 12 selected', lookup12 && await passageOnShow(page) === 'catena-matt-1-8-11' && await isSelected(12), `${await passageOnShow(page)}, verse 12 selected: ${await isSelected(12)}, lookup tab opened: ${lookup12}`);
+await clearSelection();
+// Clear or a highlight straight after a followed move empties the selection, and that is no revert
+await page.locator('.verse[data-verse="3"]').click();
+const toQ = await waitPassage('catena-matt-1-3-6');
+await page.getByRole('button', { name: 'Clear', exact: true }).click();
+await page.waitForTimeout(800);
+const afterClear = await passageOnShow(page);
+await page.locator('.verse[data-verse="12"]').click();
+const toQ2 = await waitPassage('catena-matt-1-12-15');
+await page.locator('.selection-toolbar .color-btn').first().click();
+await page.waitForTimeout(800);
+const afterHighlight = await passageOnShow(page);
+check('Clear at once after following verse 3, and a highlight colour at once after following verse 12, keep the passage followed to', toQ && toQ2 && afterClear === 'catena-matt-1-3-6' && afterHighlight === 'catena-matt-1-12-15', `${afterClear}, ${afterHighlight}`);
+await page.locator('.verse[data-verse="12"]').click();
+await page.getByRole('button', { name: 'Remove highlight' }).click();
+await page.waitForSelector('.selection-toolbar', { state: 'detached', timeout: 5000 });
+// Two single clicks on one verse, not a double-click: the first follows, the second only deselects
+const inVerse3 = await wordIn(3);
+await page.mouse.click(inVerse3.x, inVerse3.y);
+const firstClick = await waitPassage('catena-matt-1-3-6');
+await page.mouse.click(inVerse3.x, inVerse3.y);
+await page.waitForTimeout(800);
+check('two single clicks on verse 3: the first follows to Matthew 1:3-6, the second deselects and the panel stays', firstClick && await passageOnShow(page) === 'catena-matt-1-3-6' && !await isSelected(3), `${await passageOnShow(page)}, verse 3 selected: ${await isSelected(3)}`);
+await clearSelection();
 
 // ── Phones ──
 const phoneNumbers = [];
@@ -443,6 +487,50 @@ for (const [w, h] of [[390, 844], [360, 640], [320, 568]]) {
 }
 await page.setViewportSize({ width: 1440, height: 900 });
 
+// ── The reference at its narrowest, Follow, and the foot ──
+await goto('Matt', 27);
+await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
+const m27 = (await storedEntries('Matt.27')).map((e) => e.id);
+await byOutline(m27.at(-2));
+const foot27 = await page.evaluate(() => {
+    const look = (el) => { const cs = getComputedStyle(el); return { width: parseFloat(cs.borderTopWidth), style: cs.borderTopStyle, color: cs.borderTopColor, underline: cs.textDecorationLine }; };
+    const seen = (l) => l.width >= 1 && l.style !== 'none' && !/rgba\(.*,\s*0\)$|transparent/.test(l.color);
+    const next = [...document.querySelectorAll('.commentary-panel .passage-foot .foot-nav')].find((b) => b.textContent.startsWith('Next:'));
+    const scan = document.querySelector('.commentary-panel .passage-foot .scan-link');
+    return { next: next && { ...look(next), border: seen(look(next)), chevron: !!next.lastElementChild?.matches('svg[aria-hidden="true"]') }, scan: scan && { ...look(scan), border: seen(look(scan)) } };
+});
+check('at the foot, "Next:" looks like a button (a border, no underline, a chevron) and the scan link does not', foot27.next?.border && foot27.next.underline === 'none' && foot27.next.chevron && foot27.scan && !foot27.scan.border && foot27.scan.underline === 'underline', JSON.stringify(foot27));
+await byOutline(m27.at(-1));
+const refFit = () => page.evaluate(() => {
+    const ref = document.querySelector('.commentary-panel .passage-ref');
+    const name = ref.querySelector('.ref-name'), place = ref.querySelector('.ref-place');
+    const b = ref.getBoundingClientRect(), line = ref.querySelector('.ref-text').getBoundingClientRect(), p = place.getBoundingClientRect(), svg = ref.querySelector('svg').getBoundingClientRect();
+    const within = (q, r) => q.left >= r.left - 0.5 && q.right <= r.right + 0.5 && q.top >= r.top - 0.5 && q.bottom <= r.bottom + 0.5;
+    const hit = document.elementFromPoint(p.left + p.width / 2, p.top + p.height / 2);
+    return { name: name.textContent, cut: name.scrollWidth > name.clientWidth, count: within(p, line) && within(p, b) && !!hit?.closest('.ref-place'), chevron: within(svg, b), h: Math.round(b.height), panel: Math.round(document.querySelector('.commentary-panel').getBoundingClientRect().width) };
+});
+const fits = [];
+for (const [w, h] of [[1440, 900], [360, 640], [320, 568]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.waitForTimeout(500);
+    fits.push([w, await refFit()]);
+}
+const fitAt = (w) => fits.find(([x]) => x === w)[1];
+check('the longest reference, Matthew 27:62-66, shows whole with its count on the desktop rail and at 360x640', [1440, 360].every((w) => { const f = fitAt(w); return f.name === 'Matthew 27:62-66' && !f.cut && f.count && f.chevron; }), JSON.stringify(fits.slice(0, 2)));
+check('at 320x568 the count gives way and the reference is still whole, with the chevron in the button', (() => { const f = fitAt(320); return f.name === 'Matthew 27:62-66' && !f.cut && !f.count && f.chevron && f.h === 44; })(), JSON.stringify(fitAt(320)));
+await page.setViewportSize({ width: 360, height: 640 });
+await page.waitForTimeout(500);
+const followBox = async () => {
+    const f = await page.locator(`${PANEL} .follow-toggle`).boundingBox();
+    return { text: await page.locator(`${PANEL} .follow-toggle`).innerText(), w: Math.round(f.width), h: Math.round(f.height), next: (await page.locator(`${PANEL} .passage-next`).boundingBox()).x };
+};
+const onBox = await followBox();
+await clickAt(`${PANEL} .follow-toggle`);
+const offBox = await followBox();
+await clickAt(`${PANEL} .follow-toggle`);
+check('Follow reads "Follow" on and off, is at least 44px on a phone, and toggling it does not move Next', onBox.text === 'Follow' && offBox.text === 'Follow' && onBox.h >= 44 && onBox.w >= 44 && onBox.next === offBox.next && onBox.w === offBox.w && await following(), `${JSON.stringify(onBox)} -> ${JSON.stringify(offBox)}`);
+await page.setViewportSize({ width: 1440, height: 900 });
+
 // ── Large text ──
 const barLayout = () => page.evaluate((controls) => {
     const bar = document.querySelector('.commentary-panel .passage-bar').getBoundingClientRect();
@@ -454,8 +542,13 @@ const barLayout = () => page.evaluate((controls) => {
     rects.forEach(([c, r, el], i) => {
         if (!inside(r, bar) || r.right > window.innerWidth + 0.5) problems.push(`${c} outside the bar`);
         for (const [d, q] of rects.slice(i + 1)) if (meet(r, q)) problems.push(`${c} over ${d}`);
-        // Nothing inside a control is cut off, except the reference's own name, which ends in an ellipsis
-        for (const part of el.querySelectorAll('svg, .ref-place')) if (!inside(part.getBoundingClientRect(), r)) problems.push(`${c} clips its ${part.tagName.toLowerCase() === 'svg' ? 'icon' : 'count'}`);
+        // Nothing inside a control is cut off, except the reference's own name, which ends in an ellipsis,
+        // and its count, which is either wholly shown or wholly hidden on the clipped second line
+        for (const part of el.querySelectorAll('svg')) if (!inside(part.getBoundingClientRect(), r)) problems.push(`${c} clips its icon`);
+        for (const part of el.querySelectorAll('.ref-place')) {
+            const p = part.getBoundingClientRect(), line = el.querySelector('.ref-text').getBoundingClientRect();
+            if (!(inside(p, line) && inside(p, r)) && !(p.top >= line.bottom - 0.5)) problems.push(`${c} cuts its count`);
+        }
     });
     const rows = new Set(rects.map(([, r]) => Math.round(r.top / 4))).size;
     const tallest = Math.max(...rects.map(([, r]) => r.height));
@@ -508,6 +601,26 @@ await page.keyboard.press('Enter');
 const chosen = onRow && await waitPassage(onRow);
 const focusOnRef = await page.evaluate(() => document.activeElement?.classList.contains('passage-ref'));
 check('a row chosen from the keyboard opens its passage and puts focus on the reference', !!chosen && focusOnRef, `${onRow}, focus on the reference: ${focusOnRef}`);
+// "Go there" and the foot's "Next:" into the last passage each go away with the move; focus lands on the reference
+const focusedRef = () => page.evaluate(() => document.activeElement?.classList.contains('passage-ref') ?? false);
+const m1 = (await storedEntries('Matt.1')).map((e) => e.id);
+await byOutline(m1.at(-2));
+await clickAt(`${PANEL} .follow-toggle`);
+await page.locator('.verse[data-verse="3"]').click();
+await page.waitForSelector(`${PANEL} .reader-line .go-there`);
+await page.locator(`${PANEL} .go-there`).focus();
+await page.keyboard.press('Enter');
+const wentThere = await waitPassage('catena-matt-1-3-6');
+const focusAfterGo = await focusedRef();
+check('"Go there" from the keyboard goes to the selected passage and leaves focus on the reference', wentThere && focusAfterGo, `went: ${wentThere}, focus on the reference: ${focusAfterGo}`);
+await clearSelection();
+await byOutline(m1.at(-2));
+await page.locator(`${PANEL} .passage-foot .foot-nav`, { hasText: 'Next:' }).focus();
+await page.keyboard.press('Enter');
+const toLast = await waitPassage(m1.at(-1));
+const focusAfterNext = await focusedRef();
+check('the foot\'s "Next:" from the keyboard goes to the last passage and leaves focus on the reference', toLast && focusAfterNext, `went: ${toLast}, focus on the reference: ${focusAfterNext}`);
+await clickAt(`${PANEL} .follow-toggle`);
 
 // ── Nothing lost between passages ──
 // The page loads the app's own parser and compares each block on show with what the parser reads from the stored text

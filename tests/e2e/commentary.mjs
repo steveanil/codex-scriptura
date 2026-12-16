@@ -121,7 +121,7 @@ await page.click('#next-chapter');
 await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry?.startsWith('catena-matt-6-'), null, { timeout: 20000 }).catch(() => {});
 ids = await entryIds();
 check('the section follows the reader to the next chapter', ids.length > 0 && ids.every((id) => id.startsWith('catena-matt-6-')), ids[0]);
-check('the tab names the chapter it shows', /Matthew 6/.test(await page.locator('.study-rail .rail-header').innerText()));
+check('the tab names the commentary, and the bar the chapter it shows', await page.locator('.study-rail .rail-qualifier').innerText() === 'Catena Aurea' && /^Matthew 6:/.test(await page.locator('.commentary-panel .ref-name').innerText()), `${await page.locator('.study-rail .rail-qualifier').innerText()}, ${await page.locator('.commentary-panel .ref-name').innerText()}`);
 await page.click('.verse[data-verse="13"]');
 await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry === 'catena-matt-6-13', null, { timeout: 10000 }).catch(() => {});
 ids = await entryIds();
