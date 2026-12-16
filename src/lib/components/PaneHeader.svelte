@@ -1,6 +1,7 @@
 <script lang="ts">
     import PassagePicker from '$lib/components/PassagePicker.svelte';
     import SelectTrigger from '$lib/components/ui/SelectTrigger.svelte';
+    import PassageLabel from '$lib/components/PassageLabel.svelte';
     import ChapterPills from '$lib/components/ChapterPills.svelte';
     import TranslationSelect from '$lib/components/TranslationSelect.svelte';
     import { chapterStripMode } from '$lib/utils/chapterStrip';
@@ -47,9 +48,9 @@
             expanded={pane.bookSelectorOpen}
             onclick={() => pane.bookSelectorOpen = !pane.bookSelectorOpen}
             title="Go to a passage"
+            aria-label="{bookDisplayName(pane.book)} {pane.chapter}"
         >
-            <span class="book-name">{bookDisplayName(pane.book)}</span>
-            <span class="chapter-badge">{pane.chapter}</span>
+            <PassageLabel book={pane.book} chapter={pane.chapter} />
         </SelectTrigger>
     </div>
 
@@ -115,15 +116,6 @@
         overflow: hidden;
     }
 
-    .chapter-badge {
-        background: var(--color-accent-subtle);
-        color: var(--color-accent);
-        padding: 0 var(--space-2);
-        border-radius: var(--radius-sm);
-        font-size: var(--font-size-xs);
-        font-weight: 700;
-    }
-
     .nav-btn {
         display: flex;
         align-items: center;
@@ -155,23 +147,23 @@
             gap: var(--space-1);
         }
         .pane-nav-center { display: none; }
+        /* The same rules as the reader's bar (issue #545): the trigger
+           takes what is left, never less than a 44px target. */
         .pane-nav-left {
             flex: 1 1 auto;
-            min-width: 0;
+            min-width: calc(3 * 44px + 2 * var(--space-1));
         }
         .pane-nav-left :global(.select-trigger) {
             flex: 1 1 auto;
-            min-width: 0;
+            min-width: 44px;
             height: 44px;
+            padding: 0 6px;
+            gap: var(--space-1);
+            overflow: hidden;
         }
         .nav-btn {
             width: 44px;
             height: 44px;
-        }
-        .book-name {
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
         }
     }
 </style>
