@@ -303,6 +303,22 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
         await waitFor(() => expect(stubLog.flashes).toEqual(['KJV:Ps.1:3']));
     });
 
+    it('a picker verse is not flashed in a pane that moves on before the next frame', async () => {
+        kv.set('splitPanes', {
+            count: 3,
+            locations: [{ book: 'Gen', chapter: 1, translation: 'KJV' }, { book: 'Exod', chapter: 1, translation: 'KJV' }, { book: 'Ps', chapter: 1, translation: 'KJV' }],
+        });
+        await boot(['KJV:Gen.1', 'KJV:Exod.1', 'KJV:Ps.1']);
+        const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+        await fireEvent.click(within(screen.getAllByTestId('pane-header')[2]).getByText('picker verse'));
+        await fireEvent.click(within(panes()[2]).getByText('xref'));
+        await waitFor(() => expect(locations()).toEqual(['KJV:Gen.1', 'KJV:Exod.1', 'KJV:Exod.2']));
+        await nextFrame();
+        await nextFrame();
+        // Only the cross-reference's own flash; the picker's verse 3 was for Psalms 1
+        expect(stubLog.flashes).toEqual(['KJV:Exod.2:3']);
+    });
+
     it('a verse-preview link moves pane 0 like a cross-reference and closes the sidebar', async () => {
         await boot(['KJV:Gen.1']);
         ui.annotationSidebarOpen = true;

@@ -96,7 +96,7 @@ describe('PassagePicker verse of a typed reference', () => {
         await waitFor(() => expect(releaseExod2).not.toBeNull());
         pane.dispose();
         releaseExod2!();
-        await pickerMove();
+        expect(await pickerMove()).toBe(false);
         await settle();
         expect(onVerse).not.toHaveBeenCalled();
     });
@@ -109,10 +109,35 @@ describe('PassagePicker verse of a typed reference', () => {
         await pane.navigateTo('Gen', 3);
         expect(pane.loading).toBe(false);
         releaseExod2!();
-        await pickerMove();
+        expect(await pickerMove()).toBe(false);
         await settle();
         expect(`${pane.book}.${pane.chapter}`).toBe('Gen.3');
         expect(onVerse).not.toHaveBeenCalled();
+    });
+
+    it('a newer picker move to the same chapter is the only one that asks for its verse', async () => {
+        // Only the first read of Exodus 2 is held; the second lands at once.
+        let first = true;
+        db.getChapter.mockImplementation((_t: string, b: string, c: number) => {
+            if (b === 'Exod' && c === 2 && first) {
+                first = false;
+                return new Promise<VerseRecord[]>((r) => { releaseExod2 = () => r([verse(b, c)]); });
+            }
+            return Promise.resolve(CANON[b]?.includes(c) ? [verse(b, c)] : []);
+        });
+        const { pane, onVerse, pickerMove, input } = await openPicker('Gen', 1);
+        await enter(input, 'Exod 2:3');
+        await waitFor(() => expect(releaseExod2).not.toBeNull());
+
+        pane.bookSelectorOpen = true;
+        await enter(await screen.findByRole('textbox', { name: 'Book or reference' }), 'Exod 2:1');
+        await waitFor(() => expect(onVerse).toHaveBeenCalledWith(1));
+
+        releaseExod2!();
+        expect(await pickerMove()).toBe(false);
+        await settle();
+        expect(onVerse).toHaveBeenCalledTimes(1);
+        expect(onVerse).toHaveBeenCalledWith(1);
     });
 
     it('a chapter that does not exist falls back and asks for nothing', async () => {

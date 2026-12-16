@@ -134,8 +134,10 @@
 
     /** Flash a verse in a pane once its chapter has rendered (the passage pickers). */
     function flashIn(pane: PaneState, verse: number) {
+        const { book, chapter } = pane;
         requestAnimationFrame(() => {
-            // Found by identity in the frame: panes may have closed and shifted since.
+            // Rechecked in the frame: the pane may have closed, shifted or moved on since.
+            if (pane.loading || pane.book !== book || pane.chapter !== chapter) return;
             const extra = extraPanes.indexOf(pane);
             if (pane === pane0) paneRefAt(0)?.flashVerse(verse);
             else if (extra >= 0) paneRefAt(extra + 1)?.flashVerse(verse);

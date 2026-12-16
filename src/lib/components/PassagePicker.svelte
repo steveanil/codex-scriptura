@@ -67,11 +67,9 @@
 
     async function go(book: string, chapter: number, verse?: number) {
         if (!available.has(book)) return;
-        await pane.navigateTo(book, chapter);
-        // Only where the move really landed: navigateTo falls back to another
-        // chapter when this one does not exist, and a pane closed or moved on
-        // mid-read resolves without having loaded it.
-        if (verse === undefined || pane.loading) return;
+        if (!(await pane.navigateTo(book, chapter)) || verse === undefined) return;
+        // A move also lands when the chapter did not exist and the pane fell
+        // back to another one; the verse is not flashed there.
         const shown = pane.verses[0];
         if (shown?.book === book && shown.chapter === chapter) onVerse?.(verse);
     }
