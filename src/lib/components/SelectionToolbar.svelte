@@ -124,6 +124,11 @@
             return;
         }
         const measure = () => {
+            // Phones have no pad button; one left open there covers nearly the whole screen anyway
+            if (matchMedia('(max-width: 768px)').matches) {
+                padCover = 0;
+                return;
+            }
             const pad = document.querySelector<HTMLElement>('.scratch-pad');
             // offsetWidth, not the box: the pad is still sliding in when this first runs
             const padLeft = document.documentElement.clientWidth - (pad?.offsetWidth ?? 0);
