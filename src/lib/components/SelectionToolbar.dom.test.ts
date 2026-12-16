@@ -49,9 +49,9 @@ describe('SelectionToolbar', () => {
         expect(toolbar()).toBeNull();
         pane.selectedVerses = [1, 2, 4];
         await waitFor(() => expect(toolbar()).not.toBeNull());
-        expect(screen.getByText('3 verses selected')).toBeTruthy();
+        expect(screen.getByText(`${(3).toLocaleString()} verses selected`)).toBeTruthy();
         pane.selectedVerses = [2];
-        await waitFor(() => expect(screen.getByText('1 verse selected')).toBeTruthy());
+        await waitFor(() => expect(screen.getByText(`${(1).toLocaleString()} verse selected`)).toBeTruthy());
         expect(document.querySelector('#scratch-pad-send')).toBeNull();
         expect(document.querySelector('.selection-toolbar .action-btn:last-child')?.textContent?.trim()).toBe('Clear');
     });

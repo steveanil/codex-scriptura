@@ -29,16 +29,19 @@ describe('formatDate', () => {
 });
 
 describe('plural', () => {
+    // The number is written in the runner's locale, which need not use ASCII digits
+    const n = (count: number) => count.toLocaleString();
+
     it('drops the s only at one', () => {
-        expect(plural(0, 'verse')).toBe('0 verses');
-        expect(plural(1, 'verse')).toBe('1 verse');
-        expect(plural(2, 'verse')).toBe('2 verses');
+        expect(plural(0, 'verse')).toBe(`${n(0)} verses`);
+        expect(plural(1, 'verse')).toBe(`${n(1)} verse`);
+        expect(plural(2, 'verse')).toBe(`${n(2)} verses`);
     });
     it('groups a large count with the locale separator', () => {
-        expect(plural(31102, 'verse')).toMatch(/^31\D102 verses$/);
+        expect(plural(31102, 'verse')).toBe(`${n(31102)} verses`);
     });
     it('takes a plural that is not word + s', () => {
-        expect(plural(1, 'saved search', 'saved searches')).toBe('1 saved search');
-        expect(plural(3, 'saved search', 'saved searches')).toBe('3 saved searches');
+        expect(plural(1, 'saved search', 'saved searches')).toBe(`${n(1)} saved search`);
+        expect(plural(3, 'saved search', 'saved searches')).toBe(`${n(3)} saved searches`);
     });
 });
