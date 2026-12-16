@@ -23,6 +23,7 @@
 		"test:e2e:commentary:offline": "node tests/e2e/commentary-offline.mjs",
 		"test:e2e:commentary:rail": "node tests/e2e/commentary-rail.mjs",
 		"test:e2e:picker": "node tests/e2e/passage-picker.mjs",
+		"test:e2e:phone-bar": "node tests/e2e/phone-top-bar.mjs",
 		"docs:check": "node scripts/docs-check.mjs",
 		"data:all": "cd packages/data-pipeline && pnpm run setup",
 		"data:texts": "cd packages/data-pipeline && pnpm run setup:texts",
