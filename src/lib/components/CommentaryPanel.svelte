@@ -32,6 +32,7 @@
         readerSettled = true,
         saved,
         onSave,
+        onResource,
     }: {
         bookId: string;
         chapter: number;
@@ -43,6 +44,8 @@
         /** Read once, at mount. */
         saved?: CommentaryPlace;
         onSave?: (place: CommentaryPlace) => void;
+        /** The current commentary's title, or null when there is none; said once the catalogue is read and on every change after. */
+        onResource?: (title: string | null) => void;
     } = $props();
     const uid = $props.id();
 
@@ -79,6 +82,11 @@
     });
     const resourceId = $derived(place.resourceId);
     const current = $derived(catalog?.find((c) => c.resource.id === resourceId) ?? catalog?.[0] ?? null);
+    const title = $derived(catalog === null ? undefined : (current?.resource.title ?? null));
+    $effect(() => {
+        const t = title;
+        if (t !== undefined) untrack(() => onResource?.(t));
+    });
 
     // Rows are shown only for the resource, book and chapter they were read for, so a pending or
     // late answer never puts one chapter's entries under another
@@ -324,9 +332,7 @@
                 {@render arrow(outlineShown ? 'M18 15l-6-6-6 6' : 'M6 9l6 6 6-6')}
             </button>
             <button class="bar-btn passage-next" aria-label="Next passage" title="Next passage" aria-disabled={next ? undefined : 'true'} onclick={() => { if (next) step(1); }}>{@render arrow('M9 18l6-6-6-6')}</button>
-            <button class="bar-btn follow-toggle" aria-pressed={place.following} aria-label="Follow the reader's selection" title={place.following ? "Following the reader's selection" : "Not following the reader's selection"} onclick={toggleFollow}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2.5" fill={place.following ? 'currentColor' : 'none'} /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></svg>
-            </button>
+            <button class="bar-btn follow-toggle" aria-pressed={place.following} aria-label="Follow the reader's selection" title={place.following ? "Following the reader's selection" : "Not following the reader's selection"} onclick={toggleFollow}>Follow</button>
         </nav>
         {#if line?.kind === 'elsewhere' && reader}
             <p class="reader-line">Reader is at {bookDisplayName(reader.book)} {reader.chapter}. <button class="go-there" onclick={goThere}>Go there</button></p>
@@ -484,6 +490,7 @@
     .ref-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .ref-place { flex: none; white-space: nowrap; font-weight: 400; color: var(--color-text-secondary); }
     .passage-ref svg { flex: none; margin-left: auto; color: var(--color-text-secondary); }
+    .follow-toggle { padding: 0 var(--space-2); font-family: var(--font-ui); font-size: 0.75rem; font-weight: 500; }
     .follow-toggle[aria-pressed='true'] { color: var(--color-accent); background: var(--color-accent-subtle); border-color: var(--color-accent); }
     .follow-toggle[aria-pressed='false'] { border-color: var(--color-border); }
 

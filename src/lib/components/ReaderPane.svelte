@@ -243,14 +243,17 @@
     }
 
     function openCommentaryTab() {
-        rail.show({ id: 'commentary', kind: 'commentary', title: 'Commentary', qualifier: `${bookName} ${chapter}` });
+        rail.show({ id: 'commentary', kind: 'commentary', title: 'Commentary' });
     }
 
-    // The commentary keeps its place in the tab (issue #537). It may stay
-    // on a chapter the reader has left, so its qualifier is the chapter it
-    // shows, and the panel is its only writer.
+    // The commentary keeps its place in the tab (issue #537), and the panel
+    // is its only writer. The qualifier names the commentary; where it is
+    // reading is on the panel's own passage bar.
     function saveCommentaryPlace(place: CommentaryPlace) {
-        rail.update<CommentaryPlace>('commentary', { payload: place, qualifier: `${bookDisplayName(place.book)} ${place.chapter}` });
+        rail.update<CommentaryPlace>('commentary', { payload: place });
+    }
+    function nameCommentary(title: string | null) {
+        rail.update('commentary', { qualifier: title ?? undefined });
     }
 
     // The Who's here tab follows the chapter: same tab, new qualifier and
@@ -788,6 +791,7 @@
                         readerSettled={!pane.loading}
                         saved={tab.payload as CommentaryPlace | undefined}
                         onSave={saveCommentaryPlace}
+                        onResource={nameCommentary}
                     />
                 {:else if tab.kind === 'lineage'}
                     {@const p = tab.payload as LineagePayload}

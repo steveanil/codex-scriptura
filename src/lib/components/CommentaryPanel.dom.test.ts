@@ -205,8 +205,11 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         await receipt(DATASET);
         const { container, rerender } = mount();
         await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
-        await fireEvent.click(q(container, '.follow-toggle'));
-        expect(q(container, '.follow-toggle').getAttribute('aria-pressed')).toBe('false');
+        const follow = q(container, '.follow-toggle');
+        expect([follow.textContent, follow.getAttribute('aria-label'), follow.querySelector('svg')]).toEqual(['Follow', "Follow the reader's selection", null]);
+        await fireEvent.click(follow);
+        expect(follow.getAttribute('aria-pressed')).toBe('false');
+        expect(follow.textContent).toBe('Follow');
         await rerender({ selectedVerses: [4] });
         await vi.waitFor(() => expect(q(container, '.reader-line').textContent!.replace(/\s+/g, ' ').trim()).toBe('Selected: John 1:4. Go there'));
         expect(refs(container)).toEqual(['catena-john-1-1']);
@@ -453,8 +456,10 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         await db.commentaryEntries.put(toCommentaryEntry({ id: 'haydock-john-1-1', startRef: 'John.1.1', endRef: 'John.1.1', content: 'Ver. 1. In the beginning.' }, 'haydock'));
         await receipt(DATASET);
         await receipt('commentary:haydock');
-        const { container } = mount({ selectedVerses: [4] });
+        const onResource = vi.fn<(title: string | null) => void>();
+        const { container } = mount({ selectedVerses: [4], onResource });
         await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        expect(onResource.mock.calls).toEqual([['Catena Aurea']]);
         await openOutline(container);
         const select = container.querySelector('select')!;
         expect(container.querySelector('label.resource-pick')).not.toBeNull();
@@ -468,6 +473,7 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         expect(document.activeElement).toBe(select);
         expect(select.value).toBe('haydock');
         expect(q(container, '.resource h3').textContent).toBe('Haydock');
+        expect(onResource.mock.calls).toEqual([['Catena Aurea'], ['Haydock']]);
         expect(container.querySelector('.provenance-note')).toBeNull();
         // It has nothing on verse 4, so it opens on its first passage
         await fireEvent.click(q(container, '.passage-ref'));
@@ -475,10 +481,12 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         expect(container.textContent).not.toContain('Chrysostom');
     });
 
-    it('says so plainly when the build carries no commentary', async () => {
+    it('says so plainly when the build carries no commentary, and tells the host there is none', async () => {
         manifest = asManifest([]);
-        const { container } = mount();
+        const onResource = vi.fn<(title: string | null) => void>();
+        const { container } = mount({ onResource });
         await vi.waitFor(() => expect(container.textContent).toContain('This build carries no commentary yet.'));
+        expect(onResource.mock.calls).toEqual([[null]]);
     });
 
     it('never shows one chapter\'s entries under another while the next chapter is still being read', async () => {
