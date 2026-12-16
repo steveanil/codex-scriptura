@@ -341,6 +341,22 @@ await ensureSelected();
     await settle(200);
 }
 
+// ── The scratch pad, a drawer over the right of the window, does not hide the toolbar ──
+await page.click('#scratch-pad-toggle');
+await page.waitForSelector('.scratch-pad.open', { timeout: 5000 });
+await settle(500);
+await ensureSelected();
+{
+    const tbLoc = page.locator('.selection-toolbar');
+    const tb = await box(tbLoc), pad = await box(page.locator('.scratch-pad'));
+    const { controls, missed } = await fit(tbLoc);
+    check('with the scratch pad open the toolbar stays clear of it and every control takes its click', tb.right <= pad.left + 0.5 && missed.length === 0, `toolbar ${fmt(tb)}, pad starts ${Math.round(pad.left)}, ${controls.length} controls${missed.length ? `, missed: ${missed.join(', ')}` : ''}`);
+    await clearSelection();
+}
+// The open pad lies over its own header button
+await page.keyboard.press('Control+Shift+KeyP');
+await page.waitForSelector('.scratch-pad.open', { state: 'detached', timeout: 5000 }).catch(() => {});
+
 // ── Phones ──
 for (const [w, h] of PHONES) {
     await page.setViewportSize({ width: w, height: h });
