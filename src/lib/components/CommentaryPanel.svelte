@@ -385,7 +385,7 @@
                                         <button class="outline-row" class:current={row.e.id === passageId} data-entry={row.e.id} aria-current={row.e.id === passageId ? 'true' : undefined} onclick={() => go(row.e.id, true)}>
                                             <span class="row-head">
                                                 <span class="row-ref">{nameOf(row.e)}</span>
-                                                {#if isSelected}<span class="row-mark" aria-hidden="true"></span><span class="visually-hidden">, selected in the Bible</span>{/if}
+                                                {#if isSelected}<span class="row-mark" aria-hidden="true" title="Covers a verse selected in the Bible text">selected</span><span class="visually-hidden">, selected in the Bible</span>{/if}
                                                 <span class="row-count">{row.count === 1 ? '1 excerpt' : `${row.count} excerpts`}</span>
                                             </span>
                                             {#if row.lemma}<span class="row-lemma">{row.lemma}</span>{/if}
@@ -418,10 +418,10 @@
                                 <a class="foot-link scan-link" href={sourceLocatorUrl(entry.source)} target="_blank" rel="noopener noreferrer">{pages(entry.source)}</a>
                             {/if}
                             {#if otherSelected}
-                                <button class="foot-link" onclick={() => go(otherSelected.id, true)}>{selected.includes(passageId ?? '') ? 'Also selected' : 'Selected'}: {nameOf(otherSelected)}</button>
+                                <button class="foot-link foot-nav" onclick={() => go(otherSelected.id, true)}>{selected.includes(passageId ?? '') ? 'Also selected' : 'Selected'}: {nameOf(otherSelected)}</button>
                             {/if}
                             {#if next}
-                                <button class="foot-link" onclick={() => go(next.id, true)}>Next: {nameOf(next)}</button>
+                                <button class="foot-link foot-nav" onclick={() => go(next.id, true)}>Next: {nameOf(next)}{@render arrow('M9 18l6-6-6-6')}</button>
                             {/if}
                         </footer>
                     </section>
@@ -516,6 +516,21 @@
         text-underline-offset: 2px;
         cursor: pointer;
     }
+    /* Links at the foot that move the panel look like the bar's buttons, not like the link to the scan */
+    .foot-nav {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        min-height: 28px;
+        padding: 0 var(--space-2);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-sm);
+        color: var(--color-text-primary);
+        text-decoration: none;
+        transition: color var(--transition-fast), background var(--transition-fast);
+    }
+    .foot-nav:hover { background: var(--color-bg-hover); }
+    .foot-nav:first-of-type { margin-left: auto; }
 
     .passage-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-3) var(--space-4) var(--space-6); }
 
@@ -586,7 +601,8 @@
     .outline-row.current { border-left-color: var(--color-accent); background: var(--color-accent-subtle); }
     .row-head { display: flex; align-items: baseline; gap: var(--space-2); }
     .row-ref { font-family: var(--font-mono, monospace); font-size: 0.75rem; font-weight: 600; }
-    .row-mark { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--color-text-secondary); align-self: center; }
+    /* Echoes the outline a selected verse has in the Bible text, and is not the current row's fill */
+    .row-mark { flex: none; padding: 0 4px; font-size: 0.6875rem; line-height: 1.4; white-space: nowrap; color: var(--color-accent); border: 1px solid var(--color-accent); border-radius: var(--radius-xs); }
     .row-count { margin-left: auto; font-size: 0.75rem; color: var(--color-text-secondary); white-space: nowrap; }
     .row-lemma { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; font-size: 0.75rem; line-height: 1.5; color: var(--color-text-secondary); }
 
@@ -596,7 +612,7 @@
         .bar-btn, .passage-ref { min-width: 44px; min-height: 44px; }
         .go-there { min-height: 44px; }
         .lemma-less { display: flex; align-items: center; min-width: 44px; min-height: 44px; margin-top: 0; }
-        .passage-foot { align-items: stretch; gap: 0 var(--space-4); padding-top: 0; }
+        .passage-foot { align-items: stretch; gap: var(--space-1) var(--space-4); padding-top: 0; }
         .foot-link { display: flex; align-items: center; min-width: 44px; min-height: 44px; }
     }
 </style>

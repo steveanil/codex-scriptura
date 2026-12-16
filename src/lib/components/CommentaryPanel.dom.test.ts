@@ -170,8 +170,10 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         await fireEvent.click(q(container, '.passage-prev'));
         await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
         await openOutline(container);
-        const current = [...container.querySelectorAll('.outline-row')].map((r) => [r.getAttribute('data-entry'), r.getAttribute('aria-current'), !!r.querySelector('.row-mark'), r.querySelector('.visually-hidden')?.textContent ?? null]);
-        expect(current).toEqual([['catena-john-1-1', 'true', false, null], ['catena-john-1-4', null, true, ', selected in the Bible']]);
+        const current = [...container.querySelectorAll('.outline-row')].map((r) => [r.getAttribute('data-entry'), r.getAttribute('aria-current'), r.querySelector('.row-mark')?.textContent ?? null, r.querySelector('.visually-hidden')?.textContent ?? null]);
+        expect(current).toEqual([['catena-john-1-1', 'true', null, null], ['catena-john-1-4', null, 'selected', ', selected in the Bible']]);
+        const tag = q(container, '.row-mark');
+        expect([tag.getAttribute('aria-hidden'), tag.getAttribute('title')]).toEqual(['true', 'Covers a verse selected in the Bible text']);
         expect(container.querySelector('.outline-list')?.tagName).toBe('OL');
         await fireEvent.click(q(container, '.outline-row[data-entry="catena-john-1-4"]'));
         await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
