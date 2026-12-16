@@ -519,7 +519,8 @@
         text-underline-offset: 2px;
         cursor: pointer;
     }
-    /* Links at the foot that move the panel look like the bar's buttons, not like the link to the scan */
+    /* Links at the foot that move the panel look like the bar's buttons, not like the link to the scan.
+       The small radius keeps the corners tappable: Chrome gives a point outside a rounded corner to the parent. */
     .foot-nav {
         display: inline-flex;
         align-items: center;
@@ -527,7 +528,7 @@
         min-height: 28px;
         padding: 0 var(--space-2);
         border: 1px solid var(--color-border);
-        border-radius: var(--radius-sm);
+        border-radius: var(--radius-xs);
         color: var(--color-text-primary);
         text-decoration: none;
         transition: color var(--transition-fast), background var(--transition-fast);
