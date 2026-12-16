@@ -39,6 +39,10 @@ export class PaneState {
     // `goTo(..., { silent: true })` fires neither.
     onBeforeNavigate: (() => void) | undefined;
     onAfterNavigate: (() => void) | undefined;
+    // Fires when a move's read from storage fails. The pane has already gone
+    // back to the passage it last showed, with `loadError` set. Fires even
+    // for a silent goTo.
+    onLoadError: (() => void) | undefined;
 
     // Navigation
     book = $state('Gen');
@@ -48,6 +52,8 @@ export class PaneState {
     // Data
     verses = $state<VerseRecord[]>([]);
     loading = $state(true);
+    /** The last move failed to read from storage. Cleared when the next move begins. */
+    loadError = $state(false);
     availableChapters = $state<number[]>([]);
     availableBooks = $state<string[]>([]);
     enrichment = $state<{ persons: Person[]; places: Place[]; events: BibleEvent[] } | null>(null);
@@ -62,6 +68,22 @@ export class PaneState {
     // generation covers a whole move, list reads included, so a slower
     // earlier move can never land over a later one.
     #chapterLoad = new LatestOnly();
+    // Begun and not yet committed, failed or cancelled. `loading` cannot
+    // tell this: it starts out true before anything has been asked for.
+    #inFlight = false;
+    // Which translation and book the two lists on screen were read for.
+    // Null until a move has committed lists.
+    #listsFor: { translation: string; book: string } | null = null;
+    // The passage whose verses are on screen, with its lists: what a failed
+    // move goes back to.
+    #shown: {
+        translation: string;
+        book: string;
+        chapter: number;
+        availableBooks: string[];
+        availableChapters: number[];
+        listsFor: { translation: string; book: string } | null;
+    } | null = null;
     #annotations = new BookAnnotations();
     #disposed = false;
 
@@ -82,7 +104,7 @@ export class PaneState {
     /** Load the book and chapter lists, then the chapter, for the current location. */
     async load(): Promise<void> {
         const { translation, book, chapter } = this;
-        await this.#moveTo(this.#beginMove(), translation, book, () => chapter);
+        await this.#move(this.#beginMove(), translation, book, () => chapter, { rereadLists: true });
     }
 
     /** Set the starting location and load it (workspace boot: restore, not navigation). */
@@ -100,33 +122,88 @@ export class PaneState {
      */
     #beginMove(): () => boolean {
         this.loading = true;
+        this.loadError = false;
+        this.#inFlight = true;
         return this.#chapterLoad.begin();
     }
 
     /**
-     * Read the lists for the target, then switch translation, book, both
-     * lists and chapter in one step, so the heading, the title and the
-     * chapter strip flip together, and load the chapter. Resolves true
-     * when the chapter committed.
+     * Every move goes through here. When the lists on screen were read for
+     * the target translation and book, the location changes at once.
+     * Otherwise both lists are read first, and translation, book, both lists
+     * and chapter switch in one step, so the heading, the title and the
+     * chapter strip flip together. Then the chapter loads. `book` may be
+     * chosen from the translation's book list (a translation switch falls
+     * back when the book is missing). Resolves true when the chapter
+     * committed; a failed read resolves false, never rejects.
      */
-    async #moveTo(
+    async #move(
         isCurrent: () => boolean,
         translation: string,
-        book: string,
+        book: string | ((books: string[]) => string),
         pickChapter: (chapters: number[]) => number,
-        knownBooks?: string[],
+        opts: { rereadLists?: boolean } = {},
     ): Promise<boolean> {
-        const [books, chapters] = await Promise.all([
-            knownBooks ?? getBookList(translation),
-            getChapterList(translation, book),
-        ]);
-        if (!isCurrent()) return false;
-        this.translation = translation;
-        this.book = book;
-        this.availableBooks = books;
-        this.availableChapters = chapters;
-        this.chapter = pickChapter(chapters);
-        return this.#loadChapter(isCurrent);
+        const chooseBook = (books: string[]) => typeof book === 'string' ? book : book(books);
+        try {
+            const lists = this.#listsFor;
+            if (!opts.rereadLists && lists?.translation === translation && lists.book === chooseBook(this.availableBooks)) {
+                this.translation = translation;
+                this.book = lists.book;
+                this.chapter = pickChapter(this.availableChapters);
+            } else {
+                let books: string[];
+                let chapters: number[];
+                let target: string;
+                if (typeof book === 'string') {
+                    target = book;
+                    [books, chapters] = await Promise.all([getBookList(translation), getChapterList(translation, book)]);
+                } else {
+                    books = await getBookList(translation);
+                    if (!isCurrent()) return false;
+                    target = book(books);
+                    chapters = await getChapterList(translation, target);
+                }
+                if (!isCurrent()) return false;
+                this.translation = translation;
+                this.book = target;
+                this.availableBooks = books;
+                this.availableChapters = chapters;
+                this.#listsFor = { translation, book: target };
+                this.chapter = pickChapter(chapters);
+            }
+            return await this.#loadChapter(isCurrent);
+        } catch (err) {
+            return this.#fail(isCurrent, err);
+        }
+    }
+
+    /**
+     * A read failed. A request a newer move (or dispose) has overtaken
+     * changes nothing. The current one puts back the passage whose verses
+     * are on screen, so the pane never names one passage while showing
+     * another, and reports the failure.
+     */
+    #fail(isCurrent: () => boolean, err: unknown): false {
+        if (!isCurrent()) {
+            console.warn('[reader] A read for a passage no longer wanted failed:', err);
+            return false;
+        }
+        const shown = this.#shown;
+        if (shown) {
+            this.translation = shown.translation;
+            this.book = shown.book;
+            this.chapter = shown.chapter;
+            this.availableBooks = shown.availableBooks;
+            this.availableChapters = shown.availableChapters;
+            this.#listsFor = shown.listsFor;
+        }
+        this.loading = false;
+        this.loadError = true;
+        this.#inFlight = false;
+        this.onLoadError?.();
+        console.error('[reader] Could not load the passage:', err);
+        return false;
     }
 
     async #loadChapter(isCurrent: () => boolean): Promise<boolean> {
@@ -149,13 +226,25 @@ export class PaneState {
             }
         }
         this.verses = loaded;
+        this.#shown = {
+            translation: this.translation,
+            book: this.book,
+            chapter: this.chapter,
+            availableBooks: this.availableBooks,
+            availableChapters: this.availableChapters,
+            listsFor: this.#listsFor,
+        };
 
         // The loading gate covers annotations too: resolves on the book's
         // first emission, at once when the book has not changed.
         await this.#annotations.follow(this.book);
         if (!isCurrent()) return false;
         this.loading = false;
-        await this.refreshEnrichment();
+        this.#inFlight = false;
+        // The chapter is on screen; missing people and places do not undo that
+        await this.refreshEnrichment().catch((err) => {
+            console.warn('[reader] Could not load the chapter\'s people, places and events:', err);
+        });
         return isCurrent();
     }
 
@@ -179,28 +268,32 @@ export class PaneState {
         // A load still awaiting getChapter would otherwise pass its race
         // guard and resubscribe on the dead pane (issue #186)
         this.#disposed = true;
+        this.#inFlight = false;
         this.#chapterLoad.cancel();
         this.#annotations.dispose();
     }
 
     // ─── Navigation actions ───────────────────────────────────
 
+    // Asking for the passage already named is a no-op only with nothing in
+    // flight. With a move pending it is a real move: it stops the pending
+    // one from landing and reloads what was asked for.
+
     async navigateToBook(bookId: string): Promise<void> {
-        if (bookId === this.book) return;
+        if (bookId === this.book && !this.#inFlight) return;
         this.onBeforeNavigate?.();
         this.bookSelectorOpen = false;
         const isCurrent = this.#beginMove();
-        if (await this.#moveTo(isCurrent, this.translation, bookId, (chs) => chs[0] ?? 1)) {
+        if (await this.#move(isCurrent, this.translation, bookId, (chs) => chs[0] ?? 1)) {
             this.onAfterNavigate?.();
         }
     }
 
     async navigateToChapter(ch: number): Promise<void> {
-        if (ch === this.chapter) return;
+        if (ch === this.chapter && !this.#inFlight) return;
         this.onBeforeNavigate?.();
         const isCurrent = this.#beginMove();
-        this.chapter = ch;
-        if (await this.#loadChapter(isCurrent)) this.onAfterNavigate?.();
+        if (await this.#move(isCurrent, this.translation, this.book, () => ch)) this.onAfterNavigate?.();
     }
 
     async prevChapter(): Promise<void> {
@@ -211,13 +304,9 @@ export class PaneState {
         if (target === undefined && bookIdx <= 0) return;
         this.onBeforeNavigate?.();
         const isCurrent = this.#beginMove();
-        let landed: boolean;
-        if (target !== undefined) {
-            this.chapter = target;
-            landed = await this.#loadChapter(isCurrent);
-        } else {
-            landed = await this.#moveTo(isCurrent, this.translation, this.availableBooks[bookIdx - 1], (chs) => chs[chs.length - 1] ?? 1);
-        }
+        const landed = target !== undefined
+            ? await this.#move(isCurrent, this.translation, this.book, () => target)
+            : await this.#move(isCurrent, this.translation, this.availableBooks[bookIdx - 1], (chs) => chs[chs.length - 1] ?? 1);
         if (landed) this.onAfterNavigate?.();
     }
 
@@ -227,48 +316,45 @@ export class PaneState {
         if (target === undefined && bookIdx >= this.availableBooks.length - 1) return;
         this.onBeforeNavigate?.();
         const isCurrent = this.#beginMove();
-        let landed: boolean;
-        if (target !== undefined) {
-            this.chapter = target;
-            landed = await this.#loadChapter(isCurrent);
-        } else {
-            landed = await this.#moveTo(isCurrent, this.translation, this.availableBooks[bookIdx + 1], (chs) => chs[0] ?? 1);
-        }
+        const landed = target !== undefined
+            ? await this.#move(isCurrent, this.translation, this.book, () => target)
+            : await this.#move(isCurrent, this.translation, this.availableBooks[bookIdx + 1], (chs) => chs[0] ?? 1);
         if (landed) this.onAfterNavigate?.();
     }
 
-    /** Book and chapter in one navigation (the passage picker): one load, hooks fire once. */
-    async navigateTo(bookId: string, chapter: number): Promise<void> {
-        if (bookId === this.book && chapter === this.chapter) {
+    /**
+     * Book and chapter in one navigation (the passage picker): one load,
+     * hooks fire once. Resolves true when the pane ends on the passage
+     * (also when it was already there with nothing in flight), false when
+     * a newer move overtook it, the pane was disposed, or a read failed.
+     */
+    async navigateTo(bookId: string, chapter: number): Promise<boolean> {
+        if (bookId === this.book && chapter === this.chapter && !this.#inFlight) {
             this.bookSelectorOpen = false;
-            return;
+            return true;
         }
         this.onBeforeNavigate?.();
         this.bookSelectorOpen = false;
         const isCurrent = this.#beginMove();
-        const pick = (chs: number[]) => chs.includes(chapter) ? chapter : chs[0] ?? 1;
-        let landed: boolean;
-        if (bookId !== this.book) {
-            landed = await this.#moveTo(isCurrent, this.translation, bookId, pick);
-        } else {
-            this.chapter = pick(this.availableChapters);
-            landed = await this.#loadChapter(isCurrent);
-        }
+        const landed = await this.#move(isCurrent, this.translation, bookId, (chs) => chs.includes(chapter) ? chapter : chs[0] ?? 1);
         if (landed) this.onAfterNavigate?.();
+        return landed;
     }
 
     async switchTranslation(id: string): Promise<void> {
-        if (id === this.translation) return;
+        if (id === this.translation && !this.#inFlight) return;
         this.onBeforeNavigate?.();
         const isCurrent = this.#beginMove();
         const { book, chapter } = this;
-        const books = await getBookList(id);
-        if (!isCurrent()) return;
         // The new translation may not contain the current book (e.g. OEB's
         // partial canon) or chapter - fall back instead of rendering empty.
-        const landed = books.includes(book)
-            ? await this.#moveTo(isCurrent, id, book, (chs) => chs.includes(chapter) ? chapter : chs[0] ?? 1, books)
-            : await this.#moveTo(isCurrent, id, books[0] ?? book, () => 1, books);
+        const landed = await this.#move(
+            isCurrent,
+            id,
+            (books) => books.includes(book) ? book : books[0] ?? book,
+            // Called once the book is chosen: a different book starts at chapter 1
+            (chs) => this.book !== book ? 1 : chs.includes(chapter) ? chapter : chs[0] ?? 1,
+        );
         if (landed) this.onAfterNavigate?.();
     }
 
@@ -276,19 +362,16 @@ export class PaneState {
      * Go straight to a passage (cross-references, annotation links, history,
      * the URL). Unlike the moves above it always reloads, even onto the
      * chapter already on screen, and takes the chapter as given. Hooks fire
-     * unless `silent`. The verse is the caller's to show.
+     * unless `silent`. The verse is the caller's to show. Resolves true when
+     * the passage loaded in the pane, false when a newer move overtook it,
+     * the pane was disposed, or a read failed.
      */
-    async goTo(target: PassageTarget, opts: { silent?: boolean } = {}): Promise<void> {
+    async goTo(target: PassageTarget, opts: { silent?: boolean } = {}): Promise<boolean> {
         if (!opts.silent) this.onBeforeNavigate?.();
         const isCurrent = this.#beginMove();
-        let landed: boolean;
-        if (target.book !== this.book) {
-            landed = await this.#moveTo(isCurrent, this.translation, target.book, () => target.chapter);
-        } else {
-            this.chapter = target.chapter;
-            landed = await this.#loadChapter(isCurrent);
-        }
+        const landed = await this.#move(isCurrent, this.translation, target.book, () => target.chapter);
         if (landed && !opts.silent) this.onAfterNavigate?.();
+        return landed;
     }
 
     // ─── Serialisation ────────────────────────────────────────

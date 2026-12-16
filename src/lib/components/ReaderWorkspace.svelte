@@ -46,6 +46,7 @@
         visitCurrent();
         persistSettings();
     };
+    pane0.onLoadError = () => toast.show('That passage could not be loaded');
 
     // Installed translations only - what panes can actually render. The
     // pickers list nothing else; downloads live in Settings > Translations.
@@ -269,6 +270,7 @@
         // persistSplitLayout - a translation/chapter switch was lost on
         // reload (known-issues #14).
         pane.onAfterNavigate = () => persistSplitLayout();
+        pane.onLoadError = () => toast.show('That passage could not be loaded');
         return pane;
     }
 

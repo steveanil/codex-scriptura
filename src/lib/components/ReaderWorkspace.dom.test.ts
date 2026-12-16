@@ -73,6 +73,7 @@ vi.mock('$lib/components/ScratchPad.svelte', async () => ({ default: (await impo
 import ReaderWorkspace from './ReaderWorkspace.svelte';
 import { navHistory } from '$lib/stores/navHistory.svelte';
 import { ui } from '$lib/stores/ui.svelte';
+import { toast } from '$lib/stores/toast.svelte';
 import { stubLog } from '../../../tests/stubs/reader/log';
 
 // bind:clientWidth needs one; jsdom has none.
@@ -144,6 +145,23 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
         expect(prefs.update).toHaveBeenCalledWith({ activeTranslation: 'KJV', lastBook: 'Exod', lastChapter: 2 });
         expect(window.location.search).toBe('?book=Exod&chapter=2');
         expect(splitWrites()).toHaveLength(1);
+    });
+
+    it('a cross-reference whose chapter read fails leaves pane 0 where it was, persists nothing and says so', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            await boot(['KJV:Gen.1']);
+            db.getChapter.mockRejectedValueOnce(new Error('disk'));
+            await fireEvent.click(within(panes()[0]).getByText('xref'));
+            await waitFor(() => expect(toast.items.map((t) => t.message)).toContain('That passage could not be loaded'));
+            expect(locations()).toEqual(['KJV:Gen.1']);
+            expect(panes()[0].dataset.loading).toBe('false');
+            expect(prefs.update).not.toHaveBeenCalled();
+            expect(window.location.search).toBe('?book=Gen&chapter=1');
+            expect(splitWrites()).toEqual([]);
+        } finally {
+            error.mockRestore();
+        }
     });
 
     it('a cross-reference in an extra pane moves that pane and persists only the split layout, byte for byte', async () => {
