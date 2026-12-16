@@ -66,6 +66,20 @@ describe('ReaderEmptyState', () => {
         expect(screen.getByRole('link', { name: 'Re-download KJV in Settings' })).toBeTruthy();
     });
 
+    it('offers a retry instead of the explanations when the read failed', async () => {
+        const load = vi.fn();
+        const pane = { book: 'Ruth', chapter: 2, translation: 'KJV', availableBooks: [], loadError: true, load } as unknown as PaneState;
+        render(ReaderEmptyState, { pane });
+        const status = screen.getByRole('status');
+        expect(status.textContent).toContain('Could not load Ruth 2');
+        expect(status.textContent).toContain("Reading from this device's storage failed.");
+        expect(status.textContent).not.toContain('has no text on this device');
+        expect(screen.queryByRole('link')).toBeNull();
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+        expect(load).toHaveBeenCalledTimes(1);
+    });
+
     it('calls a missing chapter in a covered book damaged data', () => {
         render(ReaderEmptyState, { pane: paneAt('KJV', ['Gen', 'Ruth']) });
         expect(screen.getByRole('status').textContent).toContain('Ruth 2 has no verses in KJV on this device');
