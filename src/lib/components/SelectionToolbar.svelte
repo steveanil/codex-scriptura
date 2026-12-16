@@ -11,6 +11,7 @@
     import { plural } from '$lib/utils/format';
     import { ui } from '$lib/stores/ui.svelte';
     import { toast } from '$lib/stores/toast.svelte';
+    import { scratchPad } from '$lib/stores/scratchPad.svelte';
     import type { PaneState } from '$lib/stores/splitPanes.svelte';
 
     type HighlightColor = { name: string; id: string; value: string };
@@ -112,6 +113,32 @@
         toast.show(tagged > 0 ? `Tagged with "${label}"` : `Already tagged with "${label}"`);
     }
 
+    // The scratch pad is a drawer fixed over the right of the window, on top
+    // of the text. Keep the toolbar out of the part of the column it covers.
+    let dock: HTMLDivElement | undefined = $state();
+    let padCover = $state(0);
+    $effect(() => {
+        const column = dock?.parentElement;
+        if (!column || !scratchPad.isOpen) {
+            padCover = 0;
+            return;
+        }
+        const measure = () => {
+            const pad = document.querySelector<HTMLElement>('.scratch-pad');
+            // offsetWidth, not the box: the pad is still sliding in when this first runs
+            const padLeft = document.documentElement.clientWidth - (pad?.offsetWidth ?? 0);
+            padCover = pad ? Math.max(0, Math.round(column.getBoundingClientRect().right - padLeft)) : 0;
+        };
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(column);
+        window.addEventListener('resize', measure);
+        return () => {
+            observer.disconnect();
+            window.removeEventListener('resize', measure);
+        };
+    });
+
     async function removeHighlightsOnSelection() {
         if (pane.selectedVerses.length === 0) return;
         // Erase only what this pane shows - another translation's
@@ -128,7 +155,7 @@
 </script>
 
 {#if pane.selectedVerses.length > 0}
-    <div class="selection-dock">
+    <div class="selection-dock" bind:this={dock} style:right="{padCover}px">
         {#if themeInputOpen}
             <div class="theme-popover">
                 <!-- svelte-ignore a11y_autofocus -->
