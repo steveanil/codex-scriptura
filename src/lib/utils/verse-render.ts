@@ -294,3 +294,13 @@ export function verseHighlightColor(chapter: number, verseNum: number, annotatio
     highlights.sort((a, b) => b.modified - a.modified);
     return highlights[0].color ?? null;
 }
+
+/**
+ * The `verse` number of the row that shows verse `n`: its own record first,
+ * otherwise a record that joins it with earlier verses ("15-16" renders as
+ * one row, `data-verse="15"`). Undefined when no record on screen shows it.
+ */
+export function rowVerseFor(verses: VerseRecord[], n: number): number | undefined {
+    if (verses.some((v) => v.verse === n)) return n;
+    return verses.find((v) => v.verseEnd !== undefined && v.verse < n && n <= v.verseEnd)?.verse;
+}

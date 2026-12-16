@@ -22,7 +22,20 @@ describe('filterBooks', () => {
 describe('enterTarget', () => {
     it('a typed reference wins', () => {
         expect(enterTarget('Ps 23', 'Gen', 'Gen')).toEqual({ book: 'Ps', chapter: 23 });
-        expect(enterTarget('John 3:16', null, 'Gen')).toEqual({ book: 'John', chapter: 3 });
+    });
+    it('carries the verse of a typed reference', () => {
+        expect(enterTarget('John 3:16', null, 'Gen')).toEqual({ book: 'John', chapter: 3, verse: 16 });
+        expect(enterTarget('Ps 23', null, 'Gen')?.verse).toBeUndefined();
+    });
+    it('a typed range targets its first verse', () => {
+        expect(enterTarget('Gen 1:1-3', 'Gen', 'Exod')).toEqual({ book: 'Gen', chapter: 1, verse: 1 });
+    });
+    it('the highlighted book carries no verse', () => {
+        expect(enterTarget('ex', 'Exod', 'Gen')?.verse).toBeUndefined();
+    });
+    it('an unparseable query falls back to the highlight', () => {
+        expect(enterTarget('John 3:', 'John', 'Gen')).toEqual({ book: 'John', chapter: 1 });
+        expect(enterTarget('zzz 3:16', null, 'Gen')).toBeNull();
     });
     it('otherwise the highlighted book at chapter 1', () => {
         expect(enterTarget('ex', 'Exod', 'Gen')).toEqual({ book: 'Exod', chapter: 1 });
