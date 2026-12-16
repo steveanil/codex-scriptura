@@ -1009,7 +1009,7 @@ describe('restoreSplitLayout migration matrix', () => {
 
     it('returns defaults when nothing is persisted anywhere', async () => {
         expect(await restoreSplitLayout()).toEqual({
-            extraLocations: [], weights: [], syncScroll: false, scrolls: [],
+            extraLocations: [], leadLocation: null, weights: [], syncScroll: false, scrolls: [],
             showRefs: false, showDivergence: true, mapOpen: false, showEntities: false,
         });
     });
@@ -1023,6 +1023,7 @@ describe('restoreSplitLayout migration matrix', () => {
         });
         const r = await restoreSplitLayout();
         expect(r.extraLocations.map((l) => l.book)).toEqual(['Exod', 'Ps']);
+        expect(r.leadLocation).toEqual(loc('Gen'));
         expect(r.weights).toEqual([1, 2, 1]);
         expect(r.syncScroll).toBe(true);
         expect(r.scrolls).toEqual([0, 0.5, 1]);
@@ -1075,7 +1076,14 @@ describe('restoreSplitLayout migration matrix', () => {
 
     it('a rejecting kv read degrades to defaults instead of throwing', async () => {
         db.getKv.mockRejectedValue(new Error('quota'));
-        expect((await restoreSplitLayout()).extraLocations).toEqual([]);
+        const r = await restoreSplitLayout();
+        expect(r.extraLocations).toEqual([]);
+        expect(r.leadLocation).toBeNull();
+    });
+
+    it('a toggles-only stub has no lead location to resume', async () => {
+        db.getKv.mockResolvedValue({ count: 1, locations: [], syncScroll: true });
+        expect((await restoreSplitLayout()).leadLocation).toBeNull();
     });
 
     it('persistSplitPanes derives count and warns on write failures instead of throwing', async () => {

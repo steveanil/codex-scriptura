@@ -23,6 +23,18 @@ export function fractionToScrollTop(fraction: number, scrollHeight: number, clie
     return Math.min(1, Math.max(0, fraction)) * range;
 }
 
+/**
+ * Whether a pane's saved scroll still applies: only on the chapter it was
+ * saved on (issue #511), in any translation. A link to another chapter
+ * opens at the top.
+ */
+export function savedScrollApplies(
+    saved: { book: string; chapter: number } | null,
+    current: { book: string; chapter: number }
+): boolean {
+    return saved !== null && saved.book === current.book && saved.chapter === current.chapter;
+}
+
 /** Smallest share of the row a pane can be dragged down to. */
 export const MIN_PANE_FRACTION = 0.15;
 

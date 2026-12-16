@@ -10,6 +10,7 @@
     import InlineError from '$lib/components/ui/InlineError.svelte';
     import Skeleton from '$lib/components/ui/Skeleton.svelte';
     import SettingsCard from './SettingsCard.svelte';
+    import { plural } from '$lib/utils/format';
 
     type List = 'tag' | 'theme';
     /** The one row being worked on. `key` is the tag name or the theme slug. */
@@ -39,7 +40,6 @@
         };
     });
 
-    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
     const isActive = (list: List, key: string) => active?.list === list && active.key === key;
 
     function focusInput(el: HTMLInputElement) {

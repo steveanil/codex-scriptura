@@ -8,6 +8,7 @@
     import { verseToScratchBlock } from '$lib/utils/scratchPad';
     import { isVerseInAnnotation } from '$lib/utils/verse-render';
     import { formatVersesForCopy } from '$lib/utils/copy-verses';
+    import { plural } from '$lib/utils/format';
     import { ui } from '$lib/stores/ui.svelte';
     import { toast } from '$lib/stores/toast.svelte';
     import type { PaneState } from '$lib/stores/splitPanes.svelte';
@@ -128,7 +129,7 @@
 
 {#if pane.selectedVerses.length > 0}
     <div class="selection-toolbar">
-        <span class="selection-count">{pane.selectedVerses.length} verses selected</span>
+        <span class="selection-count">{plural(pane.selectedVerses.length, 'verse')} selected</span>
 
         <div class="toolbar-divider"></div>
 

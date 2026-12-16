@@ -56,26 +56,26 @@ function freshMaxKey(): unknown {
 
 /**
  * Get all books that have verses for a translation, in canonical order.
+ * Books outside the canonical BOOKS list are never returned.
  *
- * Index-only scan: `uniqueKeys()` on the [translationId+book+chapter]
- * compound index yields ~1 key per chapter (~1.2K) without hydrating the
- * ~31K verse records - this runs on every navigation load, per pane.
+ * One single-key probe per canonical book on the
+ * [translationId+book+chapter] index, all in one read transaction. Asking
+ * "does this book have any key" costs about 84 index reads, where walking
+ * every chapter key of the translation took about 1.3K cursor steps and
+ * was some 35x slower in the browser (issue #525). This runs on every book
+ * change, per pane, and once per installed translation in the library.
  */
 export async function getBookList(translationId: string): Promise<string[]> {
-    const keys = await db.verses
-        .where('[translationId+book+chapter]')
-        .between(
-            [translationId, Dexie.minKey, Dexie.minKey],
-            [translationId, freshMaxKey(), freshMaxKey()],
-        )
-        .uniqueKeys();
-
-    const books = new Set<string>();
-    for (const k of keys) books.add((k as unknown as [string, string, number])[1]);
-
-    // Only include books that exist in the canonical BOOKS array
-    const canonicalOrder = BOOKS.map(b => b.osisId);
-    return canonicalOrder.filter(id => books.has(id));
+    const hits = await db.transaction('r', db.verses, () =>
+        Promise.all(BOOKS.map((b) =>
+            db.verses
+                .where('[translationId+book+chapter]')
+                .between([translationId, b.osisId, Dexie.minKey], [translationId, b.osisId, freshMaxKey()])
+                .limit(1)
+                .keys(),
+        )),
+    );
+    return BOOKS.filter((_, i) => hits[i].length > 0).map((b) => b.osisId);
 }
 
 /**

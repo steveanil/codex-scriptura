@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { ResourceDescriptor } from '@codex-scriptura/core';
 import { appearanceSummary, dictionaryTitle, groupRefsByBook, sourceCredits, withoutFields } from './entityFacts';
 
+// The number is written in the runner's locale, which need not use ASCII digits
+const n = (count: number) => count.toLocaleString();
+
 describe('groupRefsByBook (issue #455)', () => {
     it('groups by book in canonical order with the earliest reference of each book', () => {
         const groups = groupRefsByBook(['John.19.1', 'Matt.27.13', 'Matt.27.2', 'Acts.3.13', 'John.18.29', '1Tim.6.13']);
@@ -19,8 +22,8 @@ describe('groupRefsByBook (issue #455)', () => {
     });
 
     it('summarises verses and books with plurals', () => {
-        expect(appearanceSummary(groupRefsByBook(['Gen.1.1']))).toBe('1 verse in 1 book');
-        expect(appearanceSummary(groupRefsByBook(['Gen.1.1', 'Exod.1.1', 'Exod.1.2']))).toBe('3 verses in 2 books');
+        expect(appearanceSummary(groupRefsByBook(['Gen.1.1']))).toBe(`${n(1)} verse in ${n(1)} book`);
+        expect(appearanceSummary(groupRefsByBook(['Gen.1.1', 'Exod.1.1', 'Exod.1.2']))).toBe(`${n(3)} verses in ${n(2)} books`);
     });
 });
 

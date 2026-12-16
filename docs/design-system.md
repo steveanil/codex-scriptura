@@ -304,6 +304,14 @@ have something to follow:
   a swipe; the scrim hides the rail and keeps its tabs. Header, tab strip
   and body are unchanged.
 - **Verse badges** get taller padding on touch.
+- **A link that stands alone in a rail tab** (the commentary's scanned-page
+  links) is a 44px target with room of its own: its row grows to hold the
+  box, the box takes the place of the margins around it, and no other
+  text or link lies under it. Do not get the size from a negative margin.
+  A box laid over its neighbours loses its lower edge to whatever follows
+  it and takes taps meant for the line above. The 44px is a minimum, so a
+  label that wraps at a large text size grows the box. A link inside a
+  sentence stays text.
 - The passage picker stacks its book and chapter columns.
 
 ## Settings

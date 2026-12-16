@@ -2,12 +2,15 @@
     import { onDestroy, onMount, tick, untrack } from 'svelte';
     import { resolveActiveTranslation } from '$lib/utils/activeTranslation';
     import { page } from '$app/state';
+    import { afterNavigate } from '$app/navigation';
     import { toast } from '$lib/stores/toast.svelte';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import { getInstalledTranslations, getSavedSearches, saveSearch, deleteSavedSearch, parseStrongsQuery, getTopicById } from '@codex-scriptura/db';
     import type { Translation, SavedSearch } from '@codex-scriptura/core';
     import type { Testament } from '$lib/search/fulltext';
     import { SearchIndexSet } from '$lib/search/index-set.svelte';
+    import { ANNOTATIONS_QUERY_KEY, parseSearchUrl, searchHref, type SearchMode } from '$lib/search/urlState';
+    import { LatestOnly } from '$lib/utils/latestOnly';
     import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
     import type { SegmentOption } from '$lib/components/ui/segmented';
     import FullTextResults from '$lib/components/search/FullTextResults.svelte';
@@ -23,7 +26,6 @@
     // ── Search mode ───────────────────────────────────────
     // The standalone Lexicon mode was folded into Word Study (issue #27):
     // mode=lexicon deep links and saved searches map to concordance.
-    type SearchMode = 'fulltext' | 'concordance' | 'topics' | 'annotations';
     let searchMode = $state<SearchMode>('fulltext');
     // Four modes today; at five the SegmentedControl becomes a dropdown on
     // its own (issue #252), so morphology (#32) and boolean search can join.
@@ -33,7 +35,6 @@
         { value: 'topics', label: 'Topics', title: 'Nave\'s topical index' },
         { value: 'annotations', label: 'Annotations', title: 'Your notes, highlights and theme tags' },
     ];
-    const isSearchMode = (m: string | null): m is SearchMode => MODE_OPTIONS.some((o) => o.value === m);
     const TESTAMENT_OPTIONS: SegmentOption<Testament>[] = [
         { value: 'all', label: 'All' }, { value: 'OT', label: 'OT', title: 'Old Testament' }, { value: 'NT', label: 'NT', title: 'New Testament' }, { value: 'AP', label: 'AP', title: 'Apocrypha' },
     ];
@@ -51,6 +52,12 @@
     let seq = $state(0);
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     let topics = $state<ReturnType<typeof TopicsResults>>();
+    // A search restored from an address; anything the user does takes the screen back
+    const linkRun = new LatestOnly();
+    onDestroy(() => {
+        linkRun.cancel();
+        if (debounceTimer) clearTimeout(debounceTimer);
+    });
 
     // ── Indexes ───────────────────────────────────────────
     // Full Text reads them; the pills and the placeholder show their state.
@@ -78,23 +85,27 @@
     }
 
     function switchMode(mode: SearchMode) {
+        linkRun.cancel();
         pendingTopic = null;
         searchMode = mode;
         runSearch();
     }
 
     function clearQuery() {
+        linkRun.cancel();
         query = '';
         runSearch();
     }
 
     /** From a Word Study group or lexicon card: the full concordance of a Strong's number. */
     function openOccurrences(strongsId: string) {
+        linkRun.cancel();
         query = strongsId;
         switchMode('concordance');
     }
 
     function toggleTranslation(id: string) {
+        linkRun.cancel();
         if (selectedTranslations.includes(id)) {
             if (selectedTranslations.length === 1) return; // Keep at least one
             selectedTranslations = selectedTranslations.filter((t) => t !== id);
@@ -105,6 +116,7 @@
     }
 
     function setTestamentFilter(f: Testament) {
+        linkRun.cancel();
         testamentFilter = f;
         // An empty query lists every annotation, so the testament filter applies to it too
         if (query.trim() || searchMode === 'annotations') scheduleSearch();
@@ -144,6 +156,7 @@
     }
 
     function applySavedSearch(s: SavedSearch) {
+        linkRun.cancel();
         pendingTopic = null;
         query = s.query;
         // A saved search may reference translations removed since it was
@@ -164,27 +177,125 @@
     // A topic deep link that arrives before the topical index is installed
     // (first run, or the index mid-refresh) finds nothing at mount. It is
     // kept and opened when the index lands, not dropped (issue #457).
-    let pendingTopic = $state<string | null>(null);
+    // `query` is the query the link carried, empty for a bare ?topic= link.
+    let pendingTopic = $state<{ id: string; query: string } | null>(null);
+    let openTopicId = $state<string | null>(null);
 
-    async function openTopic(id: string): Promise<boolean> {
+    /**
+     * Opens a topic; a bare ?topic= link has no query, so it takes the topic's name.
+     * `isCurrent` turns false once a newer link or the user owns the screen; a stale open writes nothing.
+     */
+    async function openTopic(id: string, queryFromName: boolean, isCurrent: () => boolean): Promise<boolean> {
         const topic = await getTopicById(id);
-        if (!topic) return false;
-        query = topic.name;
+        if (!topic || !isCurrent()) return false;
+        if (queryFromName) query = topic.name;
         runSearch();
         await tick();
+        if (!isCurrent()) return false;
         topics?.showTopic(topic);
         return true;
     }
 
     $effect(() => {
-        const id = pendingTopic;
-        if (!id || !datasetStatus.isInstalled('naves-topics')) return;
+        const pending = pendingTopic;
+        if (!pending || !datasetStatus.isInstalled('naves-topics')) return;
         untrack(() => {
             pendingTopic = null;
             // The index can land long after mount; by then the user may have
             // typed or moved to another mode, and the link must not replace that
-            if (searchMode === 'topics' && !query.trim()) void openTopic(id);
+            if (searchMode === 'topics' && query.trim() === pending.query) void openTopic(pending.id, !pending.query, linkRun.begin());
         });
+    });
+
+    // ── The address (issue #513) ──────────────────────────
+    // Mirrored when a search is dispatched (`seq`) or a discrete piece of
+    // state changes, never per keystroke: browsers rate-limit replaceState.
+    // SvelteKit's own replaceState is shallow routing and Back would land on
+    // the URL the page loaded with, so this uses the history API directly,
+    // as the reader does, keeping SvelteKit's entry in history.state.
+    let urlReady = $state(false);
+    let defaultTranslations: string[] = ['KJV'];
+
+    function writeAddress() {
+        // A topic still waiting for the index stays in the address until the user types
+        const pending = pendingTopic;
+        const topic = openTopicId ?? (pending && query.trim() === pending.query ? pending.id : null);
+        const href = searchHref(
+            { query, mode: searchMode, topic, testament: testamentFilter, translations: selectedTranslations, variants: includeVariants },
+            { translations: defaultTranslations },
+        );
+        const stored = searchMode === 'annotations' && query.trim() ? query.trim() : null;
+        if (href === location.pathname + location.search && stored === storedAnnotationsQuery()) return;
+        let entry = history.state;
+        if (stored !== storedAnnotationsQuery()) {
+            entry = { ...entry };
+            if (stored) entry[ANNOTATIONS_QUERY_KEY] = stored;
+            else delete entry[ANNOTATIONS_QUERY_KEY];
+        }
+        history.replaceState(entry, '', href);
+    }
+
+    /** The Annotations query kept on the current history entry, out of the address. */
+    function storedAnnotationsQuery(): string | null {
+        const value: unknown = history.state?.[ANNOTATIONS_QUERY_KEY];
+        return typeof value === 'string' && value ? value : null;
+    }
+
+    $effect(() => {
+        void seq;
+        void searchMode;
+        void testamentFilter;
+        void selectedTranslations.join(',');
+        void includeVariants;
+        void openTopicId;
+        void pendingTopic;
+        if (!urlReady) return;
+        untrack(writeAddress);
+    });
+
+    /**
+     * The search an address describes: a deep link, a bookmark, or Back to
+     * one (see urlState.ts for the legacy link shapes). Resolves once a
+     * topic it names is open, or kept pending for the topical index.
+     */
+    async function applyLink(params: URLSearchParams) {
+        const isCurrent = linkRun.begin();
+        // A search typed just before must not fire over the restored one
+        if (debounceTimer) clearTimeout(debounceTimer);
+        const link = parseSearchUrl(params);
+        pendingTopic = null;
+        // As with a saved search: only what is still installed. None of it
+        // installed, or none named, means the default selection.
+        const installed = new Set(availableTranslations.map((t) => t.id));
+        const restorable = (link.translations ?? []).filter((id) => installed.has(id));
+        selectedTranslations = restorable.length > 0 ? restorable : [...defaultTranslations];
+        testamentFilter = link.testament;
+        includeVariants = link.variants;
+        searchMode = link.mode;
+        // An address in Annotations mode carries no words; the entry may hold them.
+        // One that does carry q was built on purpose and is honoured.
+        query = link.mode === 'annotations' && !link.query ? storedAnnotationsQuery() ?? '' : link.query;
+        if (link.topic) {
+            const opened = await openTopic(link.topic, !link.query, isCurrent);
+            if (!isCurrent()) return;
+            if (!opened) pendingTopic = { id: link.topic, query: link.query };
+        } else {
+            runSearch();
+        }
+        urlReady = true;
+    }
+
+    // A navigation to this route while it is on screen (the sidebar's Search
+    // link, or Back and Forward between two searches) does not remount it.
+    // The navigation that mounted it is ignored: onMount reads that one.
+    let linksReady = false;
+    afterNavigate(({ to, type }) => {
+        if (!linksReady || to?.route.id !== '/search') return;
+        // An address with a search is applied. A bare one is the empty search
+        // when Back or Forward lands on it; the bare Search link keeps what is on screen.
+        if (to.url.search) void applyLink(to.url.searchParams);
+        else if (type === 'popstate') void applyLink(new URLSearchParams());
+        else if (urlReady) writeAddress();
     });
 
     onMount(async () => {
@@ -195,33 +306,14 @@
         // Default selection: KJV when installed, else the first installed.
         const defaultId = resolveActiveTranslation(undefined, availableTranslations.map((t) => t.id)).id;
         if (defaultId) selectedTranslations = [defaultId];
-        translationsLoaded = true;
+        defaultTranslations = [...selectedTranslations];
 
-        // Deep link: /search?q=word[&mode=fulltext|concordance|topics|annotations].
-        // The reader's dictionary card links here; single words from that
-        // entry point default to Word Study (an exhaustive concordance is
-        // what "search this word in the Bible" means), phrases to Full Text.
-        // mode=lexicon predates the fold into Word Study (issue #27).
-        const q = page.url.searchParams.get('q')?.trim();
-        const topicParam = page.url.searchParams.get('topic')?.trim();
-        if (topicParam) {
-            // /search?topic=forgiveness deep-links straight into a topic
-            searchMode = 'topics';
-            if (!(await openTopic(topicParam))) pendingTopic = topicParam;
-        } else if (q) {
-            query = q;
-            const mode = page.url.searchParams.get('mode');
-            if (isSearchMode(mode)) {
-                searchMode = mode;
-            } else if (mode === 'lexicon' || !q.includes(' ')) {
-                searchMode = 'concordance';
-            }
-            runSearch();
-        } else if (page.url.searchParams.get('mode') === 'annotations') {
-            // The one mode with something to show for an empty query
-            searchMode = 'annotations';
-            runSearch();
-        }
+        // A bare /search leaves alone whatever was typed while this loaded
+        const restoring = page.url.search ? applyLink(page.url.searchParams) : undefined;
+        linksReady = true;
+        translationsLoaded = true;
+        await restoring;
+        urlReady = true;
     });
 </script>
 
@@ -273,7 +365,7 @@
                                     ? 'Building index…'
                                     : failedIndexes.length > 0 ? 'Search index failed to build' : 'Loading…'}
                     bind:value={query}
-                    oninput={scheduleSearch}
+                    oninput={() => { linkRun.cancel(); scheduleSearch(); }}
                     id="search-input"
                 />
                 {#if query}
@@ -351,7 +443,7 @@
                     <input
                         type="checkbox"
                         bind:checked={includeVariants}
-                        onchange={() => { if (query.trim()) runSearch(); }}
+                        onchange={() => { linkRun.cancel(); if (query.trim()) runSearch(); }}
                     />
                     Match word variants (loved, loves, loveth…)
                 </label>
@@ -361,7 +453,7 @@
         <!-- Results: one component per mode, each owning its results -->
         <div class="search-results">
             {#if searchMode === 'topics'}
-                <TopicsResults bind:this={topics} {query} {seq} />
+                <TopicsResults bind:this={topics} {query} {seq} onTopicChange={(id) => (openTopicId = id)} />
             {:else if searchMode === 'annotations'}
                 <AnnotationResults {query} {seq} testament={testamentFilter} />
             {:else if searchMode === 'concordance'}

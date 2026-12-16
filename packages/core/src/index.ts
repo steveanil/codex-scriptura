@@ -78,7 +78,7 @@ export type { DatasetPart } from './datasets.js';
 export { extractLemmas, normalizeStrongsToken } from './verse-wire.js';
 export { parseVerseNotes } from './verse-notes.js';
 export type { NoteRun, VerseNote } from './verse-notes.js';
-export { resolveBook, parseReference, formatReference, toOsisId, parseOsisId, compareCanonical } from './refs.js';
+export { resolveBook, parseReference, formatReference, toOsisId, parseOsisId, parseOsisPassage, compareCanonical } from './refs.js';
 export type { ParsedOsisId } from './refs.js';
 export { escapeHtml, escapeAttr, escapeRegex } from './escape.js';
 export { COMMENTARY_CONTENT_FORMAT, parseCommentaryMarkdown, commentaryBlockKeys, commentaryEntryProblem, chaptersCovered, toCommentaryEntry, sourceLocatorUrl } from './commentary.js';

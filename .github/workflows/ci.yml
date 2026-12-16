@@ -66,7 +66,8 @@ jobs:
 
   # Release PRs (develop -> main) ship whatever the pipeline produces, so the
   # documented dataset counts are checked against a fresh manifest, the same
-  # way deploy.yml builds it (issue #361).
+  # way deploy.yml builds it (issue #361), and the golden tests are run
+  # against the corpora it wrote.
   docs-truth:
     name: Docs vs pipeline output (release PR)
     if: github.event_name == 'pull_request' && github.base_ref == 'main' && github.head_ref == 'develop'
@@ -113,6 +114,14 @@ jobs:
 
       - name: Run data pipeline (fetch, import, copy to static)
         run: pnpm --dir packages/data-pipeline run setup
+
+      # The unit-test job has no pipeline output, so every golden test skips
+      # there. Here they run against all of it, and with GOLDEN_REQUIRE_DATA
+      # a corpus that is missing fails instead of skipping.
+      - name: Golden tests against the pipeline output
+        run: pnpm exec vitest run packages/data-pipeline/src/golden
+        env:
+          GOLDEN_REQUIRE_DATA: '1'
 
       - name: Documentation truth check against the manifest
         run: pnpm run docs:check --require-manifest
