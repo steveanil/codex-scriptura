@@ -146,8 +146,9 @@
     const entry = $derived(index >= 0 ? entries[index] : null);
     const selected = $derived(selectedPassages(place, reader, entries));
     const line = $derived(readerLine(place, reader, entries));
-    // An open outline stays while another commentary's entries are read, so its selector is never torn down
-    const outlineShown = $derived(place.outline ? !settled?.error : !!settled?.rows && entries.length === 0);
+    // An open outline stays while another commentary's entries are read, so its selector is never torn down;
+    // on arrival it waits for the entries, as it always has
+    const outlineShown = $derived(place.outline ? (settled ? !settled.error : loaded !== null) : !!settled?.rows && entries.length === 0);
     const hasProvenance = $derived(entries.some((e) => e.excerpts?.length));
 
     function label(e: CommentaryEntry): string {
