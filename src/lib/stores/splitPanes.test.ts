@@ -663,7 +663,7 @@ describe('a failed read never rejects a move and never leaves it loading (issue 
         expect(pane.loadError).toBe(false);
         expect(failures).toEqual([]);
         expect(events).toEqual(['before:Gen.1', 'after:Gen.2']);
-        expect(warnSpy).toHaveBeenCalledTimes(1);
+        await vi.waitFor(() => expect(warnSpy).toHaveBeenCalledTimes(1));
     });
 });
 
@@ -708,6 +708,39 @@ describe('goTo and navigateTo report whether they landed', () => {
         expect(await pick).toBe(false);
     });
 
+    it('land when the chapter is on screen, without waiting for its people and places', async () => {
+        const pane = await makePane({ book: 'Gen', chapter: 1 });
+        const events = trackHooks(pane);
+        const first = deferred<{ persons: { id: string }[]; places: never[]; events: never[] }>();
+        db.getEntitiesForChapter.mockImplementationOnce(() => first.promise);
+        const jump = pane.goTo({ book: 'Gen', chapter: 2 });
+        expect(await Promise.race([jump, flush().then(() => 'still pending')])).toBe(true);
+        expect(events).toEqual(['before:Gen.1', 'after:Gen.2']);
+
+        db.getEntitiesForChapter.mockResolvedValueOnce({ persons: [{ id: 'enoch' }], places: [], events: [] });
+        expect(await Promise.race([pane.navigateTo('Gen', 3), flush().then(() => 'still pending')])).toBe(true);
+        await vi.waitFor(() => expect(pane.enrichment).toEqual({ persons: [{ id: 'enoch' }], places: [], events: [] }));
+        first.resolve({ persons: [{ id: 'cain' }], places: [], events: [] });
+        await flush();
+        expect(pane.enrichment).toEqual({ persons: [{ id: 'enoch' }], places: [], events: [] });
+        expectShowing(pane, 'KJV:Gen.3');
+        expect(events).toEqual(['before:Gen.1', 'after:Gen.2', 'before:Gen.2', 'after:Gen.3']);
+    });
+
+    it('the after hook has fired when loading clears, with the people and places still being read', async () => {
+        const pane = await makePane({ book: 'Gen', chapter: 1 });
+        const seen: Array<[string, boolean]> = [];
+        pane.onAfterNavigate = () => seen.push([`${pane.book}.${pane.chapter}`, pane.loading]);
+        const held = deferred<{ persons: never[]; places: never[]; events: never[] }>();
+        db.getEntitiesForChapter.mockImplementationOnce(() => held.promise);
+        const move = pane.navigateToChapter(3);
+        await vi.waitFor(() => expect(db.getEntitiesForChapter).toHaveBeenCalledTimes(2));
+        expect(pane.loading).toBe(false);
+        expect(await Promise.race([move.then(() => 'resolved'), flush().then(() => 'still pending')])).toBe('resolved');
+        expect(seen).toEqual([['Gen.3', false]]);
+        held.resolve({ persons: [], places: [], events: [] });
+    });
+
     it('navigateTo onto the passage on screen, with nothing in flight, resolves true without reading', async () => {
         const pane = await makePane({ book: 'Gen', chapter: 2 });
         db.getBookList.mockClear();
@@ -743,17 +776,16 @@ describe('PaneState loading gate and enrichment', () => {
     it('enrichment keeps its previous value until the new chapter\'s arrives', async () => {
         db.getEntitiesForChapter.mockResolvedValueOnce(ents('adam'));
         const pane = await makePane({ book: 'Gen', chapter: 1 });
-        expect(pane.enrichment).toEqual(ents('adam'));
+        await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('adam')));
 
         const next = deferred<ReturnType<typeof ents>>();
         db.getEntitiesForChapter.mockImplementationOnce(() => next.promise);
-        const nav = pane.navigateToChapter(2);
+        await pane.navigateToChapter(2);
         await vi.waitFor(() => expect(db.getEntitiesForChapter).toHaveBeenCalledTimes(2));
         expect(pane.loading).toBe(false);
         expect(pane.enrichment).toEqual(ents('adam'));
         next.resolve(ents('cain'));
-        await nav;
-        expect(pane.enrichment).toEqual(ents('cain'));
+        await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('cain')));
     });
 
     it('an enrichment result for a superseded load is discarded', async () => {
@@ -763,9 +795,11 @@ describe('PaneState loading gate and enrichment', () => {
         db.getEntitiesForChapter.mockImplementationOnce(() => stale.promise).mockResolvedValueOnce(ents('seth'));
         const nav2 = pane.navigateToChapter(2);
         await vi.waitFor(() => expect(db.getEntitiesForChapter).toHaveBeenCalledTimes(1));
-        await pane.navigateToChapter(3);
-        stale.resolve(ents('abel'));
         await nav2;
+        await pane.navigateToChapter(3);
+        await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('seth')));
+        stale.resolve(ents('abel'));
+        await flush();
         expect(pane.enrichment).toEqual(ents('seth'));
     });
 
