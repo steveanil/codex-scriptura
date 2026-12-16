@@ -59,14 +59,15 @@ afterEach(cleanup);
 async function openPicker(book: string, chapter: number) {
     const pane = new PaneState({ book, chapter, translation: 'KJV' });
     await pane.load();
-    const afterNavigate = vi.fn();
-    pane.onAfterNavigate = afterNavigate;
+    // The picker's own move: awaiting it means the move is over, landed or not.
+    const nav = vi.spyOn(pane, 'navigateTo');
+    const pickerMove = () => nav.mock.results[0].value;
     const onVerse = vi.fn();
     render(PassagePicker, { pane, translations, onVerse });
     pane.bookSelectorOpen = true;
     const input = await screen.findByRole('textbox', { name: 'Book or reference' });
     db.getChapter.mockClear();
-    return { pane, onVerse, afterNavigate, input };
+    return { pane, onVerse, pickerMove, input };
 }
 
 async function enter(input: HTMLElement, text: string) {
@@ -90,34 +91,34 @@ describe('PassagePicker verse of a typed reference', () => {
 
     it('a pane closed while the chapter is read asks for nothing', async () => {
         holdExodus2();
-        const { pane, onVerse, afterNavigate, input } = await openPicker('Gen', 1);
+        const { pane, onVerse, pickerMove, input } = await openPicker('Gen', 1);
         await enter(input, 'Exod 2:3');
         await waitFor(() => expect(releaseExod2).not.toBeNull());
         pane.dispose();
         releaseExod2!();
-        await waitFor(() => expect(afterNavigate).toHaveBeenCalled());
+        await pickerMove();
         await settle();
         expect(onVerse).not.toHaveBeenCalled();
     });
 
     it('a pane that moved on while the chapter was read asks for nothing', async () => {
         holdExodus2();
-        const { pane, onVerse, afterNavigate, input } = await openPicker('Gen', 1);
+        const { pane, onVerse, pickerMove, input } = await openPicker('Gen', 1);
         await enter(input, 'Exod 2:3');
         await waitFor(() => expect(releaseExod2).not.toBeNull());
         await pane.navigateTo('Gen', 3);
         expect(pane.loading).toBe(false);
         releaseExod2!();
-        await waitFor(() => expect(afterNavigate).toHaveBeenCalledTimes(2));
+        await pickerMove();
         await settle();
         expect(`${pane.book}.${pane.chapter}`).toBe('Gen.3');
         expect(onVerse).not.toHaveBeenCalled();
     });
 
     it('a chapter that does not exist falls back and asks for nothing', async () => {
-        const { pane, onVerse, afterNavigate, input } = await openPicker('Gen', 1);
+        const { pane, onVerse, pickerMove, input } = await openPicker('Gen', 1);
         await enter(input, 'Exod 9:1');
-        await waitFor(() => expect(afterNavigate).toHaveBeenCalled());
+        await pickerMove();
         await settle();
         expect(`${pane.book}.${pane.chapter}`).toBe('Exod.1');
         expect(onVerse).not.toHaveBeenCalled();
