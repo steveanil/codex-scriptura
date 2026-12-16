@@ -18,6 +18,7 @@ import { commentaryBlockKeys, commentaryEntryProblem, type CommentaryExcerptMeta
 import { sha256String } from './core/checksums.js';
 import { dataDir } from './core/paths.js';
 import { intendedText, renderingProblems } from './core/commentary-rendering.js';
+import { GOLDEN_DATA_REQUIRED } from './core/golden.js';
 
 type SampleBlock = { markdown: string; tag: string; runs: [kind: string, text: string][]; record?: CommentaryExcerptMeta };
 type Sample = { entry: string; startRef: string; endRef: string; heading?: string; source: CommentarySourceLocator; blocks: SampleBlock[] };
@@ -46,6 +47,8 @@ describe(`golden sample - ${sample.resource}`, () => {
 });
 
 const corpora = fs.existsSync(processedDir) ? fs.readdirSync(processedDir).filter((f) => /^commentary-[a-z0-9-]+\.json$/.test(f)).sort() : [];
+
+it.runIf(GOLDEN_DATA_REQUIRED)(`the pipeline wrote the ${sample.resource} corpus`, () => expect(corpora).toContain(`commentary-${sample.resource}.json`));
 
 describe.runIf(corpora.length > 0)('every entry of every commentary corpus the pipeline has written', () => {
     for (const file of corpora) {
