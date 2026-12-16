@@ -78,6 +78,32 @@ await page.click('.rail-toggle-btn');
 await page.waitForSelector('.commentary-panel .entry', { timeout: 20000 });
 check('showing the rail again brings the commentary back as it was', allFrom(await entryIds(page), 'catena-john-4-'));
 
+// ── Scrolling ──
+// Real wheel input. scrollIntoView, which the rest of this suite uses, also moves a clipped box that a person cannot scroll (issue #505).
+const titleTop = () => page.locator('.commentary-panel header.resource h3').evaluate((h) => h.getBoundingClientRect().top);
+const wheelOverCommentary = async (dy) => {
+    const body = await page.locator('.study-rail .rail-body').boundingBox();
+    const before = await titleTop();
+    await page.mouse.move(body.x + body.width / 2, body.y + body.height / 2);
+    await page.mouse.wheel(0, dy);
+    await page.waitForTimeout(300);
+    return Math.round(before - await titleTop());
+};
+let moved = await wheelOverCommentary(600);
+check('a wheel over the commentary scrolls it', moved === 600, `moved ${moved}px`);
+// Narrowing to a verse swaps the list under the reader, who should land on the entry's heading and not partway down it
+await page.locator('.verse[data-verse="2"]').click();
+await page.waitForFunction(() => document.querySelectorAll('.commentary-panel .entry').length === 1, null, { timeout: 10000 }).catch(() => {});
+const narrowed = await page.evaluate(() => { const p = document.querySelector('.commentary-panel'); return { entries: p.querySelectorAll('.entry').length, top: Math.round(p.scrollTop), room: p.scrollHeight - p.clientHeight }; });
+check('narrowing to a selected verse starts at the top', narrowed.entries === 1 && narrowed.room > 600 && narrowed.top === 0, JSON.stringify(narrowed));
+await page.locator('.verse[data-verse="2"]').click();
+await page.waitForFunction(() => document.querySelectorAll('.commentary-panel .entry').length > 1, null, { timeout: 10000 }).catch(() => {});
+await page.setViewportSize({ width: 390, height: 844 });
+await page.waitForTimeout(400);
+moved = await wheelOverCommentary(300);
+check('and in the phone sheet', moved === 300, `moved ${moved}px`);
+await page.setViewportSize({ width: 1440, height: 900 });
+
 // ── Phone layout ──
 // Links to scans open a new tab. This records which link a click reached and keeps the tab from opening.
 await page.addInitScript(() => {
