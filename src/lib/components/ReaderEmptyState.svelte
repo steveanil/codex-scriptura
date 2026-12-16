@@ -30,6 +30,8 @@
         const current = translationId;
         const preferredId = preferences.value?.activeTranslation;
         const gen = ++coveringGeneration;
+        // Nothing was read, so there is no coverage gap to explain
+        if (pane.loadError) return;
         // installedCoverage reads the catalog and install set synchronously
         // before its first await, so a download finishing re-runs this.
         (async () => {
@@ -41,7 +43,13 @@
 </script>
 
 <div class="reader-empty" role="status">
-    {#if emptyReason === 'book-not-covered'}
+    {#if pane.loadError}
+        <p class="reader-empty-title">Could not load {bookName} {chapter}</p>
+        <p class="reader-empty-note">Reading from this device's storage failed.</p>
+        <div class="reader-empty-actions">
+            <Button size="sm" variant="secondary" onclick={() => pane.load()}>Try again</Button>
+        </div>
+    {:else if emptyReason === 'book-not-covered'}
         <p class="reader-empty-title">{translationAbbr} does not include {bookName}</p>
         {#if translationMeta?.coverage}
             <p class="reader-empty-note">{translationMeta.name} is a partial translation ({translationMeta.coverage}). The missing books are an upstream fact, not a download problem.</p>

@@ -74,6 +74,27 @@ describe('BookAnnotations', () => {
         await second;
     });
 
+    it('following the same book again before its first emission waits for that emission', async () => {
+        const anns = new BookAnnotations();
+        const first = anns.follow('Gen');
+        const again = anns.follow('Gen');
+        expect(await settled(again)).toBe(false);
+        observers.get('Gen')!.next([note('Gen')]);
+        expect(await settled(again)).toBe(true);
+        expect(await settled(first)).toBe(true);
+
+        expect(await settled(anns.follow('Gen'))).toBe(true);
+        expect(db.observeAnnotationsForBook).toHaveBeenCalledTimes(1);
+    });
+
+    it('a switch to another book resolves a repeated follow still waiting on the first', async () => {
+        const anns = new BookAnnotations();
+        anns.follow('Gen');
+        const again = anns.follow('Gen'); // Gen never emits
+        anns.follow('Exod');
+        expect(await settled(again)).toBe(true);
+    });
+
     it('a pending follow resolves when a newer book supersedes it', async () => {
         const anns = new BookAnnotations();
         const gen = anns.follow('Gen'); // never emits
