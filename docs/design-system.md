@@ -283,16 +283,19 @@ the column.
     bar, on by default.
 
   **The selection does not own the panel.** Selecting verses is also how a
-  reader highlights, notes, tags and copies them, so only a newly selected
-  verse moves the panel, only while Following is on, and only when another
-  passage covers it. Clearing or narrowing the selection, highlighting,
-  copying and a verse inside the passage being read move nothing, scroll
-  position included. With Following off the reader moves nothing at all;
-  one quiet line under the bar says where the selection or the reader is,
-  with "Go there". The rules are pure functions in
-  `lib/commentary-reading.ts`; the place (Reading, Following, the chapter,
-  the outline and the block at the top) is copied to the tab's payload, so
-  hiding the rail or showing another tab comes back to it.
+  reader highlights, notes, tags and copies them, so only a newly
+  selected verse moves the panel, only while Following is on, and only
+  when another passage covers it. Clearing or narrowing the selection,
+  highlighting, copying and a verse inside the passage being read move
+  nothing, scroll position included. A followed move is taken back when
+  the same verses are deselected within 600 ms, so the double-click of a
+  word lookup (select, then deselect) does not lose the reading place.
+  With Following off the reader moves nothing at all; one quiet line
+  under the bar says where the selection or the reader is, with "Go
+  there". The rules are pure functions in `lib/commentary-reading.ts`;
+  the place (Reading, Following, the chapter, the outline and the block
+  at the top) is copied to the tab's payload, so hiding the rail or
+  showing another tab comes back to it.
 
   **Passage bar**: one fixed row above the only scroller, never a second
   permanent row: previous, the passage's reference with its place ("3/14")
@@ -300,7 +303,7 @@ the column.
   either end previous and next stay focusable with `aria-disabled`. The
   reference truncates before anything wraps. Controls are 32px on desktop
   and 44px on phones. Under the bar the passage reads lemma (clamped to two
-  lines, a button that shows all of it), excerpts, then a foot with the
+  lines, with a toggle only when it overflows), excerpts, then a foot with the
   scanned-page link, another selected passage and the next passage. The
   **outline** takes the passage's place: the commentary's title, the
   selector, "About this text" (byline, licence, source, the OCR notice),
@@ -310,13 +313,14 @@ the column.
   The panel names no commentary: it lists what the manifest carries
   (offline, what is installed) and shows a selector only when there is
   more than one. Its header (title, author, publisher, license, first
-  source) comes from the resource descriptor. The body sits behind `DatasetGate`, so entries are
-  read only once the dataset's receipt is present. Content is drawn by
-  `CommentaryContent.svelte` from parser tokens, never as HTML. A resource
-  that carries per-excerpt records gets a status line under each excerpt
-  (citation checked and by whom, unverified OCR reading, or unresolved
-  with its question) and a link to the scanned page; a resource without
-  them shows neither. Citations stay text until they are checked.
+  source) comes from the resource descriptor. The body sits behind
+  `DatasetGate`, so entries are read only once the dataset's receipt is
+  present. Content is drawn by `CommentaryContent.svelte` from parser
+  tokens, never as HTML. A resource that carries per-excerpt records
+  gets a status line under each excerpt (citation checked and by whom,
+  unverified OCR reading, or unresolved with its question) and a link to
+  the scanned page; a resource without them shows neither. Citations
+  stay text until they are checked.
 - **Plugin contract** (v1.1.0): an executable plugin registers a panel
   through `registerPanel` ([plugin-api.md](plugin-api.md)) and it appears
   as a tab of kind `plugin` through the same `rail.show()`, rendered
