@@ -13,8 +13,11 @@
      * read from. A record is matched to its block by the block's own text,
      * so one made for another reading attaches to nothing. The citation
      * itself stays plain text whatever its status.
+     *
+     * `from` and `to` (exclusive) render only some blocks. Keys are still
+     * taken over the whole content, so a record binds to the same block.
      */
-    let { content, excerpts, source }: { content: string; excerpts?: CommentaryExcerptMeta[]; source?: CommentarySourceLocator } = $props();
+    let { content, excerpts, source, from = 0, to }: { content: string; excerpts?: CommentaryExcerptMeta[]; source?: CommentarySourceLocator; from?: number; to?: number } = $props();
     const blocks = $derived(parseCommentaryMarkdown(content));
     const records = $derived.by(() => {
         if (!excerpts?.length) return [];
@@ -32,36 +35,38 @@
 
 <div class="commentary">
     {#each blocks as block, i (i)}
-        {#if block.type === 'heading'}
-            <h4>{@render inline(block.children)}</h4>
-        {:else if block.type === 'quote'}
-            <blockquote>{@render inline(block.children)}</blockquote>
-        {:else}
-            <p>{@render inline(block.children)}</p>
-        {/if}
-        {@const meta = records[i]}
-        {#if meta}
-            <div class="excerpt-meta" data-citation={meta.citation ?? 'none'}>
-                {#if meta.citation === 'checked'}
-                    <span class="status checked" title="The margin citation was read against the scanned page {checkedBy(meta)}">Citation checked against the page <small>({checkedBy(meta)})</small></span>
-                {:else if meta.citation === 'unverified'}
-                    <span class="status unverified" title="The citation is what the OCR read in the margin of the scan; nobody has checked it against the page">Citation unverified (OCR reading)</span>
-                {:else if meta.citation === 'unresolved'}
-                    <span class="status unresolved">Citation unresolved</span>
-                {/if}
-                {#if meta.text === 'possibly-incomplete'}
-                    <span class="status incomplete" title="A comparison suggests words are missing here and the page has not been read to settle it">This excerpt may be incomplete</span>
-                {/if}
-                {#if source}
-                    <a class="page-link" href={sourceLocatorUrl({ ...source, leafStart: meta.leaf, leafEnd: meta.leaf })} target="_blank" rel="noopener noreferrer">Scanned page</a>
-                    {#each Array.from({ length: (meta.leafEnd ?? meta.leaf) - meta.leaf }, (_, k) => meta.leaf + k + 1) as next (next)}
-                        <a class="page-link" href={sourceLocatorUrl({ ...source, leafStart: next, leafEnd: next })} target="_blank" rel="noopener noreferrer">next page</a>
-                    {/each}
-                {/if}
-                {#if meta.question}
-                    <p class="question">Open question{meta.issue ? ` (#${meta.issue})` : ''}: {meta.question}</p>
-                {/if}
-            </div>
+        {#if i >= from && (to === undefined || i < to)}
+            {#if block.type === 'heading'}
+                <h4>{@render inline(block.children)}</h4>
+            {:else if block.type === 'quote'}
+                <blockquote>{@render inline(block.children)}</blockquote>
+            {:else}
+                <p>{@render inline(block.children)}</p>
+            {/if}
+            {@const meta = records[i]}
+            {#if meta}
+                <div class="excerpt-meta" data-citation={meta.citation ?? 'none'}>
+                    {#if meta.citation === 'checked'}
+                        <span class="status checked" title="The margin citation was read against the scanned page {checkedBy(meta)}">Citation checked against the page <small>({checkedBy(meta)})</small></span>
+                    {:else if meta.citation === 'unverified'}
+                        <span class="status unverified" title="The citation is what the OCR read in the margin of the scan; nobody has checked it against the page">Citation unverified (OCR reading)</span>
+                    {:else if meta.citation === 'unresolved'}
+                        <span class="status unresolved">Citation unresolved</span>
+                    {/if}
+                    {#if meta.text === 'possibly-incomplete'}
+                        <span class="status incomplete" title="A comparison suggests words are missing here and the page has not been read to settle it">This excerpt may be incomplete</span>
+                    {/if}
+                    {#if source}
+                        <a class="page-link" href={sourceLocatorUrl({ ...source, leafStart: meta.leaf, leafEnd: meta.leaf })} target="_blank" rel="noopener noreferrer">Scanned page</a>
+                        {#each Array.from({ length: (meta.leafEnd ?? meta.leaf) - meta.leaf }, (_, k) => meta.leaf + k + 1) as next (next)}
+                            <a class="page-link" href={sourceLocatorUrl({ ...source, leafStart: next, leafEnd: next })} target="_blank" rel="noopener noreferrer">next page</a>
+                        {/each}
+                    {/if}
+                    {#if meta.question}
+                        <p class="question">Open question{meta.issue ? ` (#${meta.issue})` : ''}: {meta.question}</p>
+                    {/if}
+                </div>
+            {/if}
         {/if}
     {/each}
 </div>
