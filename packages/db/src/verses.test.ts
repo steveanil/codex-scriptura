@@ -42,6 +42,18 @@ describe('getBookList (index-only scan)', () => {
     it('returns empty for an unseeded translation', async () => {
         expect(await getBookList('OEB')).toEqual([]);
     });
+
+    it('a partial canon comes back in canonical order, without non-canonical books or neighbouring ids', async () => {
+        await db.verses.bulkPut([
+            { id: 'TST.Rev.22.1', translationId: 'TST', book: 'Rev', chapter: 22, verse: 1, osisId: 'Rev.22.1', text: 'f' },
+            { id: 'TST.Ruth.1.1', translationId: 'TST', book: 'Ruth', chapter: 1, verse: 1, osisId: 'Ruth.1.1', text: 'g' },
+            { id: 'TST.Foo.1.1', translationId: 'TST', book: 'Foo', chapter: 1, verse: 1, osisId: 'Foo.1.1', text: 'h' },
+            // Ids that sort right next to TST must not leak into it
+            { id: 'TS.Gen.1.1', translationId: 'TS', book: 'Gen', chapter: 1, verse: 1, osisId: 'Gen.1.1', text: 'i' },
+            { id: 'TSTX.Exod.1.1', translationId: 'TSTX', book: 'Exod', chapter: 1, verse: 1, osisId: 'Exod.1.1', text: 'j' },
+        ]);
+        expect(await getBookList('TST')).toEqual(['Ruth', 'Rev']);
+    });
 });
 
 describe('getLastVerses', () => {
