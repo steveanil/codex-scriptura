@@ -229,8 +229,13 @@
             lastBook: pane0.book,
             lastChapter: pane0.chapter
         });
+        syncAddress();
+        persistSplitLayout();
+    }
 
-        // Update URL to reflect current reading location so user can refresh or share
+    /** Point the address at pane 0's chapter so a refresh or a shared link opens what is shown. */
+    function syncAddress() {
+        if (destroyed) return;
         const url = new URL(window.location.href);
         if (url.searchParams.get('book') !== pane0.book || url.searchParams.get('chapter') !== pane0.chapter.toString()) {
             url.searchParams.set('book', pane0.book);
@@ -239,8 +244,6 @@
             if (url.hash.startsWith('#verse-')) url.hash = '';
             history.replaceState(history.state, '', url.toString());
         }
-
-        persistSplitLayout();
     }
 
     // ─── Split pane helpers ───────────────────────────────────
@@ -550,14 +553,19 @@
     // own Back and Forward ('replace') move silently, add nothing to the
     // trail, and persist here instead; the browser's move also brings the
     // trail's back stack to where the pane is, so the reader's Back steps
-    // on from there. A move that did not land does none of this, and a
-    // scroll or flash waiting for the next frame is dropped when the pane
-    // has moved on or the reader is gone.
+    // on from there. A move that did not land does none of this (except that
+    // a router-driven one whose read failed puts the address back on the
+    // chapter shown), and a scroll or flash waiting for the next frame is
+    // dropped when the pane has moved on or the reader is gone.
     async function navigate(intent: NavigationIntent) {
         if (intent.mode === 'return') {
-            const entry = navHistory.goBack();
+            // The step is taken off the trail only once the move lands, so a
+            // failed Back keeps it. Two Backs pressed while the first is still
+            // loading therefore go back one step: the second overtakes the first.
+            const entry = navHistory.peekBack();
             if (!entry) return;
             if (!(await pane0.goTo({ book: entry.book, chapter: entry.chapter }, { silent: true }))) return;
+            navHistory.goBack();
             persistSettings();
             requestAnimationFrame(() => {
                 if (!stillShows(0, pane0, entry.book, entry.chapter)) return;
@@ -580,7 +588,12 @@
         const pane = idx === 0 ? pane0 : extraPanes[idx - 1];
         if (!pane) return;
         const silent = intent.mode === 'replace';
-        if (!(await pane.goTo(target, { silent }))) return;
+        if (!(await pane.goTo(target, { silent }))) {
+            // The router had already moved the address. loadError is set only
+            // for the current request, so an overtaken one writes nothing.
+            if (idx === 0 && pane0.loadError) syncAddress();
+            return;
+        }
         if (silent && idx === 0) {
             navHistory.alignTo(pane0.book, pane0.chapter);
             persistSettings();

@@ -83,3 +83,29 @@ describe('navHistory.alignTo (the browser moved the reader)', () => {
         expect(navHistory.canGoBack).toBe(false);
     });
 });
+
+describe('navHistory.peekBack (where Back would go, without going)', () => {
+    it('returns what goBack would, skipping a chip that was evicted', () => {
+        // Ps.1 is visited again, then Ps.7 evicts its chip: the stack ends Ps.6, Ps.1, Ps.7
+        walk('Ps.1', 'Ps.2', 'Ps.3', 'Ps.4', 'Ps.5', 'Ps.6', 'Ps.1', 'Ps.7');
+        expect(chips()).not.toContain('Ps.1');
+        expect(navHistory.peekBack()).toMatchObject({ book: 'Ps', chapter: 6 });
+        expect(navHistory.goBack()).toMatchObject({ book: 'Ps', chapter: 6 });
+    });
+
+    it('changes neither the stack, the chips nor storage', () => {
+        walk('Gen.1', 'Exod.2', 'Ps.3');
+        db.setKv.mockClear();
+        expect(navHistory.peekBack()).toMatchObject({ book: 'Exod', chapter: 2 });
+        expect(navHistory.peekBack()).toMatchObject({ book: 'Exod', chapter: 2 });
+        expect(db.setKv).not.toHaveBeenCalled();
+        expect(chips()).toEqual(['Gen.1', 'Exod.2', 'Ps.3']);
+        expect(navHistory.goBack()).toMatchObject({ book: 'Exod', chapter: 2 });
+        expect(navHistory.goBack()).toMatchObject({ book: 'Gen', chapter: 1 });
+    });
+
+    it('is empty with nowhere to go back to', () => {
+        walk('Gen.1');
+        expect(navHistory.peekBack()).toBeUndefined();
+    });
+});

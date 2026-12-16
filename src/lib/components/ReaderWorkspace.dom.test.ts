@@ -136,6 +136,28 @@ async function boot(expected: string[]) {
     prefs.update.mockClear();
 }
 
+/** Hold the next chapter read of book.chapter until released. */
+function holdChapter(book: string, chapter: number) {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const real = db.getChapter.getMockImplementation()!;
+    db.getChapter.mockImplementation(async (t: string, b: string, c: number) => {
+        if (b === book && c === chapter) {
+            db.getChapter.mockImplementation(real);
+            await held;
+        }
+        return real(t, b, c);
+    });
+    return release;
+}
+const settle = async () => {
+    for (let i = 0; i < 3; i++) {
+        await new Promise((r) => setTimeout(r, 0));
+        await new Promise((r) => requestAnimationFrame(r));
+    }
+    await new Promise((r) => setTimeout(r, 120));
+};
+
 describe('ReaderWorkspace navigation (issue #362)', () => {
     it('a cross-reference in pane 0 records both ends, persists settings and the URL, and flashes the verse', async () => {
         await boot(['KJV:Gen.1']);
@@ -279,28 +301,6 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
     });
 
     describe('a history step that did not land writes nothing', () => {
-        /** Hold the next chapter read of book.chapter until released. */
-        function holdChapter(book: string, chapter: number) {
-            let release!: () => void;
-            const held = new Promise<void>((r) => { release = r; });
-            const real = db.getChapter.getMockImplementation()!;
-            db.getChapter.mockImplementation(async (t: string, b: string, c: number) => {
-                if (b === book && c === chapter) {
-                    db.getChapter.mockImplementation(real);
-                    await held;
-                }
-                return real(t, b, c);
-            });
-            return release;
-        }
-        const settle = async () => {
-            for (let i = 0; i < 3; i++) {
-                await new Promise((r) => setTimeout(r, 0));
-                await new Promise((r) => requestAnimationFrame(r));
-            }
-            await new Promise((r) => setTimeout(r, 120));
-        };
-
         async function leaveForSearchWhileHeld(start: () => Promise<unknown>) {
             await boot(['KJV:Gen.1']);
             await fireEvent.click(within(panes()[0]).getByText('xref'));
@@ -423,6 +423,113 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
         expect(locations()).toEqual(['KJV:Gen.2']);
         await new Promise((r) => setTimeout(r, 150));
         expect(stubLog.flashes).toEqual([]);
+    });
+
+    describe('a move whose read fails', () => {
+        const address = () => window.location.pathname + window.location.search + window.location.hash;
+        const toasts = () => toast.items.map((t) => t.message);
+        let error: ReturnType<typeof vi.spyOn>;
+        beforeEach(() => {
+            error = vi.spyOn(console, 'error').mockImplementation(() => {});
+            toast.items = [];
+        });
+        afterEach(() => error.mockRestore());
+
+        async function gotoReader(book: string, chapter: number, type = 'goto') {
+            const path = `/read?book=${book}&chapter=${chapter}`;
+            if (type === 'goto') window.history.pushState(null, '', path);
+            else window.history.replaceState(null, '', path);
+            await routing.afterNavigate!({ to: { url: new URL(`http://localhost${path}`) }, type });
+        }
+
+        /** Genesis 1, 2, 3 through goto navigations: the back stack is [Gen.1, Gen.2, Gen.3]. */
+        async function atGenesis3() {
+            await boot(['KJV:Gen.1']);
+            await gotoReader('Gen', 2);
+            await gotoReader('Gen', 3);
+            expect(locations()).toEqual(['KJV:Gen.3']);
+        }
+
+        it('a failed Back keeps its history step: the next Back lands on the chapter it missed', async () => {
+            await atGenesis3();
+            db.getChapter.mockRejectedValueOnce(new Error('disk'));
+            await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+            await waitFor(() => expect(toasts()).toContain('That passage could not be loaded'));
+            await settle();
+            expect(locations()).toEqual(['KJV:Gen.3']);
+
+            await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+            await waitFor(() => expect(panes()[0].dataset.loading).toBe('false'));
+            await settle();
+            expect(locations()).toEqual(['KJV:Gen.2']);
+        });
+
+        it('two Backs pressed while the first is loading go back one step, and the next Back one further', async () => {
+            await atGenesis3();
+            db.getChapter.mockClear();
+            const release = holdChapter('Gen', 2);
+            await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+            await waitFor(() => expect(db.getChapter).toHaveBeenCalledWith('KJV', 'Gen', 2));
+            await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+            release();
+            await settle();
+            expect(locations()).toEqual(['KJV:Gen.2']);
+
+            await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+            await backAtGenesis1();
+        });
+
+        it('a palette jump whose read fails gives the address back to the chapter shown', async () => {
+            await boot(['KJV:Gen.1']);
+            await gotoReader('Gen', 2);
+            prefs.update.mockClear();
+            db.getChapter.mockRejectedValueOnce(new Error('disk'));
+            window.history.pushState(null, '', '/read?book=Ps&chapter=3#verse-4');
+            await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Ps&chapter=3#verse-4') }, type: 'goto' });
+            await settle();
+            expect(locations()).toEqual(['KJV:Gen.2']);
+            expect(address()).toBe('/read?book=Gen&chapter=2');
+            expect(prefs.update).not.toHaveBeenCalled();
+            expect(toasts()).toContain('That passage could not be loaded');
+        });
+
+        it("the browser's Back whose read fails gives the address back to the chapter shown", async () => {
+            await boot(['KJV:Gen.1']);
+            await gotoReader('Gen', 2);
+            prefs.update.mockClear();
+            db.getChapter.mockRejectedValueOnce(new Error('disk'));
+            window.history.replaceState(null, '', '/read?book=Ps&chapter=3#verse-4');
+            await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Ps&chapter=3#verse-4') }, type: 'popstate' });
+            await settle();
+            expect(locations()).toEqual(['KJV:Gen.2']);
+            expect(address()).toBe('/read?book=Gen&chapter=2');
+            expect(prefs.update).not.toHaveBeenCalled();
+            expect(toasts()).toContain('That passage could not be loaded');
+        });
+
+        it('a jump overtaken by one that lands, whose own read then fails, leaves the newer address alone', async () => {
+            await boot(['KJV:Gen.1']);
+            let fail!: (err: Error) => void;
+            const real = db.getChapter.getMockImplementation()!;
+            db.getChapter.mockImplementation(async (t: string, b: string, c: number) => {
+                if (b === 'Ps' && c === 3) {
+                    db.getChapter.mockImplementation(real);
+                    return new Promise((_, reject) => { fail = reject; });
+                }
+                return real(t, b, c);
+            });
+            window.history.pushState(null, '', '/read?book=Ps&chapter=3');
+            const held = routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Ps&chapter=3') }, type: 'goto' });
+            await waitFor(() => expect(fail).toBeDefined());
+            await gotoReader('Exod', 1);
+            expect(locations()).toEqual(['KJV:Exod.1']);
+            fail(new Error('disk'));
+            await held;
+            await settle();
+            expect(locations()).toEqual(['KJV:Exod.1']);
+            expect(address()).toBe('/read?book=Exod&chapter=1');
+            expect(toasts()).toEqual([]);
+        });
     });
 
     it('a sidebar link moves the pane the sidebar is bound to, closes the sidebar and flashes there', async () => {
