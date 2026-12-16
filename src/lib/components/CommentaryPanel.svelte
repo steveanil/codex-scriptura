@@ -315,10 +315,12 @@
                 title="Passages in {bookName} {panelChapter}"
                 onclick={toggleOutline}
             >
-                <span class="ref-name">{entry ? nameOf(entry) : `${bookName} ${panelChapter}`}</span>
-                {#if entries.length && index >= 0}
-                    <span class="ref-place" aria-hidden="true">{index + 1}/{entries.length}</span><span class="visually-hidden">, passage {index + 1} of {entries.length}</span>
-                {/if}
+                <span class="ref-text">
+                    <span class="ref-name">{entry ? nameOf(entry) : `${bookName} ${panelChapter}`}</span>
+                    {#if entries.length && index >= 0}
+                        <span class="ref-place" aria-hidden="true">{index + 1}/{entries.length}</span><span class="visually-hidden">, passage {index + 1} of {entries.length}</span>
+                    {/if}
+                </span>
                 {@render arrow(outlineShown ? 'M18 15l-6-6-6 6' : 'M6 9l6 6 6-6')}
             </button>
             <button class="bar-btn passage-next" aria-label="Next passage" title="Next passage" aria-disabled={next ? undefined : 'true'} onclick={() => { if (next) step(1); }}>{@render arrow('M9 18l6-6-6-6')}</button>
@@ -466,8 +468,21 @@
         font-weight: 600;
         color: var(--color-text-primary);
     }
-    .ref-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .ref-place { flex: none; font-weight: 400; color: var(--color-text-secondary); }
+    /* One line tall: when the name and the count do not both fit, the count wraps to a
+       second line that is clipped away, and only a name too long on its own ends in an ellipsis */
+    .ref-text {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-wrap: wrap;
+        align-content: flex-start;
+        column-gap: var(--space-2);
+        height: 1.5em;
+        line-height: 1.5em;
+        overflow: hidden;
+    }
+    .ref-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ref-place { flex: none; white-space: nowrap; font-weight: 400; color: var(--color-text-secondary); }
     .passage-ref svg { flex: none; margin-left: auto; color: var(--color-text-secondary); }
     .follow-toggle[aria-pressed='true'] { color: var(--color-accent); background: var(--color-accent-subtle); border-color: var(--color-accent); }
     .follow-toggle[aria-pressed='false'] { border-color: var(--color-border); }
