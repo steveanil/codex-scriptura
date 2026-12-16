@@ -7,7 +7,8 @@
  * two activations and a neighbour in one, the bar naming the passage at
  * every scroll position, Following and not following, a boundary verse,
  * the place surviving the rail being hidden, another tab and the phone
- * sheet, the edges (no excerpts, no passages, a long lemma), phones, large
+ * sheet, a word lookup by double-click, the edges (no excerpts, no
+ * passages, a long lemma and its toggle, excerpt counts), phones, large
  * text, the keyboard, and every entry of three chapters shown once, in
  * order, with the text the parser reads from it.
  */
@@ -69,26 +70,26 @@ async function clickAt(selector) {
     if (!mine) throw new Error(`${selector} does not take a click at its centre`);
     await page.mouse.click(x, y);
 }
-/** Wheel the outline until a row is wholly inside the panel's view. */
-async function wheelToRow(id) {
+/** Wheel the panel until an element in it is wholly inside its view. */
+async function wheelInto(selector) {
     for (let i = 0; i < 80; i++) {
-        const r = await page.evaluate(([sel, id]) => {
-            const row = document.querySelector(`.commentary-panel .outline-row[data-entry="${id}"]`).getBoundingClientRect();
+        const r = await page.evaluate(([sel, target]) => {
+            const row = document.querySelector(target).getBoundingClientRect();
             const view = document.querySelector(sel).getBoundingClientRect();
             return { above: view.top - row.top, below: row.bottom - view.bottom, x: view.left + view.width / 2, y: view.top + view.height / 2 };
-        }, [SCROLL, id]);
+        }, [SCROLL, selector]);
         if (r.above <= 0 && r.below <= 0) return;
         await page.mouse.move(r.x, r.y);
         await page.mouse.wheel(0, r.above > 0 ? -Math.max(r.above + 8, 40) : Math.max(r.below + 8, 40));
         await page.waitForTimeout(60);
     }
-    throw new Error(`could not scroll the outline to ${id}`);
+    throw new Error(`could not scroll the panel to ${selector}`);
 }
 /** Two activations: the reference on the bar, then the passage's row. */
 async function byOutline(id) {
     await clickAt(`${PANEL} .passage-ref`);
     await page.waitForSelector(`${PANEL} .passage-outline`);
-    await wheelToRow(id);
+    await wheelInto(`${PANEL} .outline-row[data-entry="${id}"]`);
     await clickAt(`${PANEL} .outline-row[data-entry="${id}"]`);
     return waitPassage(id);
 }
@@ -316,10 +317,75 @@ const lemma = await page.evaluate(() => {
     return { lines: Math.round(text.getBoundingClientRect().height / line), words: text.textContent.split(/\s+/).length, inView: y < view.bottom, hit: !!document.elementFromPoint(x, y)?.closest('.commentary > p'), scrollTop: document.querySelector('.commentary-panel .passage-scroll').scrollTop };
 });
 check('the longest lemma (Luke 3:23-38) is clamped to two lines with commentary visible under it, unscrolled', lemma.lines === 2 && lemma.words > 400 && lemma.inView && lemma.hit && lemma.scrollTop === 0, JSON.stringify(lemma));
-await clickAt(`${PANEL} .lemma`);
-const opened = await page.evaluate(() => { const t = document.querySelector('.commentary-panel .lemma-text'); return Math.round(t.getBoundingClientRect().height / parseFloat(getComputedStyle(t).lineHeight)); });
-check('the lemma opens to show all of it, and clamps again', opened > 2 && await page.getAttribute(`${PANEL} .lemma`, 'aria-expanded') === 'true', `${opened} lines`);
-await clickAt(`${PANEL} .lemma`);
+const toggle = page.getByRole('button', { name: 'Show all of the passage text', exact: true });
+check('its toggle has a short name, not the lemma, and covers the clamped text without a row of its own', await toggle.count() === 1 && await page.evaluate(() => {
+    const more = document.querySelector('.commentary-panel .lemma-more').getBoundingClientRect();
+    const text = document.querySelector('.commentary-panel .lemma-text').getBoundingClientRect();
+    return Math.abs(more.top - text.top) < 1 && Math.abs(more.bottom - text.bottom) < 1 && more.width >= text.width - 1;
+}));
+await clickAt(`${PANEL} .lemma-more`);
+const lineCount = () => page.evaluate(() => { const t = document.querySelector('.commentary-panel .lemma-text'); return Math.round(t.getBoundingClientRect().height / parseFloat(getComputedStyle(t).lineHeight)); });
+const opened = await lineCount();
+check('the lemma opens to show all of it, with "Show less" after it', opened > 2 && await page.getAttribute(`${PANEL} .lemma-less`, 'aria-expanded') === 'true' && await page.locator(`${PANEL} .lemma-more`).count() === 0, `${opened} lines`);
+// While open the text is text: a real drag selects it
+const drag = await page.evaluate(() => {
+    const r = document.querySelector('.commentary-panel .lemma-text').getClientRects()[0];
+    return { x0: r.left + 16, y0: r.top + 8, x1: r.left + 16, y1: r.top + 60 };
+});
+await page.mouse.move(drag.x0, drag.y0);
+await page.mouse.down();
+await page.mouse.move(drag.x1, drag.y1, { steps: 6 });
+await page.mouse.up();
+const picked = await page.evaluate(() => getSelection().toString().replace(/\s+/g, ' ').trim());
+const lemmaWords = (await page.locator(`${PANEL} .lemma-text`).innerText()).replace(/\s+/g, ' ');
+check('the open lemma can be selected with a mouse drag', picked.length > 20 && lemmaWords.includes(picked.slice(0, 40)), picked.slice(0, 60));
+await page.evaluate(() => getSelection().removeAllRanges());
+await wheelInto(`${PANEL} .lemma-less`);
+await clickAt(`${PANEL} .lemma-less`);
+await page.waitForSelector(`${PANEL} .lemma-more`);
+check('"Show less" clamps it to two lines again', await lineCount() === 2);
+await goto('Matt', 1);
+await page.waitForSelector(`${PANEL} .entry[data-entry="catena-matt-1-1"]`, { timeout: 20000 });
+check('a lemma that fits in two lines (Matthew 1:1) has no toggle', await page.locator(`${PANEL} .lemma button`).count() === 0 && await page.locator(`${PANEL} .lemma-text`).count() === 1);
+await goto('Matt', 3);
+await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
+await openOutline(page);
+const count3 = await page.locator(`${PANEL} .outline-row[data-entry="catena-matt-3-1-3"] .row-count`).innerText();
+check('excerpts are counted as paragraphs: the row for Matthew 3:1-3 says 30 excerpts', count3 === '30 excerpts', count3);
+const longest = await page.locator(`${PANEL} .row-lemma`).evaluateAll((els) => Math.max(...els.map((e) => e.textContent.length)));
+check('an outline row carries only the start of its lemma', longest <= 111, `${longest} characters at most`);
+
+// ── A word lookup does not move the commentary ──
+// A double-click selects the verse and deselects it; the move the first click made is taken back
+await goto('Matt', 1);
+await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
+await byOutline('catena-matt-1-12-15');
+await wheelPassage(1200);
+const reading = { id: await passageOnShow(page), top: await topBlock(), scrollTop: await scrollTop() };
+const inVerse1 = await page.evaluate(() => {
+    for (const r of document.querySelector('.verse[data-verse="1"]').getClientRects()) {
+        for (let x = r.left + 40; x < r.right - 10; x += 12) {
+            const y = r.top + r.height / 2;
+            const el = document.elementFromPoint(x, y);
+            const verse = el?.closest('.verse');
+            if (verse?.dataset.verse !== '1' || el.closest('sup, .verse-num, a, button')) continue;
+            const range = document.caretRangeFromPoint(x, y);
+            if (range && /\w/.test(range.startContainer.textContent?.[range.startOffset] ?? '')) return { x, y };
+        }
+    }
+    return null;
+});
+await page.mouse.dblclick(inVerse1.x, inVerse1.y);
+await page.waitForFunction(() => !document.querySelector('.commentary-panel'), null, { timeout: 10000 }).catch(() => {});
+const lookupOpened = await page.locator('.study-rail .rail-tab', { hasText: 'Commentary' }).count() === 1 && await page.locator(PANEL).count() === 0;
+await page.locator('.study-rail .rail-tab', { hasText: 'Commentary' }).click();
+await page.waitForSelector(`${PANEL} .entry`);
+await page.waitForTimeout(300);
+const back = { id: await passageOnShow(page), top: await topBlock() };
+check('a double-click word lookup in verse 1 leaves the commentary on its passage and block', lookupOpened && reading.scrollTop > 1000 && back.id === reading.id && back.top.block === reading.top.block && Math.abs(back.top.offset - reading.top.offset) <= 2, `${JSON.stringify(reading)} -> ${JSON.stringify(back)}, lookup tab opened: ${lookupOpened}`);
+await page.mouse.click(inVerse1.x, inVerse1.y);
+check('one click on verse 1 still follows to Matthew 1:1', await waitPassage('catena-matt-1-1'));
+await page.getByRole('button', { name: 'Clear', exact: true }).click();
 
 // ── Phones ──
 const phoneNumbers = [];
