@@ -58,7 +58,10 @@ if (reloaded) {
     if (await page.locator('.commentary-panel').count() === 0) await page.locator('.rail-empty-item', { hasText: 'Commentary' }).click();
     const ok = await page.waitForSelector('.commentary-panel .entry', { timeout: 30000 }).then(() => true).catch(() => false);
     const ids = await page.locator('.commentary-panel .entry').evaluateAll((els) => els.map((e) => e.dataset.entry));
-    out('offline: the commentary on John 3 is read from the device', ok && ids.every((i) => i.startsWith('catena-john-3-')), `${ids.length} entries`);
+    // One passage is on show (#537); the outline lists the rest of the chapter
+    if (ok) await page.click('.commentary-panel .passage-ref');
+    const rows = await page.locator('.commentary-panel .outline-row').evaluateAll((els) => els.map((e) => e.dataset.entry)).catch(() => []);
+    out('offline: the commentary on John 3 is read from the device', ok && ids.length === 1 && ids[0] === rows[0] && rows.length > 5 && rows.every((i) => i.startsWith('catena-john-3-')), `passage ${ids[0]}, ${rows.length} passages in the outline`);
 }
 out('no page errors', errs.length === 0, errs.slice(0, 2).join(' | '));
 await ctx.close();
