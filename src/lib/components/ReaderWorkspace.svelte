@@ -537,6 +537,11 @@
     }
 
     // ─── Navigation ───────────────────────────────────────────
+    /** Whether the reader is still alive and the pane at `idx` is still `pane`, settled on this book and chapter. */
+    function stillShows(idx: number, pane: PaneState, book: string, chapter: number): boolean {
+        return !destroyed && paneAt(idx) === pane && !pane.loading && pane.book === book && pane.chapter === chapter;
+    }
+
     // Every "go to this passage" comes through here. Every move of pane 0
     // ends with the URL and the saved last location on the chapter shown;
     // only moves the reader made ('open') go into the trail. The panes'
@@ -548,10 +553,6 @@
     // on from there. A move that did not land does none of this, and a
     // scroll or flash waiting for the next frame is dropped when the pane
     // has moved on or the reader is gone.
-    function stillShows(idx: number, pane: PaneState, book: string, chapter: number): boolean {
-        return !destroyed && paneAt(idx) === pane && !pane.loading && pane.book === book && pane.chapter === chapter;
-    }
-
     async function navigate(intent: NavigationIntent) {
         if (intent.mode === 'return') {
             const entry = navHistory.goBack();
