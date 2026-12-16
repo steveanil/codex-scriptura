@@ -219,7 +219,7 @@ describe('saving', () => {
     });
 });
 
-describe('taking back a followed move (a double-click)', () => {
+describe('taking back the last change (the second click of a double-click)', () => {
     const left = at('m1-12-15', { top: { block: 7, offset: 40 }, answered: reader([]) });
     const moved = step(left, reader([1]), matt1).place;
 
@@ -233,6 +233,13 @@ describe('taking back a followed move (a double-click)', () => {
         expect(takeBack(moved, reader([], 'Luke', 3), { left, verses: [] })).toBeNull();
         expect(takeBack({ ...moved, following: false }, reader([]), { left, verses: [] })).toBeNull();
         expect(takeBack({ ...moved, chapter: 2 }, reader([], 'Matt', 2), { left, verses: [] })).toBeNull();
+    });
+
+    it('puts back a change that did not move the panel, with the verses it had', () => {
+        const by = at('m1-9-11', { top: { block: 2, offset: 3 }, answered: reader([12]) });
+        const cleared = step(by, reader([]), matt1).place;
+        expect(cleared.passageId).toBe('m1-9-11');
+        expect(takeBack(cleared, reader([12]), { left: by, verses: [12] })).toEqual({ ...by, answered: reader([12]) });
     });
 
     it('matches the verses whatever their order', () => {

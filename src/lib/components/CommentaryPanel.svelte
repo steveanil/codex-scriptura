@@ -6,7 +6,7 @@
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import {
         answerReader, choosePassage, chooseResource, joinReader, lemmaPreview, newPlace, readerLine, resolvePassage, samePlace, selectedPassages, takeBack,
-        type CommentaryPlace, type FollowedMove, type ReaderPlace,
+        type CommentaryPlace, type LastChange, type ReaderPlace,
     } from '$lib/commentary-reading';
     import DatasetGate from './DatasetGate.svelte';
     import CommentaryContent from './CommentaryContent.svelte';
@@ -28,6 +28,7 @@
         bookId,
         chapter,
         selectedVerses = [],
+        selectionReverts = 0,
         readerSettled = true,
         saved,
         onSave,
@@ -35,6 +36,8 @@
         bookId: string;
         chapter: number;
         selectedVerses?: number[];
+        /** How many double-clicks' second clicks the reader has seen; when it changes with the selection, the selection was just put back as it was before the first click. */
+        selectionReverts?: number;
         /** False while the reader's move is in flight: its book and chapter may still roll back. */
         readerSettled?: boolean;
         /** Read once, at mount. */
@@ -46,8 +49,13 @@
     const readerNow = (): ReaderPlace => ({ book: bookId, chapter, verses: [...selectedVerses] });
     // The reader as last settled; a move in flight is ignored until it lands or rolls back
     let reader = $state.raw<ReaderPlace | null>(untrack(() => (readerSettled ? readerNow() : null)));
+    // The revert count as it was when `reader` was taken, so the two always arrive together
+    let readerReverts = untrack(() => selectionReverts);
     $effect(() => {
-        if (readerSettled) reader = readerNow();
+        if (readerSettled) {
+            readerReverts = selectionReverts;
+            reader = readerNow();
+        }
     });
 
     let place = $state.raw<CommentaryPlace>(untrack(() => saved ?? newPlace(readerNow())));
@@ -90,11 +98,11 @@
     const settled = $derived(loaded && loaded.key === want ? loaded : null);
     const entries = $derived(settled?.rows ?? []);
 
-    // A double-click on a word selects its verse and deselects it again, about
-    // 100 to 400 ms apart; a deselect this soon after a followed move takes it back.
-    const TAKE_BACK_MS = 600;
-    /** The last followed move within the chapter, for the reader's next change only. */
-    let followed: (FollowedMove & { at: number; reader: ReaderPlace }) | null = null;
+    /** What the reader's last answered change within the chapter left behind, for its next change only. */
+    let last: LastChange | null = null;
+    // The reader and revert count this effect last saw: a run for the entries alone is no reader change
+    let seenReader: ReaderPlace | null = null;
+    let seenReverts = readerReverts;
 
     // Answer the reader, and place the passage once the chapter's entries are in
     $effect(() => {
@@ -103,16 +111,22 @@
             if (topTimer) commitTop();
             let next = rows ? resolvePassage(place, r, rows) : place;
             let notice: number | null = null;
-            const move = followed && r && r !== followed.reader ? followed : null;
-            if (move) followed = null;
-            const back = move && r && Date.now() - move.at <= TAKE_BACK_MS ? takeBack(next, r, move) : null;
+            const changed = r !== seenReader;
+            const reverted = changed && readerReverts !== seenReverts;
+            const prior = changed ? last : null;
+            if (changed) {
+                seenReader = r;
+                seenReverts = readerReverts;
+                last = null;
+            }
+            const back = reverted && prior && r ? takeBack(next, r, prior) : null;
             if (back) next = back;
             else if (r) {
                 const before = next;
                 ({ place: next, uncovered: notice } = answerReader(next, r, rows));
                 const answered = before.answered;
-                if (next.passageId !== before.passageId && next.book === before.book && next.chapter === before.chapter && answered && answered.book === before.book && answered.chapter === before.chapter) {
-                    followed = { left: before, verses: answered.verses, at: Date.now(), reader: r };
+                if (next.answered !== answered && next.book === before.book && next.chapter === before.chapter && answered && answered.book === before.book && answered.chapter === before.chapter) {
+                    last = { left: before, verses: answered.verses };
                 }
             }
             if (next !== place || notice !== null) set(next, notice);
@@ -172,7 +186,7 @@
 
     let refButton = $state<HTMLButtonElement>();
     function go(id: string, focusRef = false) {
-        followed = null;
+        last = null;
         set(choosePassage(place, id));
         if (focusRef) tick().then(() => refButton?.focus());
     }
@@ -185,12 +199,12 @@
         set({ ...place, outline: !place.outline });
     }
     function toggleFollow() {
-        followed = null;
+        last = null;
         if (place.following) { uncovered = null; set({ ...place, following: false }); }
         else set(reader ? joinReader(place, reader, settled?.rows ?? null, true) : { ...place, following: true });
     }
     function goThere() {
-        followed = null;
+        last = null;
         if (reader) set(joinReader(place, reader, settled?.rows ?? null, false));
     }
 
@@ -320,7 +334,7 @@
                             {#if catalog.length > 1}
                                 <label class="resource-pick">
                                     <span>Commentary</span>
-                                    <select value={current.resource.id} onchange={(e) => { followed = null; set(chooseResource(place, (e.currentTarget as HTMLSelectElement).value)); }}>
+                                    <select value={current.resource.id} onchange={(e) => { last = null; set(chooseResource(place, (e.currentTarget as HTMLSelectElement).value)); }}>
                                         {#each catalog as c (c.resource.id)}<option value={c.resource.id}>{c.resource.title}</option>{/each}
                                     </select>
                                 </label>

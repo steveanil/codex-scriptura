@@ -398,6 +398,9 @@
     }
 
     // ─── Verse selection ──────────────────────────────────────
+    // Counts the second clicks of double-clicks, each of which puts the selection back as it was
+    // before the first click; the commentary undoes that pair rather than following it
+    let selectionReverts = $state(0);
     function toggleVerseSelection(v: number, event?: MouseEvent) {
         if (event?.shiftKey && lastSelectedVerse !== null) {
             const min = Math.min(lastSelectedVerse, v);
@@ -406,10 +409,11 @@
             for (let i = min; i <= max; i++) range.push(i);
             const merged = new Set([...pane.selectedVerses, ...range]);
             pane.selectedVerses = Array.from(merged).sort((a, b) => a - b);
-        } else if (pane.selectedVerses.includes(v)) {
-            pane.selectedVerses = pane.selectedVerses.filter(num => num !== v);
         } else {
-            pane.selectedVerses = [...pane.selectedVerses, v].sort((a, b) => a - b);
+            // Counted before the selection changes, so the panel sees both in one update
+            if (event && event.detail >= 2 && event.detail % 2 === 0) selectionReverts++;
+            if (pane.selectedVerses.includes(v)) pane.selectedVerses = pane.selectedVerses.filter(num => num !== v);
+            else pane.selectedVerses = [...pane.selectedVerses, v].sort((a, b) => a - b);
         }
         lastSelectedVerse = v;
     }
@@ -780,6 +784,7 @@
                         {bookId}
                         {chapter}
                         selectedVerses={pane.selectedVerses}
+                        {selectionReverts}
                         readerSettled={!pane.loading}
                         saved={tab.payload as CommentaryPlace | undefined}
                         onSave={saveCommentaryPlace}

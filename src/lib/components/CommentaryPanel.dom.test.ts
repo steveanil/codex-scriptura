@@ -356,46 +356,62 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         });
     });
 
-    describe('a followed move taken back by a deselect straight after it (a double-click)', () => {
+    describe('the second click of a double-click puts the selection back, and the panel with it', () => {
         const top = { block: 2, offset: 15 };
-        const savedAt = (): CommentaryPlace => ({ resourceId: null, following: true, book: 'John', chapter: 1, passageId: 'catena-john-1-4', answered: { book: 'John', chapter: 1, verses: [] }, outline: false, top });
-        beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-16T10:00:00Z')); });
-        afterEach(() => vi.useRealTimers());
+        const savedAt = (passageId: string, verses: number[]): CommentaryPlace => ({ resourceId: null, following: true, book: 'John', chapter: 1, passageId, answered: { book: 'John', chapter: 1, verses }, outline: false, top });
 
-        it('goes back to the passage it left, with its top, when the verse is deselected at once', async () => {
+        it('undoes a followed move, top included', async () => {
             await receipt(DATASET);
             const onSave = vi.fn<(p: CommentaryPlace) => void>();
-            const { container, rerender } = mount({ saved: savedAt(), onSave });
+            const { container, rerender } = mount({ saved: savedAt('catena-john-1-4', []), onSave });
             await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
             await rerender({ selectedVerses: [1] });
             await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
-            vi.setSystemTime(Date.now() + 200);
-            await rerender({ selectedVerses: [] });
+            await rerender({ selectedVerses: [], selectionReverts: 1 });
             await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
             await vi.waitFor(() => expect(onSave.mock.lastCall?.[0]).toMatchObject({ passageId: 'catena-john-1-4', top, answered: { verses: [] } }));
         });
 
-        it('stays when the deselect comes later than that', async () => {
+        it('undoes a change that did not move the panel, so the verse selected again does not move it', async () => {
             await receipt(DATASET);
-            const { container, rerender } = mount({ saved: savedAt() });
-            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
-            await rerender({ selectedVerses: [1] });
+            const { container, rerender } = mount({ saved: savedAt('catena-john-1-1', [4]), selectedVerses: [4] });
             await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
-            vi.setSystemTime(Date.now() + 700);
             await rerender({ selectedVerses: [] });
+            await new Promise((r) => setTimeout(r, 20));
+            expect(refs(container)).toEqual(['catena-john-1-1']);
+            await rerender({ selectedVerses: [4], selectionReverts: 1 });
             await new Promise((r) => setTimeout(r, 30));
             expect(refs(container)).toEqual(['catena-john-1-1']);
         });
 
-        it('stays when anything else came between', async () => {
+        it('takes nothing back without a new count: Clear straight after a move keeps the passage, and a verse selected again is followed', async () => {
             await receipt(DATASET);
-            const { container, rerender } = mount({ saved: savedAt() });
+            const { container, rerender } = mount({ saved: savedAt('catena-john-1-4', []), selectionReverts: 3 });
             await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            await rerender({ selectedVerses: [1] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            await rerender({ selectedVerses: [] });
+            await new Promise((r) => setTimeout(r, 30));
+            expect(refs(container)).toEqual(['catena-john-1-1']);
+            await rerender({ selectedVerses: [4] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        });
+
+        it('answers as usual when the count comes with other verses, or something else came between', async () => {
+            await receipt(DATASET);
+            const { container, rerender } = mount({ saved: savedAt('catena-john-1-4', []) });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            await rerender({ selectedVerses: [1] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            // Two clicks in two verses are no revert
+            await rerender({ selectedVerses: [1, 4], selectionReverts: 1 });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            await rerender({ selectedVerses: [] });
             await rerender({ selectedVerses: [1] });
             await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
             await fireEvent.click(q(container, '.passage-next'));
             await fireEvent.click(q(container, '.passage-prev'));
-            await rerender({ selectedVerses: [] });
+            await rerender({ selectedVerses: [], selectionReverts: 2 });
             await new Promise((r) => setTimeout(r, 30));
             expect(refs(container)).toEqual(['catena-john-1-1']);
         });

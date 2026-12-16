@@ -141,20 +141,24 @@ export function samePlace(a: CommentaryPlace, b: CommentaryPlace | null): boolea
         && a.top?.block === b.top?.block && a.top?.offset === b.top?.offset;
 }
 
-/** What a followed move left behind, so a deselect straight after it can take the move back. */
-export type FollowedMove = { left: CommentaryPlace; verses: number[] };
+/**
+ * What the reader's last change within the chapter left behind: the place
+ * before it and the verses answered before it, whether or not the panel moved.
+ */
+export type LastChange = { left: CommentaryPlace; verses: number[] };
 
 /**
- * A followed move within the chapter (R2) is taken back when the reader's
- * next change returns to exactly the verses it had before the move: a
- * double-click selects a verse and deselects it again, and a word lookup
- * must not cost the reading place. Returns the place to go back to, or
- * null. The panel decides whether the change came soon enough.
+ * Undo the reader's last change when the reader says the next one put the
+ * selection back (the second click of a double-click, so a word lookup
+ * never costs the reading place). It applies only when the verses are
+ * exactly those before the last change, in the same chapter, with
+ * Following on: a double-click whose clicks land in two verses is no
+ * revert. Returns the place to go back to, or null.
  */
-export function takeBack(place: CommentaryPlace, reader: ReaderPlace, move: FollowedMove): CommentaryPlace | null {
-    const { left } = move;
+export function takeBack(place: CommentaryPlace, reader: ReaderPlace, last: LastChange): CommentaryPlace | null {
+    const { left } = last;
     if (!place.following || !inChapter(left, reader) || left.book !== place.book || left.chapter !== place.chapter) return null;
-    const was = [...move.verses].sort((x, y) => x - y), now = [...reader.verses].sort((x, y) => x - y);
+    const was = [...last.verses].sort((x, y) => x - y), now = [...reader.verses].sort((x, y) => x - y);
     if (was.length !== now.length || was.some((v, i) => v !== now[i])) return null;
     return { ...left, answered: reader };
 }

@@ -126,8 +126,7 @@ await page.click('.verse[data-verse="13"]');
 await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry === 'catena-matt-6-13', null, { timeout: 10000 }).catch(() => {});
 ids = await entryIds();
 check('selecting a verse goes to the passage that covers it, and only it is on show', JSON.stringify(ids) === '["catena-matt-6-13"]', ids.join(', '));
-// A deselect within 600 ms of the move would read as a double-click and take the move back
-await page.waitForTimeout(700);
+// Straight after the move: only a double-click's second click takes a move back, never a deselect
 await page.click('.verse[data-verse="13"]');
 await page.waitForTimeout(500);
 check('clearing the selection keeps that passage', JSON.stringify(await entryIds()) === '["catena-matt-6-13"]', (await entryIds()).join(', '));
