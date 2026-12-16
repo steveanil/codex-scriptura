@@ -22,8 +22,10 @@ const COLORS = [
     { name: 'Green', id: 'green', value: 'rgba(34, 197, 94, 0.3)' },
 ];
 
-function setup(selected: number[]) {
+function setup(selected: number[], { notes, ...extra }: { onSendToScratchPad?: () => void; notes?: Annotation[] } = {}) {
     const pane = new PaneState({ book: 'Gen', chapter: 1, translation: 'KJV' });
+    // The pane's own list follows the database, which these tests do not have
+    if (notes) Object.defineProperty(pane, 'allBookAnnotations', { get: () => notes });
     pane.verses = [1, 2, 3, 4].map((verse) => ({ osisId: `Gen.1.${verse}`, book: 'Gen', chapter: 1, verse, text: `Verse ${verse}.` }) as VerseRecord);
     pane.selectedVerses = selected;
     const saved: Annotation[] = [];
@@ -37,6 +39,7 @@ function setup(selected: number[]) {
         onSaveAnnotation,
         onDeleteAnnotations,
         onOpenAnnotationSidebar,
+        ...extra,
     });
     return { pane, saved, onSaveAnnotation };
 }
@@ -89,5 +92,23 @@ describe('SelectionToolbar', () => {
         expect(saved[0]).toMatchObject({ type: 'theme', book: 'Gen', verseStart: 'Gen.1.3', verseEnd: 'Gen.1.3', data: 'Covenant', tags: ['covenant'] });
         expect(pane.selectedVerses).toEqual([]);
         await waitFor(() => expect(document.querySelector('.theme-popover')).toBeNull());
+    });
+
+    // Where the column is narrow the words are hidden visually (issue #544); jsdom has no layout, so this checks what that relies on
+    it('every action keeps its word as its name and has a tooltip, so it can show its icon alone', () => {
+        setup([2], { onSendToScratchPad: vi.fn() });
+        for (const name of ['Note', 'Theme', 'Copy', 'Scratch', 'Graph', 'Clear']) {
+            const btn = screen.getByRole('button', { name });
+            expect(btn.querySelector('.action-label')?.textContent).toBe(name);
+            expect(btn.getAttribute('title')?.trim()).toBeTruthy();
+        }
+        expect(toolbar()?.classList.contains('with-edit')).toBe(false);
+    });
+
+    it('a note on the selection adds Edit note and marks the toolbar, which then narrows sooner', async () => {
+        setup([2], { notes: [{ id: 'n1', type: 'note', book: 'Gen', verseStart: 'Gen.1.2', verseEnd: 'Gen.1.2', data: 'A note', createdAt: 0, updatedAt: 0 } as unknown as Annotation] });
+        const edit = await waitFor(() => screen.getByRole('button', { name: 'Edit note' }));
+        expect(edit.querySelector('.action-label')?.textContent).toBe('Edit note');
+        expect(toolbar()?.classList.contains('with-edit')).toBe(true);
     });
 });

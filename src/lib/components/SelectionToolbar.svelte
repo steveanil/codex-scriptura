@@ -11,6 +11,7 @@
     import { plural } from '$lib/utils/format';
     import { ui } from '$lib/stores/ui.svelte';
     import { toast } from '$lib/stores/toast.svelte';
+    import { scratchPad } from '$lib/stores/scratchPad.svelte';
     import type { PaneState } from '$lib/stores/splitPanes.svelte';
 
     type HighlightColor = { name: string; id: string; value: string };
@@ -112,6 +113,37 @@
         toast.show(tagged > 0 ? `Tagged with "${label}"` : `Already tagged with "${label}"`);
     }
 
+    // The scratch pad is a drawer fixed over the right of the window, on top
+    // of the text. Keep the toolbar out of the part of the column it covers.
+    let dock: HTMLDivElement | undefined = $state();
+    let padCover = $state(0);
+    $effect(() => {
+        const column = dock?.parentElement;
+        if (!column || !scratchPad.isOpen) {
+            padCover = 0;
+            return;
+        }
+        const measure = () => {
+            // Phones have no pad button; one left open there covers nearly the whole screen anyway
+            if (matchMedia('(max-width: 768px)').matches) {
+                padCover = 0;
+                return;
+            }
+            const pad = document.querySelector<HTMLElement>('.scratch-pad');
+            // offsetWidth, not the box: the pad is still sliding in when this first runs
+            const padLeft = document.documentElement.clientWidth - (pad?.offsetWidth ?? 0);
+            padCover = pad ? Math.max(0, Math.round(column.getBoundingClientRect().right - padLeft)) : 0;
+        };
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(column);
+        window.addEventListener('resize', measure);
+        return () => {
+            observer.disconnect();
+            window.removeEventListener('resize', measure);
+        };
+    });
+
     async function removeHighlightsOnSelection() {
         if (pane.selectedVerses.length === 0) return;
         // Erase only what this pane shows - another translation's
@@ -128,131 +160,158 @@
 </script>
 
 {#if pane.selectedVerses.length > 0}
-    <div class="selection-toolbar">
-        <span class="selection-count">{plural(pane.selectedVerses.length, 'verse')} selected</span>
+    <div class="selection-dock" bind:this={dock} style:right="{padCover}px">
+        {#if themeInputOpen}
+            <div class="theme-popover">
+                <!-- svelte-ignore a11y_autofocus -->
+                <input
+                    class="theme-input"
+                    type="text"
+                    placeholder="Theme, e.g. covenant"
+                    autofocus
+                    bind:value={themeInput}
+                    list="theme-suggestions"
+                    onkeydown={(e) => {
+                        if (e.key === 'Enter') applyTheme();
+                        if (e.key === 'Escape') { themeInputOpen = false; themeInput = ''; }
+                    }}
+                />
+                <datalist id="theme-suggestions">
+                    {#each knownThemes as t}
+                        <option value={t.label}>{t.count} tagged</option>
+                    {/each}
+                </datalist>
+                <button class="theme-apply-btn" onclick={applyTheme} disabled={!themeInput.trim()}>Tag</button>
+            </div>
+        {/if}
 
-        <div class="toolbar-divider"></div>
+        <div class="selection-toolbar" class:with-edit={selectionNotes.length > 0}>
+            <div class="toolbar-group">
+                <span class="selection-count">{plural(pane.selectedVerses.length, 'verse')} selected</span>
 
-        <div class="color-picker">
-            {#each highlightColors as color}
+                <div class="toolbar-divider"></div>
+
+                <div class="color-picker">
+                    {#each highlightColors as color}
+                        <button
+                            class="color-btn"
+                            style="background-color: {color.value}"
+                            aria-label="Highlight {color.name}"
+                            title="Highlight {color.name}"
+                            onclick={() => applyHighlight(color.value)}
+                        ></button>
+                    {/each}
+                    <button
+                        class="color-btn eraser-btn"
+                        aria-label="Remove highlight"
+                        title="Remove highlight"
+                        onclick={removeHighlightsOnSelection}
+                    >
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                            <path d="M20 20H7L3 16l11-11 6 6-4 4" /><path d="M6.0001 10L14 18" />
+                        </svg>
+                    </button>
+                </div>
+            </div>
+
+            <div class="toolbar-divider between-groups"></div>
+
+            <div class="toolbar-group">
+                <button class="action-btn" title="Write a note on the selected verses" onclick={onOpenAnnotationSidebar}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M12 20h9" />
+                        <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                    </svg>
+                    <span class="action-label">Note</span>
+                </button>
+
+                {#if selectionNotes.length > 0}
+                    <button class="action-btn" onclick={editSelectionNote} title="Edit the note on these verses">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M14 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9" />
+                            <path d="M18.4 2.6a2 2 0 0 1 3 3L12 15l-4 1 1-4z" />
+                        </svg>
+                        <span class="action-label">{selectionNotes.length === 1 ? 'Edit note' : 'Edit notes'}</span>
+                    </button>
+                {/if}
+
+                <button class="action-btn" class:active={themeInputOpen} onclick={openThemeInput} title="Tag with a theme and thread it across the whole Bible">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+                        <line x1="7" y1="7" x2="7.01" y2="7" />
+                    </svg>
+                    <span class="action-label">Theme</span>
+                </button>
+
+                <button class="action-btn" title="Copy the selected verses" onclick={copySelection}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </svg>
+                    <span class="action-label">Copy</span>
+                </button>
+
+                {#if onSendToScratchPad}
+                    <button class="action-btn" id="scratch-pad-send" title="Quote the selected verses in the scratch pad" onclick={sendSelectionToScratchPad}>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9l-5-6z" />
+                            <path d="M16 3v6h5" />
+                            <path d="M8 13h8M8 17h5" />
+                        </svg>
+                        <span class="action-label">Scratch</span>
+                    </button>
+                {/if}
+
                 <button
-                    class="color-btn"
-                    style="background-color: {color.value}"
-                    aria-label="Highlight {color.name}"
-                    title="Highlight {color.name}"
-                    onclick={() => applyHighlight(color.value)}
-                ></button>
-            {/each}
-            <button
-                class="color-btn eraser-btn"
-                aria-label="Remove highlight"
-                title="Remove highlight"
-                onclick={removeHighlightsOnSelection}
-            >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                    <path d="M20 20H7L3 16l11-11 6 6-4 4" /><path d="M6.0001 10L14 18" />
-                </svg>
-            </button>
+                    class="action-btn"
+                    title="Explore this verse's connections in the Scripture Graph"
+                    onclick={() => goto(`/graph?verse=${bookId}.${chapter}.${pane.selectedVerses[0]}`)}
+                >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="6" cy="6" r="3" /><circle cx="18" cy="18" r="3" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" />
+                        <path d="M8.5 8.5l7 7" /><path d="M15.5 8.5l-7 7" /><path d="M8.5 6h7" /><path d="M6 8.5v7" />
+                    </svg>
+                    <span class="action-label">Graph</span>
+                </button>
+
+                <button class="action-btn" title="Clear the selection" onclick={() => pane.selectedVerses = []}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M18 6L6 18M6 6l12 12" />
+                    </svg>
+                    <span class="action-label">Clear</span>
+                </button>
+            </div>
         </div>
-
-        <div class="toolbar-divider"></div>
-
-        <button class="action-btn" onclick={onOpenAnnotationSidebar}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M12 20h9" />
-                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-            </svg>
-            Note
-        </button>
-
-        {#if selectionNotes.length > 0}
-            <button class="action-btn" onclick={editSelectionNote} title="Edit the note on these verses">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M14 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9" />
-                    <path d="M18.4 2.6a2 2 0 0 1 3 3L12 15l-4 1 1-4z" />
-                </svg>
-                {selectionNotes.length === 1 ? 'Edit note' : 'Edit notes'}
-            </button>
-        {/if}
-
-        <button class="action-btn" class:active={themeInputOpen} onclick={openThemeInput} title="Tag with a theme and thread it across the whole Bible">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
-                <line x1="7" y1="7" x2="7.01" y2="7" />
-            </svg>
-            Theme
-        </button>
-
-        <button class="action-btn" onclick={copySelection}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-            </svg>
-            Copy
-        </button>
-
-        {#if onSendToScratchPad}
-            <button class="action-btn" id="scratch-pad-send" title="Quote the selected verses in the scratch pad" onclick={sendSelectionToScratchPad}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9l-5-6z" />
-                    <path d="M16 3v6h5" />
-                    <path d="M8 13h8M8 17h5" />
-                </svg>
-                Scratch
-            </button>
-        {/if}
-
-        <button
-            class="action-btn"
-            title="Explore this verse's connections in the Scripture Graph"
-            onclick={() => goto(`/graph?verse=${bookId}.${chapter}.${pane.selectedVerses[0]}`)}
-        >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="6" cy="6" r="3" /><circle cx="18" cy="18" r="3" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" />
-                <path d="M8.5 8.5l7 7" /><path d="M15.5 8.5l-7 7" /><path d="M8.5 6h7" /><path d="M6 8.5v7" />
-            </svg>
-            Graph
-        </button>
-
-        <button class="action-btn" onclick={() => pane.selectedVerses = []}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M18 6L6 18M6 6l12 12" />
-            </svg>
-            Clear
-        </button>
     </div>
-
-    {#if themeInputOpen}
-        <div class="theme-popover">
-            <!-- svelte-ignore a11y_autofocus -->
-            <input
-                class="theme-input"
-                type="text"
-                placeholder="Theme, e.g. covenant"
-                autofocus
-                bind:value={themeInput}
-                list="theme-suggestions"
-                onkeydown={(e) => {
-                    if (e.key === 'Enter') applyTheme();
-                    if (e.key === 'Escape') { themeInputOpen = false; themeInput = ''; }
-                }}
-            />
-            <datalist id="theme-suggestions">
-                {#each knownThemes as t}
-                    <option value={t.label}>{t.count} tagged</option>
-                {/each}
-            </datalist>
-            <button class="theme-apply-btn" onclick={applyTheme} disabled={!themeInput.trim()}>Tag</button>
-        </div>
-    {/if}
 {/if}
 
 <style>
-    .selection-toolbar {
-        position: fixed;
+    /* Laid out in the pane's text column (ReaderPane's .reader-column), so it
+       never covers the Study Rail and a split shows one per pane. The side
+       padding keeps the toolbar var(--space-4) clear of the column's edges. */
+    .selection-dock {
+        container: selection-dock / inline-size;
+        position: absolute;
+        left: 0;
+        right: 0;
         bottom: var(--space-6);
-        left: 50%;
-        transform: translateX(-50%);
+        padding: 0 var(--space-4);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-3);
+        /* Above the text, which stacks nothing of its own; below the rail's
+           menu (30), the passage picker and Layers menu (49+), the phone
+           sheet and its scrim (80+), dialogs and toasts. */
+        z-index: 20;
+        pointer-events: none;
+    }
+    .selection-dock > * {
+        pointer-events: auto;
+    }
+
+    .selection-toolbar {
+        max-width: 100%;
         background: var(--color-bg-elevated);
         border: 1px solid var(--color-border);
         border-radius: var(--radius-pill);
@@ -261,13 +320,17 @@
         display: flex;
         align-items: center;
         gap: var(--space-3);
-        z-index: 100;
         animation: slideUp 0.2s ease-out;
     }
 
+    /* The two halves only become boxes of their own when the toolbar wraps */
+    .toolbar-group {
+        display: contents;
+    }
+
     @keyframes slideUp {
-        from { opacity: 0; transform: translate(-50%, 20px); }
-        to { opacity: 1; transform: translate(-50%, 0); }
+        from { opacity: 0; transform: translateY(20px); }
+        to { opacity: 1; transform: translateY(0); }
     }
 
     .selection-count {
@@ -316,10 +379,7 @@
     }
 
     .theme-popover {
-        position: fixed;
-        bottom: calc(var(--space-6) + 56px);
-        left: 50%;
-        transform: translateX(-50%);
+        max-width: 100%;
         display: flex;
         gap: var(--space-2);
         background: var(--color-bg-elevated);
@@ -327,10 +387,10 @@
         border-radius: var(--radius-lg);
         padding: var(--space-2) var(--space-3);
         box-shadow: var(--shadow-lg);
-        z-index: 60;
     }
     .theme-input {
         width: 220px;
+        min-width: 0;
         background: var(--color-bg);
         border: 1px solid var(--color-border-control);
         border-radius: var(--radius-sm);
@@ -377,16 +437,87 @@
         color: var(--color-text-primary);
     }
 
-    @media (max-width: 768px) {
+    /* The room is the dock's content box. Toolbar widths measured in Chrome
+       with "150 verses selected", the widest count a chapter gives ("12
+       verses selected" is 8px less): 826px with labels, 598px with icons
+       only; with the Edit note button 930px and 642px. Each query is that
+       width rounded up. Icons only keep the word for screen readers and a
+       title for the tooltip. */
+    @container selection-dock (width < 52rem) {
+        .action-label {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
+        }
+    }
+    @container selection-dock (width < 58.5rem) {
+        .with-edit .action-label {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
+        }
+    }
+    /* Still too narrow: count and colours on one row, the actions on the
+       next. That first row needs 296px; below it the count goes above the
+       colours rather than clip. */
+    @container selection-dock (width < 37.5rem) {
         .selection-toolbar {
+            flex-direction: column;
+            gap: var(--space-2);
+            padding: var(--space-2) var(--space-3);
+            border-radius: var(--radius-lg);
+        }
+        .toolbar-group {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: center;
+            gap: var(--space-2);
+        }
+        .between-groups {
+            display: none;
+        }
+    }
+    @container selection-dock (width < 40.5rem) {
+        .selection-toolbar.with-edit {
+            flex-direction: column;
+            gap: var(--space-2);
+            padding: var(--space-2) var(--space-3);
+            border-radius: var(--radius-lg);
+        }
+        .with-edit .toolbar-group {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: center;
+            gap: var(--space-2);
+        }
+        .with-edit .between-groups {
+            display: none;
+        }
+    }
+
+    @media (max-width: 768px) {
+        /* Phones keep one row that scrolls sideways, so no narrow modes */
+        .selection-dock {
+            container-type: normal;
             bottom: var(--space-4);
-            width: calc(100% - var(--space-8));
+        }
+        .selection-toolbar {
+            width: 100%;
             justify-content: space-between;
             padding: var(--space-3) var(--space-4);
             border-radius: var(--radius-md);
             /* More actions than a phone is wide: scroll them instead of clipping. */
             overflow-x: auto;
         }
-        .selection-toolbar > :global(*) { flex-shrink: 0; }
+        .selection-toolbar > :global(*),
+        .toolbar-group > :global(*) { flex-shrink: 0; }
     }
 </style>
