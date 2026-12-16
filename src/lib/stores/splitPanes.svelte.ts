@@ -34,8 +34,9 @@ export class PaneState {
 
     // Navigation hooks - set by the workspace. `onBeforeNavigate` fires
     // just before a navigation action mutates the location (and only when
-    // it actually will); `onAfterNavigate` fires after the new chapter has
-    // loaded, and not at all for a move a newer one overtook.
+    // it actually will); `onAfterNavigate` fires once the new chapter is on
+    // screen (its people and places may still be loading), and not at all
+    // for a move a newer one overtook before then.
     // `goTo(..., { silent: true })` fires neither.
     onBeforeNavigate: (() => void) | undefined;
     onAfterNavigate: (() => void) | undefined;
@@ -134,8 +135,9 @@ export class PaneState {
      * and chapter switch in one step, so the heading, the title and the
      * chapter strip flip together. Then the chapter loads. `book` may be
      * chosen from the translation's book list (a translation switch falls
-     * back when the book is missing). Resolves true when the chapter
-     * committed; a failed read resolves false, never rejects.
+     * back when the book is missing). Resolves true once the chapter is on
+     * screen, without waiting for its people and places; false when a newer
+     * move overtook it before then or a read failed. Never rejects.
      */
     async #move(
         isCurrent: () => boolean,
@@ -241,17 +243,19 @@ export class PaneState {
         if (!isCurrent()) return false;
         this.loading = false;
         this.#inFlight = false;
-        // The chapter is on screen; missing people and places do not undo that
-        await this.refreshEnrichment().catch((err) => {
+        // The move has landed: its chapter is on screen. The people and places
+        // only decorate it, so they load behind it and a failure just warns.
+        this.refreshEnrichment().catch((err) => {
             console.warn('[reader] Could not load the chapter\'s people, places and events:', err);
         });
-        return isCurrent();
+        return true;
     }
 
     /**
-     * (Re)load the chapter's people, places and events. Called at the end of
-     * a chapter load, and again by the reader when those datasets finish
-     * installing behind a live reader (issue #244), so the marks and the
+     * (Re)load the chapter's people, places and events. Started, not
+     * awaited, once a chapter load has put the chapter on screen, and
+     * called again by the reader when those datasets finish installing
+     * behind a live reader (issue #244), so the marks and the
      * Who's here panel light up without a reload. A result that lands after
      * a newer chapter load has started is dropped.
      */
@@ -327,9 +331,10 @@ export class PaneState {
 
     /**
      * Book and chapter in one navigation (the passage picker): one load,
-     * hooks fire once. Resolves true when the pane ends on the passage
-     * (also when it was already there with nothing in flight), false when
-     * a newer move overtook it, the pane was disposed, or a read failed.
+     * hooks fire once. Resolves true once the passage is on screen (also
+     * when it was already there with nothing in flight), without waiting
+     * for its people and places; false when a newer move overtook it
+     * before then, the pane was disposed, or a read failed.
      */
     async navigateTo(bookId: string, chapter: number): Promise<boolean> {
         if (bookId === this.book && chapter === this.chapter && !this.#inFlight) {
@@ -365,9 +370,10 @@ export class PaneState {
      * Go straight to a passage (cross-references, annotation links, history,
      * the URL). Unlike the moves above it always reloads, even onto the
      * chapter already on screen, and takes the chapter as given. Hooks fire
-     * unless `silent`. The verse is the caller's to show. Resolves true when
-     * the passage loaded in the pane, false when a newer move overtook it,
-     * the pane was disposed, or a read failed.
+     * unless `silent`. The verse is the caller's to show. Resolves true once
+     * the passage is on screen, without waiting for its people and places;
+     * false when a newer move overtook it before then, the pane was
+     * disposed, or a read failed.
      */
     async goTo(target: PassageTarget, opts: { silent?: boolean } = {}): Promise<boolean> {
         if (!opts.silent) this.onBeforeNavigate?.();
