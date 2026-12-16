@@ -77,6 +77,21 @@ function createNavHistoryStore() {
         return undefined;
     }
 
+    /**
+     * The browser's own Back or Forward moved the reader to this chapter
+     * without recording it. Bring the back stack in line so the reader's
+     * Back steps on from where the reader is: nothing to do when the stack
+     * already ends there, cut back to the chapter's last visit when it is
+     * in the stack, otherwise put it on top. The chips never change.
+     */
+    function alignTo(book: string, chapter: number) {
+        const key = entryKey(book, chapter);
+        if (backStack[backStack.length - 1] === key) return;
+        const at = backStack.lastIndexOf(key);
+        backStack = at >= 0 ? backStack.slice(0, at + 1) : [...backStack, key].slice(-20);
+        persist();
+    }
+
     function clear() {
         entries = [];
         backStack = [];
@@ -124,6 +139,7 @@ function createNavHistoryStore() {
         },
         visit,
         goBack,
+        alignTo,
         clear,
         load,
     };

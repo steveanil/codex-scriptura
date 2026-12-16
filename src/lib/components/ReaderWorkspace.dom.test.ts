@@ -278,6 +278,153 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
         await waitFor(() => expect(stubLog.flashes).toEqual(['KJV:Ps.3:7']));
     });
 
+    describe('a history step that did not land writes nothing', () => {
+        /** Hold the next chapter read of book.chapter until released. */
+        function holdChapter(book: string, chapter: number) {
+            let release!: () => void;
+            const held = new Promise<void>((r) => { release = r; });
+            const real = db.getChapter.getMockImplementation()!;
+            db.getChapter.mockImplementation(async (t: string, b: string, c: number) => {
+                if (b === book && c === chapter) {
+                    db.getChapter.mockImplementation(real);
+                    await held;
+                }
+                return real(t, b, c);
+            });
+            return release;
+        }
+        const settle = async () => {
+            for (let i = 0; i < 3; i++) {
+                await new Promise((r) => setTimeout(r, 0));
+                await new Promise((r) => requestAnimationFrame(r));
+            }
+            await new Promise((r) => setTimeout(r, 120));
+        };
+
+        async function leaveForSearchWhileHeld(start: () => Promise<unknown>) {
+            await boot(['KJV:Gen.1']);
+            await fireEvent.click(within(panes()[0]).getByText('xref'));
+            await waitFor(() => expect(visited()).toEqual(['Gen.1', 'Exod.2']));
+            db.getChapter.mockClear();
+            const release = holdChapter('Gen', 1);
+            await start();
+            await waitFor(() => expect(db.getChapter).toHaveBeenCalledWith('KJV', 'Gen', 1));
+            cleanup();
+            window.history.replaceState(null, '', '/search?q=love&mode=topics');
+            prefs.update.mockClear();
+            db.setKv.mockClear();
+            release();
+            await settle();
+            expect(window.location.pathname + window.location.search + window.location.hash).toBe('/search?q=love&mode=topics');
+            expect(prefs.update).not.toHaveBeenCalled();
+            expect(splitWrites()).toEqual([]);
+        }
+
+        it('Back, then the reader is left before its chapter is read', async () => {
+            await leaveForSearchWhileHeld(() => fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true }));
+        });
+
+        it('a breadcrumb, then the reader is left before its chapter is read', async () => {
+            await leaveForSearchWhileHeld(() => fireEvent.click(screen.getByRole('button', { name: 'Genesis 1' })));
+        });
+
+        it("the browser's Back, then the reader is left before its chapter is read", async () => {
+            await leaveForSearchWhileHeld(async () => {
+                window.history.replaceState(null, '', '/read?book=Gen&chapter=1');
+                void routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Gen&chapter=1') }, type: 'popstate' });
+            });
+        });
+
+        it('Back overtaken by another move writes only the move that landed and restores no scroll', async () => {
+            await boot(['KJV:Gen.1']);
+            const scrollEl = () => panes()[0] as HTMLElement;
+            scrollEl().scrollTop = 120;
+            await fireEvent.click(within(panes()[0]).getByText('xref'));
+            await waitFor(() => expect(visited()).toEqual(['Gen.1', 'Exod.2']));
+            expect(navHistory.entries[0].scrollTop).toBe(120);
+            scrollEl().scrollTop = 0;
+
+            db.getChapter.mockClear();
+            const release = holdChapter('Gen', 1);
+            await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+            await waitFor(() => expect(db.getChapter).toHaveBeenCalledWith('KJV', 'Gen', 1));
+            prefs.update.mockClear();
+            db.setKv.mockClear();
+            window.history.pushState(null, '', '/read?book=Ps&chapter=3');
+            await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Ps&chapter=3') }, type: 'goto' });
+            expect(locations()).toEqual(['KJV:Ps.3']);
+            release();
+            await settle();
+
+            expect(locations()).toEqual(['KJV:Ps.3']);
+            expect(prefs.update).toHaveBeenCalledTimes(1);
+            expect(prefs.update).toHaveBeenCalledWith({ activeTranslation: 'KJV', lastBook: 'Ps', lastChapter: 3 });
+            expect(window.location.search + window.location.hash).toBe('?book=Ps&chapter=3');
+            expect(splitWrites().map((v) => (v as { locations: unknown[] }).locations[0])).toEqual([{ book: 'Ps', chapter: 3, translation: 'KJV' }]);
+            expect(scrollEl().scrollTop).toBe(0);
+        });
+
+        it('a navigation that arrives after the reader is gone is ignored', async () => {
+            await boot(['KJV:Gen.1']);
+            cleanup();
+            db.setKv.mockClear();
+            window.history.pushState(null, '', '/read?book=Ps&chapter=3');
+            await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Ps&chapter=3') }, type: 'goto' });
+            await settle();
+            expect(db.setKv).not.toHaveBeenCalled();
+            expect(prefs.update).not.toHaveBeenCalled();
+            expect(visited()).toEqual([]);
+        });
+    });
+
+    it('a step back drops the #verse- anchor of the chapter it leaves', async () => {
+        await boot(['KJV:Gen.1']);
+        window.history.pushState(null, '', '/read?book=Ps&chapter=3#verse-7');
+        await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Ps&chapter=3#verse-7') }, type: 'goto' });
+        expect(locations()).toEqual(['KJV:Ps.3']);
+        await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+        await backAtGenesis1();
+        expect(window.location.pathname + window.location.search + window.location.hash).toBe('/read?book=Gen&chapter=1');
+    });
+
+    it("after the browser's Back, the reader's Back steps on from where the pane is", async () => {
+        await boot(['KJV:Gen.1']);
+        await fireEvent.click(within(panes()[0]).getByText('xref'));
+        await waitFor(() => expect(visited()).toEqual(['Gen.1', 'Exod.2']));
+        window.history.pushState(null, '', '/read?book=Ps&chapter=3');
+        await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Ps&chapter=3') }, type: 'goto' });
+        expect(visited()).toEqual(['Gen.1', 'Exod.2', 'Ps.3']);
+
+        window.history.replaceState(null, '', '/read?book=Exod&chapter=2');
+        await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Exod&chapter=2') }, type: 'popstate' });
+        expect(locations()).toEqual(['KJV:Exod.2']);
+        db.getChapter.mockClear();
+        await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+        await backAtGenesis1();
+        expect(visited()).toEqual(['Gen.1', 'Exod.2', 'Ps.3']);
+    });
+
+    it('a verse whose chapter is not the one the pane fell back to is not flashed', async () => {
+        await boot(['KJV:Gen.1']);
+        window.history.pushState(null, '', '/read?book=Ps&chapter=9#verse-7');
+        await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Ps&chapter=9#verse-7') }, type: 'goto' });
+        expect(locations()).toEqual(['KJV:Ps.1']);
+        await new Promise((r) => setTimeout(r, 120));
+        expect(stubLog.flashes).toEqual([]);
+    });
+
+    it('a flash still waiting when the pane moves on is dropped', async () => {
+        await boot(['KJV:Gen.1']);
+        window.history.replaceState(null, '', '/read?book=Ps&chapter=3#verse-7');
+        await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Ps&chapter=3#verse-7') }, type: 'popstate' });
+        expect(locations()).toEqual(['KJV:Ps.3']);
+        window.history.pushState(null, '', '/read?book=Gen&chapter=2');
+        await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Gen&chapter=2') }, type: 'goto' });
+        expect(locations()).toEqual(['KJV:Gen.2']);
+        await new Promise((r) => setTimeout(r, 150));
+        expect(stubLog.flashes).toEqual([]);
+    });
+
     it('a sidebar link moves the pane the sidebar is bound to, closes the sidebar and flashes there', async () => {
         kv.set('splitPanes', {
             count: 2,
