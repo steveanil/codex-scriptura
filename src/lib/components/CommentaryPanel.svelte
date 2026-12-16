@@ -138,7 +138,8 @@
     const entry = $derived(index >= 0 ? entries[index] : null);
     const selected = $derived(selectedPassages(place, reader, entries));
     const line = $derived(readerLine(place, reader, entries));
-    const outlineShown = $derived(!!settled?.rows && (place.outline || entries.length === 0));
+    // An open outline stays while another commentary's entries are read, so its selector is never torn down
+    const outlineShown = $derived(place.outline ? !settled?.error : !!settled?.rows && entries.length === 0);
     const hasProvenance = $derived(entries.some((e) => e.excerpts?.length));
 
     function label(e: CommentaryEntry): string {
@@ -158,6 +159,14 @@
     // Whether the lemma overflows two lines; only then is there a toggle
     let lemmaLong = $state(false);
     let lemmaEl = $state<HTMLElement>();
+    let lemmaMore = $state<HTMLButtonElement>();
+    let lemmaLess = $state<HTMLButtonElement>();
+    // Each lemma button replaces the other, so focus moves to the one that takes its place
+    async function setLemmaOpen(open: boolean) {
+        lemmaOpen = open;
+        await tick();
+        (open ? lemmaLess : lemmaMore)?.focus();
+    }
     $effect(() => {
         // The element is reused from passage to passage, so a new passage is measured again
         void entry?.id;
@@ -185,10 +194,11 @@
     const announcement = $derived(entry ? `${nameOf(entry)}, passage ${index + 1} of ${entries.length}` : '');
 
     let refButton = $state<HTMLButtonElement>();
-    function go(id: string, focusRef = false) {
+    const focusRef = () => tick().then(() => refButton?.focus());
+    function go(id: string, focus = false) {
         last = null;
         set(choosePassage(place, id));
-        if (focusRef) tick().then(() => refButton?.focus());
+        if (focus) focusRef();
     }
     function step(by: -1 | 1) {
         const to = entries[index + by];
@@ -206,6 +216,8 @@
     function goThere() {
         last = null;
         if (reader) set(joinReader(place, reader, settled?.rows ?? null, false));
+        // The line holding the button goes away with the move
+        focusRef();
     }
 
     // ─── Scroll: a move starts at the top, a return restores the block that was at the top ───
@@ -353,7 +365,9 @@
                                 {/if}
                             </details>
                         </header>
-                        {#if entries.length === 0}
+                        {#if !settled?.rows}
+                            <p class="note">Loading {current.resource.title}</p>
+                        {:else if entries.length === 0}
                             <EmptyState message={`This commentary has nothing on ${bookName} ${panelChapter}.`} />
                         {:else}
                             <ol class="outline-list">
@@ -380,9 +394,9 @@
                                 <blockquote class="lemma-text" id="{uid}-lemma" bind:this={lemmaEl}>{lemma}</blockquote>
                                 {#if lemmaLong && !lemmaOpen}
                                     <!-- Laid over the clamped text, so the whole lemma takes the tap and no row is added -->
-                                    <button class="lemma-more" aria-expanded="false" aria-controls="{uid}-lemma" aria-label="Show all of the passage text" title="Show all of the passage text" onclick={() => { lemmaOpen = true; }}></button>
+                                    <button class="lemma-more" aria-expanded="false" aria-controls="{uid}-lemma" aria-label="Show all of the passage text" title="Show all of the passage text" bind:this={lemmaMore} onclick={() => setLemmaOpen(true)}></button>
                                 {:else if lemmaLong}
-                                    <button class="lemma-less" aria-expanded="true" aria-controls="{uid}-lemma" onclick={() => { lemmaOpen = false; }}>Show less</button>
+                                    <button class="lemma-less" aria-expanded="true" aria-controls="{uid}-lemma" bind:this={lemmaLess} onclick={() => setLemmaOpen(false)}>Show less</button>
                                 {/if}
                             </div>
                         {/if}
@@ -396,10 +410,10 @@
                                 <a class="foot-link scan-link" href={sourceLocatorUrl(entry.source)} target="_blank" rel="noopener noreferrer">{pages(entry.source)}</a>
                             {/if}
                             {#if otherSelected}
-                                <button class="foot-link" onclick={() => go(otherSelected.id)}>{selected.includes(passageId ?? '') ? 'Also selected' : 'Selected'}: {nameOf(otherSelected)}</button>
+                                <button class="foot-link" onclick={() => go(otherSelected.id, true)}>{selected.includes(passageId ?? '') ? 'Also selected' : 'Selected'}: {nameOf(otherSelected)}</button>
                             {/if}
                             {#if next}
-                                <button class="foot-link" onclick={() => go(next.id)}>Next: {nameOf(next)}</button>
+                                <button class="foot-link" onclick={() => go(next.id, true)}>Next: {nameOf(next)}</button>
                             {/if}
                         </footer>
                     </section>

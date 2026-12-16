@@ -154,6 +154,21 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         await fireEvent.click(q(container, '.passage-prev'));
         await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
         expect(container.querySelector('.passage-foot')!.textContent).toContain('Selected: John 1:4');
+        // A link at the foot moves the panel and leaves focus on the reference
+        const selectedLink = [...container.querySelectorAll<HTMLElement>('.passage-foot .foot-link')].find((b) => b.textContent!.startsWith('Selected:'))!;
+        selectedLink.focus();
+        await fireEvent.click(selectedLink);
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.passage-ref')));
+        await fireEvent.click(q(container, '.passage-prev'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        const nextLink = [...container.querySelectorAll<HTMLElement>('.passage-foot .foot-link')].find((b) => b.textContent!.startsWith('Next:'))!;
+        nextLink.focus();
+        await fireEvent.click(nextLink);
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.passage-ref')));
+        await fireEvent.click(q(container, '.passage-prev'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
         await openOutline(container);
         const current = [...container.querySelectorAll('.outline-row')].map((r) => [r.getAttribute('data-entry'), r.getAttribute('aria-current'), !!r.querySelector('.row-mark'), r.querySelector('.visually-hidden')?.textContent ?? null]);
         expect(current).toEqual([['catena-john-1-1', 'true', false, null], ['catena-john-1-4', null, true, ', selected in the Bible']]);
@@ -195,10 +210,13 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         await rerender({ selectedVerses: [4] });
         await vi.waitFor(() => expect(q(container, '.reader-line').textContent!.replace(/\s+/g, ' ').trim()).toBe('Selected: John 1:4. Go there'));
         expect(refs(container)).toEqual(['catena-john-1-1']);
+        q(container, '.go-there').focus();
         await fireEvent.click(q(container, '.go-there'));
         await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
         expect(q(container, '.follow-toggle').getAttribute('aria-pressed')).toBe('false');
         expect(container.querySelector('.reader-line')).toBeNull();
+        // The button went with its line; focus is on the reference, not lost to the page
+        await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.passage-ref')));
         // Another chapter: the panel stays and says where the reader is
         await rerender({ selectedVerses: [], chapter: 2 });
         await vi.waitFor(() => expect(q(container, '.reader-line').textContent!.replace(/\s+/g, ' ').trim()).toBe('Reader is at John 2. Go there'));
@@ -345,14 +363,17 @@ describe('CommentaryPanel (issues #366, #537)', () => {
             expect(more.textContent).toBe('');
             expect(more.getAttribute('aria-expanded')).toBe('false');
             expect(more.getAttribute('aria-controls')).toBe(q(container, '.lemma-text').id);
+            more.focus();
             await fireEvent.click(more);
             await vi.waitFor(() => expect(container.querySelector('.lemma-less')).not.toBeNull());
             expect(container.querySelector('.lemma-more')).toBeNull();
+            await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.lemma-less')));
             expect(q(container, '.lemma-less').getAttribute('aria-expanded')).toBe('true');
             expect(q(container, '.lemma').classList.contains('open')).toBe(true);
             await fireEvent.click(q(container, '.lemma-less'));
             await vi.waitFor(() => expect(container.querySelector('.lemma-more')).not.toBeNull());
             expect(q(container, '.lemma').classList.contains('open')).toBe(false);
+            await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.lemma-more')));
         });
     });
 
@@ -438,15 +459,20 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         const select = container.querySelector('select')!;
         expect(container.querySelector('label.resource-pick')).not.toBeNull();
         expect([...select.options].map((o) => o.textContent)).toEqual(['Catena Aurea', 'Haydock']);
+        select.focus();
         select.value = 'haydock';
         select.dispatchEvent(new Event('change', { bubbles: true }));
-        // The other commentary has nothing on verse 4, so it opens on its first passage
+        // The outline stays, with the same selector still focused, and lists the other commentary's passages
+        await vi.waitFor(() => expect(rows(container)).toEqual(['haydock-john-1-1']));
+        expect(container.querySelector('select')).toBe(select);
+        expect(document.activeElement).toBe(select);
+        expect(select.value).toBe('haydock');
+        expect(q(container, '.resource h3').textContent).toBe('Haydock');
+        expect(container.querySelector('.provenance-note')).toBeNull();
+        // It has nothing on verse 4, so it opens on its first passage
+        await fireEvent.click(q(container, '.passage-ref'));
         await vi.waitFor(() => expect(refs(container)).toEqual(['haydock-john-1-1']));
         expect(container.textContent).not.toContain('Chrysostom');
-        await openOutline(container);
-        expect(rows(container)).toEqual(['haydock-john-1-1']);
-        expect(container.querySelector('.provenance-note')).toBeNull();
-        expect((container.querySelector('select') as HTMLSelectElement).value).toBe('haydock');
     });
 
     it('says so plainly when the build carries no commentary', async () => {

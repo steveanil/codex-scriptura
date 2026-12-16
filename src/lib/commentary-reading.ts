@@ -67,13 +67,14 @@ export function selectedPassages(place: CommentaryPlace, reader: ReaderPlace | n
 /**
  * Entries have arrived for the panel's chapter (R1's second half, R7, R8):
  * a passage that is among them stays; otherwise the first passage covering
- * the lowest selected verse, else the first passage, else null.
+ * the lowest selected verse, else the first passage, else null. An open
+ * outline stays open, so choosing another commentary from it keeps it.
  */
 export function resolvePassage(place: CommentaryPlace, reader: ReaderPlace | null, passages: Passage[]): CommentaryPlace {
     if (place.passageId !== null && passages.some((p) => p.id === place.passageId)) return place;
     const v = reader && inChapter(place, reader) ? lowest(reader.verses) : null;
     const id = (v !== null ? firstCovering(passages, place.book, place.chapter, v) : undefined)?.id ?? passages[0]?.id ?? null;
-    return id === place.passageId ? place : goTo(place, id);
+    return id === place.passageId ? place : { ...goTo(place, id), outline: place.outline };
 }
 
 /**
@@ -115,9 +116,12 @@ export function choosePassage(place: CommentaryPlace, passageId: string): Commen
     return goTo(place, passageId);
 }
 
-/** Another commentary (R7): its passage is resolved when its entries arrive. */
+/**
+ * Another commentary (R7): its passage is resolved when its entries arrive.
+ * The outline stays as it is, since the choice is made from it.
+ */
 export function chooseResource(place: CommentaryPlace, resourceId: string): CommentaryPlace {
-    return resourceId === place.resourceId ? place : { ...goTo(place, null), resourceId };
+    return resourceId === place.resourceId ? place : { ...goTo(place, null), resourceId, outline: place.outline };
 }
 
 /**

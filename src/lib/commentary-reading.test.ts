@@ -192,12 +192,18 @@ describe('R6: Follow on, and Go there', () => {
 });
 
 describe('R7: another commentary', () => {
-    it('drops the passage and resolves it in the new one', () => {
-        const place = at('m1-12-15', { top: { block: 1, offset: 1 }, outline: true });
+    it('drops the passage and its scroll place and resolves it in the new one', () => {
+        const place = at('m1-12-15', { top: { block: 1, offset: 1 } });
         const chosen = chooseResource(place, 'haydock');
         expect(chosen).toMatchObject({ resourceId: 'haydock', passageId: null, top: null, outline: false });
         expect(resolvePassage(chosen, reader([9]), matt1).passageId).toBe('m1-9-11');
         expect(chooseResource(chosen, 'haydock')).toBe(chosen);
+    });
+
+    it('keeps the outline it was chosen from open, after the passage is resolved too', () => {
+        const chosen = chooseResource(at('m1-12-15', { top: { block: 1, offset: 1 }, outline: true }), 'haydock');
+        expect(chosen).toMatchObject({ resourceId: 'haydock', passageId: null, top: null, outline: true });
+        expect(resolvePassage(chosen, reader([9]), matt1)).toMatchObject({ passageId: 'm1-9-11', outline: true });
     });
 
     it('uses the reader\'s verses only when the reader is in the panel\'s chapter', () => {
