@@ -40,12 +40,14 @@ export async function ensureServer() {
     throw new Error(`dev server did not come up on :${PORT}`);
 }
 
-export async function launch() {
+/** `options` adds context options, such as `{ hasTouch: true, isMobile: true }` for a touch phone. */
+export async function launch(options = {}) {
     return chromium.launchPersistentContext(PROFILE_DIR, {
         executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
         headless: true,
         serviceWorkers: 'block',
         viewport: { width: 1440, height: 900 },
+        ...options,
     });
 }
 

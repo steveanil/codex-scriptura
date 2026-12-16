@@ -82,4 +82,19 @@
     @media (max-width: 768px) {
         .translation-picker { height: 44px; }
     }
+    /* Narrow phones: just the code, centred, so the passage trigger keeps
+       room for the book (issue #545). A longer label such as
+       "OEB (partial)" ends in an ellipsis; the title still names it. */
+    @media (max-width: 430px) {
+        .translation-picker {
+            width: 48px;
+            padding: 0 var(--space-1);
+            background-image: none;
+            text-align: center;
+            text-align-last: center;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            overflow: hidden;
+        }
+    }
 </style>
