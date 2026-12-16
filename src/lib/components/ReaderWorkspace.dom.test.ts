@@ -364,6 +364,32 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
             expect(scrollEl().scrollTop).toBe(0);
         });
 
+        it('the passage an overtaken Back was loading never enters the trail, so the next Back lands where the reader was', async () => {
+            await boot(['KJV:Gen.1']);
+            const scrollEl = () => panes()[0] as HTMLElement;
+            scrollEl().scrollTop = 120;
+            await fireEvent.click(within(panes()[0]).getByText('xref'));
+            await waitFor(() => expect(visited()).toEqual(['Gen.1', 'Exod.2']));
+            scrollEl().scrollTop = 0;
+
+            db.getChapter.mockClear();
+            const release = holdChapter('Gen', 1);
+            await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+            await waitFor(() => expect(db.getChapter).toHaveBeenCalledWith('KJV', 'Gen', 1));
+            window.history.pushState(null, '', '/read?book=Ps&chapter=3');
+            await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Ps&chapter=3') }, type: 'goto' });
+            expect(locations()).toEqual(['KJV:Ps.3']);
+            release();
+            await settle();
+
+            await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+            await waitFor(() => expect(panes()[0].dataset.loading).toBe('false'));
+            await settle();
+            expect(locations()).toEqual(['KJV:Exod.2']);
+            expect(visited()).toEqual(['Gen.1', 'Exod.2', 'Ps.3']);
+            expect(navHistory.entries[0].scrollTop).toBe(120);
+        });
+
         it('a navigation that arrives after the reader is gone is ignored', async () => {
             await boot(['KJV:Gen.1']);
             cleanup();

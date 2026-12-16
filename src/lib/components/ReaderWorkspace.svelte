@@ -189,8 +189,13 @@
         return el ? el.scrollTop : 0;
     }
 
-    /** Record current location in the breadcrumb trail. */
+    /**
+     * Record current location in the breadcrumb trail. A passage still
+     * loading is not a visit; callers are unaffected, since the before hook
+     * runs before its move starts loading and the after calls once it lands.
+     */
     function visitCurrent() {
+        if (pane0.loading) return;
         navHistory.visit({
             book: pane0.book,
             chapter: pane0.chapter,
