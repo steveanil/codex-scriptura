@@ -117,7 +117,7 @@ Primary components: `ReaderWorkspace.svelte`, `ReaderPane.svelte`, `PaneState` i
 
 ## Search (`/search`)
 
-Four modes (a segmented control; `Alt+M` cycles it), live-as-you-type, with a testament filter (All/OT/NT/AP, segmented), multi-translation selection, saved searches (star to save; pills to re-run/delete), match highlighting, and deep links (`?q=`, `?mode=`, `?topic=`). The address follows the search (query, mode, filters and open topic), so a search can be bookmarked and Back from a result returns to it; an Annotations search keeps its words (your own notes and tags) out of the address, and Back still returns to it.
+Four modes (a segmented control; `Alt+M` cycles it), live-as-you-type, with a testament filter (All/OT/NT/AP, segmented), multi-translation selection, saved searches (star to save; pills to re-run/delete), match highlighting, and deep links (`?q=`, `?mode=`, `?topic=`). The address follows the search (query, mode, filters and open topic), so a search can be bookmarked and Back from a result returns to it; an Annotations search keeps its words (your own notes and tags) out of the address and with the history entry instead, so Back within the app returns to the search, while a reload or a bookmark opens Annotations with no words.
 
 ### Full Text
 

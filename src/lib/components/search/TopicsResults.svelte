@@ -71,6 +71,13 @@
         onTopicChange?.(selected?.id ?? null);
     }
 
+    /** Back to the matching topics; a see-also lookup still on its way must not reopen one. */
+    function closeTopic() {
+        opens.cancel();
+        selected = null;
+        onTopicChange?.(null);
+    }
+
     /** Open a topic the route resolved itself (the ?topic= deep link). */
     export function showTopic(topic: Topic) {
         opens.cancel();
@@ -94,7 +101,7 @@
     <DatasetGate datasets="naves-topics" label="topical index" skeleton="row" lines={5}>
         {#if selected}
             <div class="topic-detail">
-                <button class="topic-back" onclick={() => { selected = null; onTopicChange?.(null); }}>
+                <button class="topic-back" onclick={closeTopic}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M19 12H5" /><path d="M12 19l-7-7 7-7" />
                     </svg>

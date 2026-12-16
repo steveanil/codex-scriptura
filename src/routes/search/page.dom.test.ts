@@ -9,6 +9,7 @@ import type { Topic, Translation } from '@codex-scriptura/core';
 
 const TOPICS: Record<string, Topic> = {
     love: { id: 'love', name: 'Love', refCount: 1, seeAlso: [], sections: [{ heading: '', seeAlso: [], entries: [{ label: '', refs: [{ osis: 'John.3.16', label: 'John 3:16' }] }] }] } as unknown as Topic,
+    hope: { id: 'hope', name: 'Hope', refCount: 1, seeAlso: ['faith'], sections: [{ heading: '', seeAlso: [], entries: [{ label: '', refs: [{ osis: 'Rom.5.5', label: 'Rom 5:5' }] }] }] } as unknown as Topic,
     faith: { id: 'faith', name: 'Faith', refCount: 1, seeAlso: [], sections: [{ heading: '', seeAlso: [], entries: [{ label: '', refs: [{ osis: 'Heb.11.1', label: 'Heb 11:1' }] }] }] } as unknown as Topic,
 };
 
@@ -243,5 +244,20 @@ describe('search page link restores (issue #513)', () => {
         await waitFor(() => expect(input().value).toBe('#hope'));
         expect(activeMode()).toBe('Annotations');
         expect(location.search).toBe('?mode=annotations');
+    });
+
+    it('leaving a topic cancels a see-also lookup still on its way', async () => {
+        await mount('/search?q=hope&mode=topics&topic=hope');
+        await waitFor(() => expect(topicHeading()).toBe('Hope'));
+        holding.add('faith');
+        await fireEvent.click(document.querySelector<HTMLButtonElement>('.seealso-chip')!);
+        await waitFor(() => expect(held.has('faith')).toBe(true));
+        await fireEvent.click(document.querySelector<HTMLButtonElement>('.topic-back')!);
+        release('faith');
+        await new Promise((r) => setTimeout(r, 300));
+
+        expect(document.querySelectorAll('.topic-row').length).toBeGreaterThan(0);
+        expect(document.querySelector('.topic-detail')).toBeNull();
+        expect(address()).toBe('/search?q=hope&mode=topics');
     });
 });
