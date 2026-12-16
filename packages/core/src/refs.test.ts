@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveBook, parseReference, formatReference, toOsisId, parseOsisId, compareCanonical } from './refs.js';
+import { resolveBook, parseReference, formatReference, toOsisId, parseOsisId, parseOsisPassage, compareCanonical } from './refs.js';
 
 describe('resolveBook', () => {
     it('resolves OSIS IDs directly', () => {
@@ -127,6 +127,40 @@ describe('parseOsisId', () => {
         expect(parseOsisId('Gen..1')).toBeUndefined();
         expect(parseOsisId('Gen.1.1.2')).toBeUndefined();
         expect(parseOsisId('')).toBeUndefined();
+    });
+});
+
+describe('parseOsisPassage', () => {
+    it('parses a verse id', () => {
+        expect(parseOsisPassage('Gen.1.1')).toEqual({ book: 'Gen', chapter: 1, verse: 1 });
+        expect(parseOsisPassage('1Cor.13.4')).toEqual({ book: '1Cor', chapter: 13, verse: 4 });
+    });
+
+    it('parses a chapter id with no verse key', () => {
+        const ref = parseOsisPassage('Ruth.1');
+        expect(ref).toEqual({ book: 'Ruth', chapter: 1 });
+        expect(ref).not.toHaveProperty('verse');
+        expect(parseOsisPassage('PrAzar.1')).toEqual({ book: 'PrAzar', chapter: 1 });
+    });
+
+    it('rejects sub-verse suffixes, ranges, whitespace, empty parts and bare books', () => {
+        expect(parseOsisPassage('Gen.1.1a')).toBeUndefined();
+        expect(parseOsisPassage('Gen.1.1-Gen.1.3')).toBeUndefined();
+        expect(parseOsisPassage('Gen.1-Gen.2')).toBeUndefined();
+        expect(parseOsisPassage('Gen.1.1.2')).toBeUndefined();
+        expect(parseOsisPassage(' Gen.1')).toBeUndefined();
+        expect(parseOsisPassage('Gen.1 ')).toBeUndefined();
+        expect(parseOsisPassage('Gen 1.1')).toBeUndefined();
+        expect(parseOsisPassage('Gen..1')).toBeUndefined();
+        expect(parseOsisPassage('Gen.1.')).toBeUndefined();
+        expect(parseOsisPassage('.1.1')).toBeUndefined();
+        expect(parseOsisPassage('Gen.x')).toBeUndefined();
+        expect(parseOsisPassage('Gen')).toBeUndefined();
+        expect(parseOsisPassage('')).toBeUndefined();
+    });
+
+    it('leaves parseOsisId strict', () => {
+        expect(parseOsisId('Ruth.1')).toBeUndefined();
     });
 });
 

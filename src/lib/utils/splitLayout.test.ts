@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { scrollFraction, fractionToScrollTop, normalizeWeights, dragWeights, MIN_PANE_FRACTION } from './splitLayout';
+import { scrollFraction, fractionToScrollTop, normalizeWeights, dragWeights, MIN_PANE_FRACTION, savedScrollApplies } from './splitLayout';
 
 describe('scrollFraction / fractionToScrollTop', () => {
     it('maps positions to fractions of the scrollable range, not raw pixels', () => {
@@ -98,5 +98,24 @@ describe('dragWeights', () => {
         expect(dragWeights([1, 1], 1, 50, 800)).toEqual([1, 1]);
         expect(dragWeights([1, 1], -1, 50, 800)).toEqual([1, 1]);
         expect(dragWeights([1, 1], 0, 50, 0)).toEqual([1, 1]);
+    });
+});
+
+describe('savedScrollApplies', () => {
+    it('applies only to the chapter it was saved on', () => {
+        const saved = { book: 'Isa', chapter: 41, translation: 'KJV' };
+        expect(savedScrollApplies(saved, { book: 'Isa', chapter: 41 })).toBe(true);
+        expect(savedScrollApplies(saved, { book: 'Isa', chapter: 42 })).toBe(false);
+        expect(savedScrollApplies(saved, { book: 'Ruth', chapter: 41 })).toBe(false);
+    });
+
+    it('ignores the translation', () => {
+        const saved = { book: 'Ps', chapter: 3, translation: 'KJV' };
+        const shown = { book: 'Ps', chapter: 3, translation: 'WEB' };
+        expect(savedScrollApplies(saved, shown)).toBe(true);
+    });
+
+    it('never applies without a saved location', () => {
+        expect(savedScrollApplies(null, { book: 'Gen', chapter: 1 })).toBe(false);
     });
 });

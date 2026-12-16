@@ -93,6 +93,7 @@ beforeEach(() => {
     vi.clearAllMocks();
     kv.clear();
     stubLog.flashes = [];
+    stubLog.scrolls = [];
     navHistory.clear();
     ui.annotationSidebarOpen = false;
     window.history.replaceState(null, '', '/read?book=Gen&chapter=1');
@@ -592,5 +593,54 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
         expect(visited()).toEqual([]);
         expect(prefs.update).not.toHaveBeenCalled();
         expect(stubLog.flashes).toEqual([]);
+    });
+});
+
+describe('ReaderWorkspace restores a saved scroll only on its own chapter (issue #511)', () => {
+    const lead = { book: 'Ps', chapter: 3, translation: 'KJV' };
+
+    /** The restore runs two animation frames after boot; wait those out and a little more. */
+    const afterRestore = () => new Promise<void>((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 20)))));
+
+    it('opening another chapter starts pane 0 at the top and does not carry the old scroll over', async () => {
+        kv.set('splitPanes', { count: 1, locations: [lead], scrolls: [0.72] });
+        window.history.replaceState(null, '', '/read?book=Exod&chapter=1');
+        await boot(['KJV:Exod.1']);
+        await afterRestore();
+        expect(stubLog.scrolls).toEqual([]);
+
+        await fireEvent.click(within(panes()[0]).getByText('open in split'));
+        await waitFor(() => expect(splitWrites()).toHaveLength(1));
+        expect((splitWrites()[0] as { scrolls: number[] }).scrolls[0]).toBe(0);
+    });
+
+    it('reopening the saved chapter resumes its scroll', async () => {
+        kv.set('splitPanes', { count: 1, locations: [lead], scrolls: [0.72] });
+        window.history.replaceState(null, '', '/read?book=Ps&chapter=3');
+        await boot(['KJV:Ps.3']);
+        await afterRestore();
+        expect(stubLog.scrolls).toEqual(['KJV:Ps.3:0.72']);
+    });
+
+    it('a #verse- hash on the saved chapter flashes the verse instead of restoring the scroll', async () => {
+        kv.set('splitPanes', { count: 1, locations: [lead], scrolls: [0.72] });
+        window.history.replaceState(null, '', '/read?book=Ps&chapter=3#verse-2');
+        await boot(['KJV:Ps.3']);
+        await afterRestore();
+        expect(stubLog.flashes).toEqual(['KJV:Ps.3:2']);
+        expect(stubLog.scrolls).toEqual([]);
+    });
+
+    it('an extra pane still gets its saved scroll when pane 0 opens elsewhere', async () => {
+        kv.set('splitPanes', {
+            count: 2,
+            locations: [lead, { book: 'Exod', chapter: 1, translation: 'WEB' }],
+            scrolls: [0.72, 0.4],
+        });
+        window.history.replaceState(null, '', '/read?book=Gen&chapter=2');
+        await boot(['KJV:Gen.2', 'WEB:Exod.1']);
+        await afterRestore();
+        expect(stubLog.scrolls).toEqual(['WEB:Exod.1:0.4']);
     });
 });

@@ -17,6 +17,7 @@ export default defineConfig({
             $lib: path.resolve(__dirname, 'src/lib'),
             // SvelteKit's virtual module does not exist outside the kit build
             '$app/navigation': path.resolve(__dirname, 'tests/stubs/app-navigation.ts'),
+            '$app/state': path.resolve(__dirname, 'tests/stubs/app-state.ts'),
         },
     },
     test: {

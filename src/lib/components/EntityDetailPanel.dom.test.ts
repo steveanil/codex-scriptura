@@ -62,6 +62,9 @@ function mount(entity: { type: 'person'; data: Person } | { type: 'place'; data:
     return { ...result, onNavigateToRef, onScrollToVerse };
 }
 
+// The number is written in the runner's locale, which need not use ASCII digits
+const n = (count: number) => count.toLocaleString();
+
 describe('EntityDetailPanel (issue #455)', () => {
     it('collapses a long description and expands it with Read more', async () => {
         const { getByRole, container } = mount({ type: 'person', data: pilate });
@@ -101,7 +104,7 @@ describe('EntityDetailPanel (issue #455)', () => {
         const facts = [...container.querySelectorAll('.facts dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent?.replace(/\s+/g, ' ').trim()]);
         expect(facts).toEqual([
             ['Name meaning', '“Pilate the garrison [commander?]” BibleData (Kaggle)'],
-            ['Appears in', '7 verses in 5 books'],
+            ['Appears in', `${n(7)} verses in ${n(5)} books`],
         ]);
         expect(getByText("Description: Easton's Bible Dictionary, via Theographic Bible Metadata")).toBeTruthy();
         expect(getByText('Verses: Theographic Bible Metadata')).toBeTruthy();
@@ -134,7 +137,7 @@ describe('EntityDetailPanel (issue #455)', () => {
         };
         const { container, getByText } = mount({ type: 'place', data: golgotha });
         const facts = Object.fromEntries([...container.querySelectorAll('.facts dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent?.trim()]));
-        expect(facts).toEqual({ Coordinates: '31.7774, 35.2349', Location: 'Uncertain', 'Appears in': '3 verses in 3 books' });
+        expect(facts).toEqual({ Coordinates: '31.7774, 35.2349', Location: 'Uncertain', 'Appears in': `${n(3)} verses in ${n(3)} books` });
         expect(getByText('Location certainty: OpenBible Geocoding')).toBeTruthy();
     });
 
@@ -149,7 +152,7 @@ describe('EntityDetailPanel (issue #455)', () => {
         };
         const { container, getByText } = mount({ type: 'event', data: event });
         const facts = Object.fromEntries([...container.querySelectorAll('.facts dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent?.trim()]));
-        expect(facts).toEqual({ Date: 'AD 30', 'Appears in': '3 verses in 2 books' });
+        expect(facts).toEqual({ Date: 'AD 30', 'Appears in': `${n(3)} verses in ${n(2)} books` });
         expect(getByText('Notes')).toBeTruthy();
         expect(getByText('Date, verses, description: Theographic Bible Metadata')).toBeTruthy();
     });

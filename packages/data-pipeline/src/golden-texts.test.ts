@@ -13,7 +13,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir } from './core/paths.js';
-import { checkGolden, type GoldenAnchor, type GoldenVerse } from './core/golden.js';
+import { GOLDEN_DATA_REQUIRED, checkGolden, type GoldenAnchor, type GoldenVerse } from './core/golden.js';
 
 const processedDir = path.join(dataDir, 'processed');
 
@@ -182,6 +182,8 @@ const GOLDEN: Record<string, GoldenAnchor[]> = {
 for (const [file, samples] of Object.entries(GOLDEN)) {
     const filePath = path.join(processedDir, file);
     const available = fs.existsSync(filePath);
+
+    it.runIf(GOLDEN_DATA_REQUIRED)(`${file} was written by the pipeline`, () => expect(available, filePath).toBe(true));
 
     describe.runIf(available)(`golden samples - ${file}`, () => {
         // Guarded: a skipped describe body still executes during collection.

@@ -12,22 +12,28 @@ export class BookAnnotations {
     #sub: { unsubscribe(): void } | null = null;
     #book: string | null = null;
     #resolveFirstEmission: (() => void) | null = null;
+    // Settles on the followed book's first result set (or its error, a
+    // switch to another book, or dispose).
+    #ready: Promise<void> = Promise.resolve();
     #disposed = false;
 
     /**
-     * (Re)subscribe when the book changes; a no-op while it hasn't, since
-     * the subscription keeps `items` current on its own. Resolves once the
-     * first result set for the new book has arrived, so a chapter load can
-     * keep its all-data-ready loading gate.
+     * (Re)subscribe when the book changes. Resolves once the first result
+     * set for the book has arrived, so a chapter load can keep its
+     * all-data-ready loading gate. Following the book already followed
+     * subscribes nothing new (the subscription keeps `items` current on its
+     * own) and returns the same promise: still pending if that first result
+     * set has not arrived yet, resolved from then on.
      */
     follow(book: string): Promise<void> {
-        if (this.#disposed || this.#book === book) return Promise.resolve();
+        if (this.#disposed) return Promise.resolve();
+        if (this.#book === book) return this.#ready;
         this.#book = book;
         this.#sub?.unsubscribe();
         // A pending first-emission promise from a superseded book must not
         // dangle - resolve it; the caller's own race guard takes over.
         this.#resolveFirstEmission?.();
-        return new Promise((resolve) => {
+        return this.#ready = new Promise((resolve) => {
             this.#resolveFirstEmission = resolve;
             this.#sub = observeAnnotationsForBook(book).subscribe({
                 next: (anns) => {
