@@ -48,7 +48,7 @@ async function realClick(loc) {
 }
 
 // A point on verse n's own text, away from names, markers and badges, confirmed by a hit test
-async function tapVerse(scope, n) {
+async function tapVerse(scope, n, shift = false) {
     const v = scope.locator(`.verse[data-verse="${n}"]`);
     await v.scrollIntoViewIfNeeded();
     const p = await v.evaluate((el) => {
@@ -64,13 +64,56 @@ async function tapVerse(scope, n) {
         return null;
     });
     if (!p) throw new Error(`no clickable point on verse ${n}`);
+    if (shift) await page.keyboard.down('Shift');
     await page.mouse.click(p.x, p.y);
+    if (shift) await page.keyboard.up('Shift');
     await settle(200);
 }
 
 async function ensureSelected(scope = page, n = 2) {
     if (await scope.locator(`.verse[data-verse="${n}"].selected`).count() === 0) await tapVerse(scope, n);
     await scope.locator('.selection-toolbar').waitFor({ timeout: 5000 });
+}
+
+// Every control wholly inside the toolbar, no sideways scroll, and a hit test at each control's centre reaching it
+async function fit(tbLoc) {
+    const controls = await tbLoc.locator('button').evaluateAll((els) => {
+        const t = els[0].closest('.selection-toolbar').getBoundingClientRect();
+        return els.map((el) => {
+            const r = el.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return {
+                name: el.getAttribute('aria-label') ?? el.textContent.trim(),
+                inBox: r.left >= t.left - 0.5 && r.right <= t.right + 0.5 && r.top >= t.top - 0.5 && r.bottom <= t.bottom + 0.5,
+                hit: !!hit && el.contains(hit),
+            };
+        });
+    });
+    const scroll = await tbLoc.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+    return { controls, scroll, outside: controls.filter((c) => !c.inBox).map((c) => c.name), missed: controls.filter((c) => !c.hit).map((c) => c.name) };
+}
+
+async function clearSelection() {
+    const clear = page.locator('.selection-toolbar').getByRole('button', { name: 'Clear', exact: true });
+    if (await clear.count()) await clear.first().click();
+    await settle(200);
+}
+
+// Matthew 1's notes from this suite, including any a crashed run left behind
+const TEST_NOTE = 'selection toolbar e2e note';
+async function deleteTestNotes() {
+    await ensureSelected(page, 20);
+    await page.locator('.selection-toolbar').getByRole('button', { name: 'Note', exact: true }).click();
+    await page.locator('.annotation-sidebar.open').waitFor({ timeout: 5000 });
+    await settle(400);
+    const card = page.locator('.annotation-sidebar .annotation-card', { hasText: TEST_NOTE });
+    while (await card.count()) {
+        await card.first().locator('.delete-btn').click();
+        await settle(400);
+    }
+    await page.locator('.annotation-sidebar .close-btn').click();
+    await page.waitForSelector('.annotation-sidebar.open', { state: 'detached', timeout: 5000 }).catch(() => {});
+    await clearSelection();
 }
 
 async function openCommentary() {
@@ -117,6 +160,7 @@ await openReader(page);
 await page.goto(`${BASE}/read?book=Matt&chapter=1`);
 await page.waitForSelector('.verse[data-verse="2"]', { timeout: 60000 });
 const railWasOpen = await page.locator('.study-rail').count() > 0;
+await deleteTestNotes();
 
 // ── Desktop: the text column, never the rail ──
 for (const railWidth of [360, 520]) {
@@ -173,21 +217,7 @@ for (const railWidth of [360, 520]) {
         check(`${where}: a click on rail text at the toolbar's height reaches the rail`, reached === 'rail', at ? `(${Math.round(at.x)}, ${Math.round(at.y)}) reached ${reached}` : reached);
 
         await ensureSelected();
-        const controls = await tbLoc.locator('button').evaluateAll((els) => {
-            const t = els[0].closest('.selection-toolbar').getBoundingClientRect();
-            return els.map((el) => {
-                const r = el.getBoundingClientRect();
-                const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-                return {
-                    name: el.getAttribute('aria-label') ?? el.textContent.trim(),
-                    inBox: r.left >= t.left - 0.5 && r.right <= t.right + 0.5 && r.top >= t.top - 0.5 && r.bottom <= t.bottom + 0.5,
-                    hit: !!hit && el.contains(hit),
-                };
-            });
-        });
-        const scroll = await tbLoc.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
-        const outside = controls.filter((c) => !c.inBox).map((c) => c.name);
-        const missed = controls.filter((c) => !c.hit).map((c) => c.name);
+        const { controls, scroll, outside, missed } = await fit(tbLoc);
         check(`${where}: every control is wholly inside the toolbar, which does not scroll`, controls.length >= 10 && outside.length === 0 && scroll.sw <= scroll.cw, `${controls.length} controls${outside.length ? `, outside: ${outside.join(', ')}` : ''}, scrollWidth ${scroll.sw} / clientWidth ${scroll.cw}`);
         check(`${where}: a click at each control's centre reaches that control`, missed.length === 0, missed.length ? `missed: ${missed.join(', ')}` : `${controls.length} controls`);
 
@@ -223,6 +253,19 @@ for (const railWidth of [360, 520]) {
     check('icon-only: the eraser takes the highlight off again', h.ok && !cleared, h.ok ? cleared || 'clear' : `click reached ${h.got}`);
 
     await ensureSelected();
+    h = await realClick(tbLoc.getByRole('button', { name: 'Theme', exact: true }));
+    await page.locator('.theme-popover').waitFor({ timeout: 5000 }).catch(() => {});
+    if (await page.locator('.theme-popover').count()) {
+        const pop = await box(page.locator('.theme-popover'));
+        const tb = await box(tbLoc);
+        const col = await box(page.locator('.reader-content'));
+        const input = await hitCentre(page.locator('.theme-popover .theme-input'));
+        check('icon-only Theme opens its popover above the toolbar, inside the text column', h.ok && inside(pop, col) && pop.bottom <= tb.top && input.ok, `popover ${fmt(pop)}, toolbar ${fmt(tb)}, column ${fmt(col)}, input centre reached ${input.got}`);
+        await page.keyboard.press('Escape');
+        await settle(200);
+    } else check('icon-only Theme opens its popover above the toolbar, inside the text column', false, h.ok ? 'no popover' : `click reached ${h.got}`);
+
+    await ensureSelected();
     h = await realClick(page.locator('.selection-toolbar').getByRole('button', { name: 'Note', exact: true }));
     await page.locator('.annotation-sidebar.open .note-editor').waitFor({ timeout: 5000 }).catch(() => {});
     check('icon-only Note opens the note editor', h.ok && await page.locator('.annotation-sidebar.open .note-editor').isVisible(), h.ok ? '' : `click reached ${h.got}`);
@@ -232,6 +275,55 @@ for (const railWidth of [360, 520]) {
     }
     if (await page.locator('.selection-toolbar').count()) await page.locator('.selection-toolbar').getByRole('button', { name: 'Clear', exact: true }).click();
 }
+
+// ── Long counts and the Edit note button fit in every mode ──
+// With labels (1440, rail 360), icons only (1440, rail 520) and wrapped (1024, rail 520)
+// The note goes on verse 20, outside the 1 to 12 selection
+await clearSelection();
+await ensureSelected(page, 20);
+await page.locator('.selection-toolbar').getByRole('button', { name: 'Note', exact: true }).click();
+await page.locator('.annotation-sidebar.open .note-textarea').fill(TEST_NOTE);
+await page.click('.annotation-sidebar .editor-actions button');
+await settle(600);
+await page.locator('.annotation-sidebar .close-btn').click();
+await page.waitForSelector('.annotation-sidebar.open', { state: 'detached', timeout: 5000 }).catch(() => {});
+await clearSelection();
+for (const [w, h, railWidth] of [[1024, 768, 520], [1440, 900, 520], [1440, 900, 360]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await settle();
+    const cases = [
+        { book: 'Matt', chapter: 1, from: 1, to: 12, reads: '12 verses selected' },
+        { book: 'Ps', chapter: 119, from: 1, to: 150, reads: '150 verses selected' },
+        { book: 'Matt', chapter: 1, from: 20, to: 20, reads: '1 verse selected', note: true },
+    ];
+    for (const c of cases) {
+        if (!(await page.url()).includes(`book=${c.book}&chapter=${c.chapter}`)) {
+            await page.goto(`${BASE}/read?book=${c.book}&chapter=${c.chapter}`);
+            await page.waitForSelector(`.verse[data-verse="${c.to}"]`, { timeout: 60000 });
+        }
+        // A page load leaves the rail closed
+        if (await page.locator('.study-rail').count() === 0) {
+            await page.locator('.rail-toggle-btn').first().click();
+            await page.waitForSelector('.study-rail');
+        }
+        if (Math.abs((await box(page.locator('.study-rail'))).width - railWidth) >= 1) await setRailWidth(railWidth);
+        await clearSelection();
+        await tapVerse(page, c.from);
+        if (c.to !== c.from) await tapVerse(page, c.to, true);
+        const tbLoc = page.locator('.selection-toolbar');
+        await tbLoc.waitFor({ timeout: 5000 });
+        const reads = (await tbLoc.locator('.selection-count').textContent()).trim();
+        const edit = await tbLoc.getByRole('button', { name: 'Edit note', exact: true }).count();
+        const { controls, scroll, outside, missed } = await fit(tbLoc);
+        const tb = await box(tbLoc), col = await box(page.locator('.reader-content'));
+        const what = c.note ? 'with the Edit note button' : `"${c.reads}"`;
+        check(`${w}x${h}, rail ${railWidth}, ${what}: every control fits inside the column and takes its click`, reads === c.reads && (!c.note || edit === 1) && outside.length === 0 && missed.length === 0 && scroll.sw <= scroll.cw && tb.left >= col.left + 16 - 0.5 && tb.right <= col.right - 16 + 0.5, `reads "${reads}"${c.note ? `, Edit note ${edit}` : ''}, ${controls.length} controls, ${Math.round(tb.width)}x${Math.round(tb.height)} in column ${Math.round(col.width)}${outside.length ? `, outside: ${outside.join(', ')}` : ''}${missed.length ? `, missed: ${missed.join(', ')}` : ''}, scrollWidth ${scroll.sw} / ${scroll.cw}`);
+        await clearSelection();
+    }
+}
+// Take the note away again
+await deleteTestNotes();
+check('the test note is deleted again', await page.locator('.verse[data-verse="2"] .verse-num.has-note, .verse[data-verse="20"] .verse-num.has-note').count() === 0);
 
 // ── Rail closed: labelled and centred on the column ──
 await page.setViewportSize({ width: 1440, height: 900 });
@@ -266,6 +358,13 @@ for (const [w, h] of PHONES) {
         if (!hit.ok) missed.push(`${await items.nth(i).getAttribute('aria-label')} -> ${hit.got}`);
     }
     check(`${where}: each of the five tab bar items takes a tap at its centre`, await items.count() === 5 && missed.length === 0, missed.join('; '));
+    const look = await page.locator('.selection-toolbar').evaluate((el) => ({
+        sw: el.scrollWidth,
+        cw: el.clientWidth,
+        h: Math.round(el.getBoundingClientRect().height),
+        labels: [...el.querySelectorAll('.action-btn')].every((b) => b.getBoundingClientRect().width - (b.querySelector('svg')?.getBoundingClientRect().width ?? 0) > 20),
+    }));
+    check(`${where}: the phone toolbar keeps its labels on one row that scrolls sideways`, look.labels && look.sw > look.cw && look.h < 60, JSON.stringify(look));
 
     await openCommentary();
     const sheet = await box(page.locator('.study-rail'));
