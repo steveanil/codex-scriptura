@@ -483,11 +483,43 @@ for (const [w, h] of [[390, 844], [360, 640], [320, 568]]) {
         }
     }
     check(`${w}x${h}: every bar control is at least 44px`, small.length === 0, small.join(', '));
+    if (w === 320 || w === 360) {
+        const head = await page.evaluate(() => {
+            const q = (s) => document.querySelector(`.study-rail ${s}`);
+            const title = q('.rail-title'), qual = q('.rail-qualifier');
+            return { title: title.textContent.trim(), titleWhole: title.scrollWidth <= title.clientWidth, qualifier: qual?.textContent.trim(), qualifierWhole: !!qual && qual.scrollWidth <= qual.clientWidth, qualifierEnd: Math.round(qual?.getBoundingClientRect().right ?? Infinity), actions: Math.round(q('.rail-actions').getBoundingClientRect().left), icon: getComputedStyle(q('.rail-kind')).display !== 'none' };
+        });
+        check(`${w}x${h}: the rail header shows "Commentary" and "Catena Aurea" whole, before its buttons, ${w === 320 ? 'without' : 'with'} the kind icon`, head.title === 'Commentary' && head.titleWhole && head.qualifier === 'Catena Aurea' && head.qualifierWhole && head.qualifierEnd <= head.actions && head.icon === (w !== 320), JSON.stringify(head));
+    }
     check(`${w}x${h}: a click 2px inside each edge of a bar control activates it and no other`, wrong.length === 0, wrong.slice(0, 3).join(' | '));
 }
 await page.setViewportSize({ width: 1440, height: 900 });
 
 // ── The reference at its narrowest, Follow, and the foot ──
+// The passage buttons at the foot are one group at the right, wrapped or not
+const footRow = () => page.evaluate(() => {
+    const foot = document.querySelector('.commentary-panel .passage-foot');
+    const cs = getComputedStyle(foot);
+    const right = foot.getBoundingClientRect().right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
+    const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, text: el.textContent.trim() }; };
+    const scan = foot.querySelector('.scan-link');
+    return { right, scan: scan && box(scan), navs: [...foot.querySelectorAll('.foot-nav')].map(box) };
+});
+const meets = (p, q) => Math.min(p.r, q.r) - Math.max(p.l, q.l) > 0.5 && Math.min(p.b, q.b) - Math.max(p.t, q.t) > 0.5;
+const sameLine = (p, q) => Math.min(p.b, q.b) - Math.max(p.t, q.t) > 0.5;
+await goto('Matt', 1);
+await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
+await byOutline('catena-matt-1-1');
+const usualFoot = await footRow();
+check('at the foot of Matthew 1:1, "Next:" ends at the right edge on the scan link\'s line', usualFoot.navs.length === 1 && usualFoot.navs[0].text.startsWith('Next:') && Math.abs(usualFoot.navs[0].r - usualFoot.right) <= 1 && !!usualFoot.scan && sameLine(usualFoot.navs[0], usualFoot.scan) && !meets(usualFoot.navs[0], usualFoot.scan), JSON.stringify(usualFoot));
+await clickAt(`${PANEL} .follow-toggle`);
+await page.locator('.verse[data-verse="12"]').click();
+await page.waitForFunction(() => document.querySelectorAll('.commentary-panel .passage-foot .foot-nav').length === 2, null, { timeout: 5000 }).catch(() => {});
+const wrappedFoot = await footRow();
+const [selBtn, nextBtn] = wrappedFoot.navs;
+check('with Follow off and verse 12 selected, "Selected:" and "Next:" each end at the right edge on lines of their own, clear of the scan link', wrappedFoot.navs.length === 2 && selBtn.text.startsWith('Selected:') && nextBtn.text.startsWith('Next:') && wrappedFoot.navs.every((n) => Math.abs(n.r - wrappedFoot.right) <= 1 && !meets(n, wrappedFoot.scan)) && !sameLine(selBtn, nextBtn), JSON.stringify(wrappedFoot));
+await clearSelection();
+await clickAt(`${PANEL} .follow-toggle`);
 await goto('Matt', 27);
 await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
 const m27 = (await storedEntries('Matt.27')).map((e) => e.id);
