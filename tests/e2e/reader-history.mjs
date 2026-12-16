@@ -6,7 +6,9 @@
  * (`lastBook` / `lastChapter`) in agreement, and only moves the reader made
  * go into the breadcrumb trail. Covers going back (Alt+Left, the strip's
  * back button, a breadcrumb), a command-palette jump, and the browser's own
- * Back after one. All input is real: clicks, keys and page.goBack().
+ * Back after one. The address is compared whole, so a `#verse-` anchor left
+ * behind by a move is seen (issue #530). All input is real: clicks, keys,
+ * page.goBack() and page.goForward().
  */
 import { ensureServer, launch, makeChecker, openReader } from './harness.mjs';
 
@@ -18,6 +20,16 @@ const page = await ctx.newPage();
 const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(String(e)));
 page.on('console', (m) => { if (m.type() === 'error') pageErrors.push(m.text()); });
+// Record every verse that flashes, from the start of each document load
+await page.addInitScript(() => {
+    window.__flashed = [];
+    new MutationObserver((records) => {
+        for (const r of records) {
+            const el = r.target;
+            if (el.classList?.contains('verse-flash') && !window.__flashed.includes(el.dataset.verse)) window.__flashed.push(el.dataset.verse);
+        }
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['class'] });
+});
 
 // Preference saves are debounced by 500 ms with no flush on unload
 const SAVE_WAIT = 900;
@@ -40,16 +52,22 @@ async function snapshot() {
     const hist = await readIdb('kv', 'navHistory');
     return {
         heading,
-        url: `${url.searchParams.get('book')} ${url.searchParams.get('chapter')}`,
+        address: url.pathname + url.search + url.hash,
         stored: `${prefs?.lastBook} ${prefs?.lastChapter}`,
         trail: (hist?.value?.entries ?? []).map((e) => `${e.book} ${e.chapter}`),
         current: (await page.locator('.breadcrumb-current').textContent().catch(() => '')).trim(),
     };
 }
 
-function expectAt(label, s, heading, ref) {
+/** The reader address for a ref like 'Gen 2', with no anchor. */
+function addressOf(ref) {
+    const [book, chapter] = ref.split(' ');
+    return `/read?book=${book}&chapter=${chapter}`;
+}
+
+function expectAt(label, s, heading, ref, address = addressOf(ref)) {
     check(`${label}: screen shows ${heading}`, s.heading === heading, s.heading);
-    check(`${label}: address bar says ${ref}`, s.url === ref, s.url);
+    check(`${label}: address bar is ${address}`, s.address === address, s.address);
     check(`${label}: saved location is ${ref}`, s.stored === ref, s.stored);
 }
 
@@ -80,26 +98,24 @@ async function next(heading) {
     await waitForHeading(heading);
 }
 
-async function reloadAndCheck(label, heading, ref) {
+async function reloadAndCheck(label, heading, ref, address = addressOf(ref)) {
     await page.reload();
     await page.waitForSelector('.reader-content', { timeout: 60000 });
     await waitForHeading(heading, 10000).catch(() => {});
     const s = await snapshot();
     check(`${label}: after reload the screen still shows ${heading}`, s.heading === heading, s.heading);
-    check(`${label}: after reload the address bar says ${ref}`, s.url === ref, s.url);
+    check(`${label}: after reload the address bar is ${address}`, s.address === address, s.address);
+}
+
+/** Verses flashed since this document loaded, after giving a boot flash time to happen. */
+async function flashedSinceLoad() {
+    await page.waitForTimeout(1500);
+    return page.evaluate(() => window.__flashed);
 }
 
 async function paletteJump(query) {
-    // Record every verse that flashes, from before the jump
-    await page.evaluate(() => {
-        window.__flashed = [];
-        new MutationObserver((records) => {
-            for (const r of records) {
-                const el = r.target;
-                if (el.classList?.contains('verse-flash') && !window.__flashed.includes(el.dataset.verse)) window.__flashed.push(el.dataset.verse);
-            }
-        }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
-    });
+    // Count only what flashes from the jump on
+    await page.evaluate(() => { window.__flashed = []; });
     await page.keyboard.press('Control+k');
     // The palette focuses its input a frame after opening; keys typed before
     // that land on whatever had focus (a space would click #next-chapter)
@@ -153,7 +169,8 @@ try {
     await paletteJump('Ps 23:4');
     await waitForHeading('Psalms 23');
     s = await snapshot();
-    expectAt('palette jump', s, 'Psalms 23', 'Ps 23');
+    // The palette's anchor is the incoming one for the chapter shown, so it stays
+    expectAt('palette jump', s, 'Psalms 23', 'Ps 23', '/read?book=Ps&chapter=23#verse-4');
     check('palette jump: the trail holds Genesis 2 then Psalms 23', JSON.stringify(s.trail.slice(-2)) === JSON.stringify(['Gen 2', 'Ps 23']), s.trail.join(', '));
     check('palette jump: the trail marks Psalms 23 as current', s.current === 'Psalms 23', s.current);
     const inView = await page.evaluate(() => {
@@ -169,6 +186,9 @@ try {
     // A wrong landing is a failed check below, not an abort
     await waitForHeading('Genesis 2', 10000).catch(() => {});
     expectAt('Alt+Left after the palette jump', await snapshot(), 'Genesis 2', 'Gen 2');
+    await reloadAndCheck('Alt+Left after the palette jump', 'Genesis 2', 'Gen 2');
+    let flashedAfterReload = await flashedSinceLoad();
+    check('Alt+Left after the palette jump: no verse flashes after reload', flashedAfterReload.length === 0, flashedAfterReload.join(', '));
 
     // ── #520: the browser's Back after a palette jump only follows the URL ──
     await freshAtGenesis1();
@@ -181,6 +201,38 @@ try {
     s = await snapshot();
     expectAt('browser Back', s, 'Genesis 2', 'Gen 2');
     check('browser Back adds no trail entry', JSON.stringify(s.trail) === JSON.stringify(trailAfterJump), `${trailAfterJump.join(', ')} -> ${s.trail.join(', ')}`);
+
+    // ── #530: a verse anchor does not follow the reader to the next chapter ──
+    await freshAtGenesis1();
+    await page.goto(`${new URL(page.url()).origin}/read?book=John&chapter=3#verse-16`);
+    await waitForHeading('John 3');
+    await page.waitForFunction(() => window.__flashed.includes('16'), null, { timeout: 5000 }).catch(() => {});
+    const flashedOnOpen = await page.evaluate(() => window.__flashed);
+    check('#530: opening John 3#verse-16 flashes verse 16', flashedOnOpen.includes('16'), flashedOnOpen.join(', '));
+    await next('John 4');
+    expectAt('#530: next chapter', await snapshot(), 'John 4', 'John 4');
+    await reloadAndCheck('#530: next chapter', 'John 4', 'John 4');
+    flashedAfterReload = await flashedSinceLoad();
+    check('#530: no verse flashes after reload', flashedAfterReload.length === 0, flashedAfterReload.join(', '));
+
+    // ── The browser's Back and the reader's Back agree ──
+    await freshAtGenesis1();
+    await next('Genesis 2');
+    await paletteJump('Ps 23');
+    await waitForHeading('Psalms 23');
+    await page.goBack();
+    await waitForHeading('Genesis 2', 10000).catch(() => {});
+    expectAt('mixed Back: browser Back', await snapshot(), 'Genesis 2', 'Gen 2');
+    await page.click('.breadcrumb-back-btn');
+    await waitForHeading('Genesis 1', 10000).catch(() => {});
+    s = await snapshot();
+    expectAt('mixed Back: one click on the reader\'s Back', s, 'Genesis 1', 'Gen 1');
+    check('mixed Back: the trail still holds Genesis 1, Genesis 2 and Psalms 23', JSON.stringify(s.trail) === JSON.stringify(['Gen 1', 'Gen 2', 'Ps 23']), s.trail.join(', '));
+    await page.goForward();
+    await waitForHeading('Psalms 23', 10000).catch(() => {});
+    s = await snapshot();
+    expectAt('mixed Back: browser Forward', s, 'Psalms 23', 'Ps 23');
+    check('mixed Back: browser Forward adds no trail entry', JSON.stringify(s.trail) === JSON.stringify(['Gen 1', 'Gen 2', 'Ps 23']), s.trail.join(', '));
 
     check('no page errors', pageErrors.length === 0, pageErrors.join(' | '));
 } catch (err) {
