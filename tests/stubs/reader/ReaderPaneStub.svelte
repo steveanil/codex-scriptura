@@ -16,7 +16,9 @@
         stubLog.flashes.push(`${pane.translation}:${pane.book}.${pane.chapter}:${verse}`);
     }
     export function getScrollFraction() { return 0; }
-    export function setScrollFraction(_fraction: number) {}
+    export function setScrollFraction(fraction: number) {
+        stubLog.scrolls.push(`${pane.translation}:${pane.book}.${pane.chapter}:${fraction}`);
+    }
     export function getScrollAnchor() { return null; }
     export function setScrollAnchor(_anchor: unknown) { return false; }
 </script>

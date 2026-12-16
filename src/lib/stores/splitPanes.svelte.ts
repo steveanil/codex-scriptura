@@ -336,11 +336,16 @@ export function persistSplitPanes(layout: SplitLayout): void {
 /**
  * Returns the persisted split layout. `extraLocations` excludes pane 0 -
  * the workspace restores that from preferences - but `weights` and
- * `scrolls` are indexed over ALL panes, pane 0 included.
+ * `scrolls` are indexed over ALL panes, pane 0 included. `leadLocation` is
+ * where pane 0 was when the layout was saved, so the workspace can tell
+ * whether pane 0's saved scroll belongs to the chapter it is opening.
  */
-export async function restoreSplitLayout(): Promise<{ extraLocations: PaneLocation[] } & Omit<SplitLayout, 'locations'>> {
+export async function restoreSplitLayout(): Promise<
+    { extraLocations: PaneLocation[]; leadLocation: PaneLocation | null } & Omit<SplitLayout, 'locations'>
+> {
     const empty = {
         extraLocations: [] as PaneLocation[],
+        leadLocation: null,
         weights: [] as number[],
         syncScroll: false,
         scrolls: [] as number[],
@@ -367,6 +372,7 @@ export async function restoreSplitLayout(): Promise<{ extraLocations: PaneLocati
         if (!data) return empty;
         return {
             extraLocations: data.locations.slice(1, Math.min(data.count, 3)),
+            leadLocation: data.locations[0] ?? null,
             weights: data.weights ?? [],
             syncScroll: data.syncScroll ?? false,
             scrolls: data.scrolls ?? [],
