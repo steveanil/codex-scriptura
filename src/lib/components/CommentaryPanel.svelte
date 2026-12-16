@@ -5,8 +5,8 @@
     import { getDataManifest, commentaryCatalog } from '$lib/data-manifest';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import {
-        answerReader, choosePassage, chooseResource, joinReader, newPlace, readerLine, resolvePassage, samePlace, selectedPassages,
-        type CommentaryPlace, type ReaderPlace,
+        answerReader, choosePassage, chooseResource, joinReader, lemmaPreview, newPlace, readerLine, resolvePassage, samePlace, selectedPassages, takeBack,
+        type CommentaryPlace, type FollowedMove, type ReaderPlace,
     } from '$lib/commentary-reading';
     import DatasetGate from './DatasetGate.svelte';
     import CommentaryContent from './CommentaryContent.svelte';
@@ -90,13 +90,31 @@
     const settled = $derived(loaded && loaded.key === want ? loaded : null);
     const entries = $derived(settled?.rows ?? []);
 
+    // A double-click on a word selects its verse and deselects it again, about
+    // 100 to 400 ms apart; a deselect this soon after a followed move takes it back.
+    const TAKE_BACK_MS = 600;
+    /** The last followed move within the chapter, for the reader's next change only. */
+    let followed: (FollowedMove & { at: number; reader: ReaderPlace }) | null = null;
+
     // Answer the reader, and place the passage once the chapter's entries are in
     $effect(() => {
         const r = reader, rows = settled?.rows ?? null;
         untrack(() => {
+            if (topTimer) commitTop();
             let next = rows ? resolvePassage(place, r, rows) : place;
             let notice: number | null = null;
-            if (r) ({ place: next, uncovered: notice } = answerReader(next, r, rows));
+            const move = followed && r && r !== followed.reader ? followed : null;
+            if (move) followed = null;
+            const back = move && r && Date.now() - move.at <= TAKE_BACK_MS ? takeBack(next, r, move) : null;
+            if (back) next = back;
+            else if (r) {
+                const before = next;
+                ({ place: next, uncovered: notice } = answerReader(next, r, rows));
+                const answered = before.answered;
+                if (next.passageId !== before.passageId && next.book === before.book && next.chapter === before.chapter && answered && answered.book === before.book && answered.chapter === before.chapter) {
+                    followed = { left: before, verses: answered.verses, at: Date.now(), reader: r };
+                }
+            }
             if (next !== place || notice !== null) set(next, notice);
         });
     });
@@ -119,9 +137,25 @@
     const pages = (s: NonNullable<CommentaryEntry['source']>) => (s.pageStart ? `p. ${s.pageStart}${s.pageEnd && s.pageEnd !== s.pageStart ? `-${s.pageEnd}` : ''}` : 'Scan');
 
     const lemma = $derived(entry ? commentaryLemma(entry.content) : null);
-    const excerptCount = (e: CommentaryEntry) => parseCommentaryMarkdown(e.content).length - (commentaryLemma(e.content) === null ? 0 : 1);
+    // An excerpt is a paragraph: a "## Verse" heading or a second quote is not one
+    const excerptCount = (e: CommentaryEntry) => parseCommentaryMarkdown(e.content).filter((b) => b.type === 'paragraph').length;
     const hasExcerpts = $derived(entry ? excerptCount(entry) > 0 : false);
     let lemmaOpen = $state(false);
+    // Whether the lemma overflows two lines; only then is there a toggle
+    let lemmaLong = $state(false);
+    let lemmaEl = $state<HTMLElement>();
+    $effect(() => {
+        // The element is reused from passage to passage, so a new passage is measured again
+        void entry?.id;
+        const el = lemmaEl;
+        if (!el) { lemmaLong = false; return; }
+        const measure = () => { if (!untrack(() => lemmaOpen)) lemmaLong = el.scrollHeight > el.clientHeight + 1; };
+        measure();
+        if (typeof ResizeObserver === 'undefined') return;
+        const watch = new ResizeObserver(measure);
+        watch.observe(el);
+        return () => watch.disconnect();
+    });
     const next = $derived(index >= 0 && index < entries.length - 1 ? entries[index + 1] : null);
     // The selected passage the foot names: the next one after this, else the first other
     const otherSelected = $derived.by(() => {
@@ -130,11 +164,15 @@
         const id = after ?? others[0];
         return id ? byId(id) ?? null : null;
     });
-    const outlineRows = $derived(entries.map((e) => ({ e, lemma: commentaryLemma(e.content), count: excerptCount(e) })));
+    const outlineRows = $derived(entries.map((e) => {
+        const l = commentaryLemma(e.content);
+        return { e, lemma: l === null ? null : lemmaPreview(l), count: excerptCount(e) };
+    }));
     const announcement = $derived(entry ? `${nameOf(entry)}, passage ${index + 1} of ${entries.length}` : '');
 
     let refButton = $state<HTMLButtonElement>();
     function go(id: string, focusRef = false) {
+        followed = null;
         set(choosePassage(place, id));
         if (focusRef) tick().then(() => refButton?.focus());
     }
@@ -147,10 +185,12 @@
         set({ ...place, outline: !place.outline });
     }
     function toggleFollow() {
+        followed = null;
         if (place.following) { uncovered = null; set({ ...place, following: false }); }
         else set(reader ? joinReader(place, reader, settled?.rows ?? null, true) : { ...place, following: true });
     }
     function goThere() {
+        followed = null;
         if (reader) set(joinReader(place, reader, settled?.rows ?? null, false));
     }
 
@@ -164,20 +204,28 @@
         if (!el) return;
         untrack(() => {
             lemmaOpen = false;
+            // A scroll read before the view changed belongs to the old view
+            clearTimeout(topTimer);
+            topTimer = undefined;
+            pendingTop = undefined;
             const top = place.top;
-            if (!top || outlineShown || !entry) { el.scrollTop = 0; return; }
+            if (!top || outlineShown || !entry) { restoring = false; el.scrollTop = 0; return; }
+            // Until the block is back in place, a scroll event is the old view's
+            restoring = true;
             tick().then(() => {
                 const b = blocksOf(el)[top.block];
                 if (b) el.scrollTop += b.getBoundingClientRect().top - el.getBoundingClientRect().top + top.offset;
+                restoring = false;
             });
         });
     });
     // The top block is read on every scroll and kept once the scroll rests
     let pendingTop: CommentaryPlace['top'] | undefined;
     let topTimer: ReturnType<typeof setTimeout> | undefined;
+    let restoring = false;
     function onScroll() {
         const el = scroller;
-        if (!el || outlineShown || !entry) return;
+        if (!el || restoring || outlineShown || !entry) return;
         let top: CommentaryPlace['top'] = null;
         if (el.scrollTop > 0) {
             const viewTop = el.getBoundingClientRect().top;
@@ -237,12 +285,14 @@
                 class="passage-ref"
                 bind:this={refButton}
                 aria-expanded={outlineShown}
-                aria-controls="{uid}-outline"
+                aria-controls={outlineShown ? `${uid}-outline` : undefined}
                 title="Passages in {bookName} {panelChapter}"
                 onclick={toggleOutline}
             >
                 <span class="ref-name">{entry ? nameOf(entry) : `${bookName} ${panelChapter}`}</span>
-                {#if entries.length}<span class="ref-place">{index >= 0 ? `${index + 1}/${entries.length}` : entries.length}</span>{/if}
+                {#if entries.length && index >= 0}
+                    <span class="ref-place" aria-hidden="true">{index + 1}/{entries.length}</span><span class="visually-hidden">, passage {index + 1} of {entries.length}</span>
+                {/if}
                 {@render arrow(outlineShown ? 'M18 15l-6-6-6 6' : 'M6 9l6 6 6-6')}
             </button>
             <button class="bar-btn passage-next" aria-label="Next passage" title="Next passage" aria-disabled={next ? undefined : 'true'} onclick={() => { if (next) step(1); }}>{@render arrow('M9 18l6-6-6-6')}</button>
@@ -270,7 +320,7 @@
                             {#if catalog.length > 1}
                                 <label class="resource-pick">
                                     <span>Commentary</span>
-                                    <select value={current.resource.id} onchange={(e) => set(chooseResource(place, (e.currentTarget as HTMLSelectElement).value))}>
+                                    <select value={current.resource.id} onchange={(e) => { followed = null; set(chooseResource(place, (e.currentTarget as HTMLSelectElement).value)); }}>
                                         {#each catalog as c (c.resource.id)}<option value={c.resource.id}>{c.resource.title}</option>{/each}
                                     </select>
                                 </label>
@@ -312,7 +362,15 @@
                 {:else if entry}
                     <section class="entry" data-entry={entry.id} aria-label={nameOf(entry)}>
                         {#if lemma}
-                            <button class="lemma" class:open={lemmaOpen} aria-expanded={lemmaOpen} title={lemmaOpen ? 'Show less of the passage' : 'Show all of the passage'} onclick={() => { lemmaOpen = !lemmaOpen; }}><span class="lemma-text">{lemma}</span></button>
+                            <div class="lemma" class:open={lemmaOpen}>
+                                <blockquote class="lemma-text" id="{uid}-lemma" bind:this={lemmaEl}>{lemma}</blockquote>
+                                {#if lemmaLong && !lemmaOpen}
+                                    <!-- Laid over the clamped text, so the whole lemma takes the tap and no row is added -->
+                                    <button class="lemma-more" aria-expanded="false" aria-controls="{uid}-lemma" aria-label="Show all of the passage text" title="Show all of the passage text" onclick={() => { lemmaOpen = true; }}></button>
+                                {:else if lemmaLong}
+                                    <button class="lemma-less" aria-expanded="true" aria-controls="{uid}-lemma" onclick={() => { lemmaOpen = false; }}>Show less</button>
+                                {/if}
+                            </div>
                         {/if}
                         {#if hasExcerpts}
                             <CommentaryContent content={entry.content} excerpts={entry.excerpts} source={entry.source} from={lemma === null ? 0 : 1} />
@@ -411,23 +469,30 @@
 
     .passage-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-3) var(--space-4) var(--space-6); }
 
-    .lemma {
-        display: block;
-        width: 100%;
-        margin: 0 0 var(--space-3);
-        padding: 0 0 0 var(--space-3);
-        background: none;
-        border: none;
+    .lemma { position: relative; margin: 0 0 var(--space-3); }
+    .lemma-text {
+        margin: 0;
+        padding-left: var(--space-3);
         border-left: 2px solid var(--color-border);
-        font: inherit;
         font-size: var(--font-size-sm);
         line-height: 1.6;
-        text-align: left;
         color: var(--color-text-secondary);
-        cursor: pointer;
     }
     .lemma:not(.open) .lemma-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-    .lemma:hover { border-left-color: var(--color-accent); }
+    .lemma-more { position: absolute; inset: 0; padding: 0; background: none; border: none; border-radius: var(--radius-sm); cursor: pointer; }
+    .lemma:has(.lemma-more:hover) .lemma-text { border-left-color: var(--color-accent); }
+    .lemma-less {
+        margin-top: var(--space-1);
+        padding: 0;
+        background: none;
+        border: none;
+        font: inherit;
+        font-size: 0.75rem;
+        color: var(--color-accent);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+        cursor: pointer;
+    }
 
     .passage-foot {
         display: flex;
@@ -480,6 +545,7 @@
         .passage-bar { min-height: 48px; padding: 2px var(--space-1); gap: 2px; }
         .bar-btn, .passage-ref { min-width: 44px; min-height: 44px; }
         .go-there { min-height: 44px; }
+        .lemma-less { display: flex; align-items: center; min-width: 44px; min-height: 44px; margin-top: 0; }
         .passage-foot { align-items: stretch; gap: 0 var(--space-4); padding-top: 0; }
         .foot-link { display: flex; align-items: center; min-width: 44px; min-height: 44px; }
     }

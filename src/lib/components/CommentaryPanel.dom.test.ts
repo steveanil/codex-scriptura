@@ -67,13 +67,17 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         // Only the passage being read is in the DOM: its lemma, then its excerpts
         expect(container.querySelectorAll('.commentary')).toHaveLength(1);
         expect(container.textContent).not.toContain('Life here is not the life common to all.');
-        expect(barText(container)).toBe('John 1:1-2 1/2');
+        expect(barText(container)).toBe('John 1:1-2 1/2, passage 1 of 2');
+        expect(q(container, '.ref-place').getAttribute('aria-hidden')).toBe('true');
+        expect(q(container, '.passage-ref').hasAttribute('aria-controls')).toBe(false);
         expect(q(container, 'nav.passage-bar').getAttribute('aria-label')).toBe('Commentary passage');
-        expect(q(container, '.lemma').textContent).toBe('In the beginning was the Word.');
+        expect(q(container, '.lemma-text').tagName).toBe('BLOCKQUOTE');
+        expect(q(container, '.lemma-text').textContent).toBe('In the beginning was the Word.');
         expect(container.querySelector('.entry .commentary blockquote')).toBeNull();
         expect(container.querySelector('.entry strong')?.textContent).toBe('Chrysostom.');
         await openOutline(container);
         expect(refs(container)).toEqual([]);
+        expect(q(container, '.passage-ref').getAttribute('aria-controls')).toBe(q(container, '.passage-outline').id);
         expect(rows(container)).toEqual(['catena-john-1-1', 'catena-john-1-4']);
         expect(container.querySelector('.resource h3')?.textContent).toBe('Catena Aurea');
         expect([...container.querySelectorAll('.resource .byline')].map((p) => p.textContent!.trim())).toEqual(['Thomas Aquinas, J. H. Parker, Oxford, 1841', 'Public domain · source: Catena Aurea, Oxford 1841']);
@@ -133,7 +137,7 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         expect(container.querySelector('.passage-foot')!.textContent).toContain('Next: John 1:4');
         await fireEvent.click(next);
         await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
-        expect(barText(container)).toBe('John 1:4 2/2');
+        expect(barText(container)).toBe('John 1:4 2/2, passage 2 of 2');
         expect(next.getAttribute('aria-disabled')).toBe('true');
         expect(container.querySelector('.passage-foot')!.textContent).not.toContain('Next:');
         expect(container.querySelector('[aria-live="polite"]')!.textContent).toBe('John 1:4, passage 2 of 2');
@@ -246,7 +250,7 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         await rerender({ readerSettled: false, chapter: 2, selectedVerses: [] });
         await new Promise((r) => setTimeout(r, 30));
         expect(refs(container)).toEqual(['catena-john-1-1']);
-        expect(barText(container)).toBe('John 1:1-2 1/2');
+        expect(barText(container)).toBe('John 1:1-2 1/2, passage 1 of 2');
         // The move failed and rolled back: the panel never left
         await rerender({ readerSettled: true, chapter: 1 });
         await new Promise((r) => setTimeout(r, 30));
@@ -263,7 +267,7 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         await receipt(DATASET);
         const { container } = mount({ selectedVerses: [5] });
         await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-5']));
-        expect(q(container, '.lemma').textContent).toBe('And the light shineth in darkness.');
+        expect(q(container, '.lemma-text').textContent).toBe('And the light shineth in darkness.');
         expect(q(container, '.no-excerpts').textContent).toBe('No commentary is recorded under this passage.');
         expect(container.querySelector('.entry .commentary')).toBeNull();
     });
@@ -287,7 +291,114 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         expect(container.querySelector('.outline-row[data-entry="fx-john-1-51-2-2"] .row-ref')?.textContent).toBe('John 1:51-2:2');
         await rerender({ chapter: 2, selectedVerses: [1] });
         await vi.waitFor(() => expect(refs(container)).toEqual(['fx-john-1-51-2-2']));
-        expect(barText(container)).toBe('John 1:51-2:2 1/1');
+        expect(barText(container)).toBe('John 1:51-2:2 1/1, passage 1 of 1');
+    });
+
+    it('counts only paragraphs as excerpts, not a heading or a second quote', async () => {
+        await addEntry('fx-john-1-7', 'John.1.7', 'John.1.7', '> The same came for a witness.\n\n## Verse 7\n\n**Gloss.** One.\n\n> A second quote.\n\n**Bede.** Two.');
+        await addEntry('fx-john-1-8', 'John.1.8', 'John.1.8', '> He was not that Light.\n\n## Verse 8\n\n> Only quoted.');
+        await receipt(DATASET);
+        const { container } = mount({ selectedVerses: [8] });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['fx-john-1-8']));
+        // A heading and a quote with no paragraph is no commentary
+        expect(q(container, '.no-excerpts').textContent).toBe('No commentary is recorded under this passage.');
+        await openOutline(container);
+        const count = (id: string) => q(container, `.outline-row[data-entry="${id}"] .row-count`).textContent;
+        expect(count('fx-john-1-7')).toBe('2 excerpts');
+        expect(count('fx-john-1-8')).toBe('0 excerpts');
+    });
+
+    it('cuts the lemma in an outline row on a word, so a row never carries a whole long lemma', async () => {
+        const long = `${'And he went into all the country about Jordan, preaching the baptism of repentance '.repeat(6)}for the remission of sins.`;
+        await addEntry('fx-john-1-9', 'John.1.9', 'John.1.9', `> ${long}\n\n**Gloss.** One.`);
+        await receipt(DATASET);
+        const { container } = mount();
+        await vi.waitFor(() => expect(refs(container)).toHaveLength(1));
+        await openOutline(container);
+        const row = q(container, '.outline-row[data-entry="fx-john-1-9"] .row-lemma').textContent!;
+        expect(row.endsWith('…')).toBe(true);
+        expect(row.length).toBeLessThanOrEqual(111);
+        expect(long.startsWith(row.slice(0, -1))).toBe(true);
+        expect(q(container, '.outline-row[data-entry="catena-john-1-1"] .row-lemma').textContent).toBe('In the beginning was the Word.');
+    });
+
+    describe('a lemma longer than two lines', () => {
+        // jsdom lays nothing out: a lemma of more than 40 characters stands in for one that overflows two lines
+        const full = (el: HTMLElement) => (el.classList.contains('lemma-text') ? ((el.textContent ?? '').length > 40 ? 120 : 40) : 0);
+        beforeEach(() => {
+            vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) { return full(this); });
+            vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.closest('.lemma.open') ? full(this) : Math.min(full(this), 40); });
+        });
+        afterEach(() => vi.restoreAllMocks());
+
+        it('has a toggle with a short name, laid over the text, and "Show less" when open; a short one has none', async () => {
+            await addEntry('fx-john-1-10', 'John.1.10', 'John.1.10', '> He was in the world, and the world was made by him, and the world knew him not.\n\n**Gloss.** One.');
+            await receipt(DATASET);
+            const { container } = mount();
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            expect(container.querySelector('.lemma button')).toBeNull();
+            await openOutline(container);
+            await fireEvent.click(q(container, '.outline-row[data-entry="fx-john-1-10"]'));
+            await vi.waitFor(() => expect(container.querySelector('.lemma-more')).not.toBeNull());
+            const more = q(container, '.lemma-more');
+            expect(more.getAttribute('aria-label')).toBe('Show all of the passage text');
+            expect(more.textContent).toBe('');
+            expect(more.getAttribute('aria-expanded')).toBe('false');
+            expect(more.getAttribute('aria-controls')).toBe(q(container, '.lemma-text').id);
+            await fireEvent.click(more);
+            await vi.waitFor(() => expect(container.querySelector('.lemma-less')).not.toBeNull());
+            expect(container.querySelector('.lemma-more')).toBeNull();
+            expect(q(container, '.lemma-less').getAttribute('aria-expanded')).toBe('true');
+            expect(q(container, '.lemma').classList.contains('open')).toBe(true);
+            await fireEvent.click(q(container, '.lemma-less'));
+            await vi.waitFor(() => expect(container.querySelector('.lemma-more')).not.toBeNull());
+            expect(q(container, '.lemma').classList.contains('open')).toBe(false);
+        });
+    });
+
+    describe('a followed move taken back by a deselect straight after it (a double-click)', () => {
+        const top = { block: 2, offset: 15 };
+        const savedAt = (): CommentaryPlace => ({ resourceId: null, following: true, book: 'John', chapter: 1, passageId: 'catena-john-1-4', answered: { book: 'John', chapter: 1, verses: [] }, outline: false, top });
+        beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-16T10:00:00Z')); });
+        afterEach(() => vi.useRealTimers());
+
+        it('goes back to the passage it left, with its top, when the verse is deselected at once', async () => {
+            await receipt(DATASET);
+            const onSave = vi.fn<(p: CommentaryPlace) => void>();
+            const { container, rerender } = mount({ saved: savedAt(), onSave });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            await rerender({ selectedVerses: [1] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            vi.setSystemTime(Date.now() + 200);
+            await rerender({ selectedVerses: [] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            await vi.waitFor(() => expect(onSave.mock.lastCall?.[0]).toMatchObject({ passageId: 'catena-john-1-4', top, answered: { verses: [] } }));
+        });
+
+        it('stays when the deselect comes later than that', async () => {
+            await receipt(DATASET);
+            const { container, rerender } = mount({ saved: savedAt() });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            await rerender({ selectedVerses: [1] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            vi.setSystemTime(Date.now() + 700);
+            await rerender({ selectedVerses: [] });
+            await new Promise((r) => setTimeout(r, 30));
+            expect(refs(container)).toEqual(['catena-john-1-1']);
+        });
+
+        it('stays when anything else came between', async () => {
+            await receipt(DATASET);
+            const { container, rerender } = mount({ saved: savedAt() });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            await rerender({ selectedVerses: [1] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            await fireEvent.click(q(container, '.passage-next'));
+            await fireEvent.click(q(container, '.passage-prev'));
+            await rerender({ selectedVerses: [] });
+            await new Promise((r) => setTimeout(r, 30));
+            expect(refs(container)).toEqual(['catena-john-1-1']);
+        });
     });
 
     it('reads nothing until the dataset receipt is present, even with rows in the table', async () => {

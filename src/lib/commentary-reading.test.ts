@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-    answerReader, choosePassage, chooseResource, joinReader, newPlace, passageSpan, readerLine, samePlace, resolvePassage, selectedPassages,
+    answerReader, choosePassage, chooseResource, joinReader, newPlace, lemmaPreview, passageSpan, readerLine, samePlace, takeBack, resolvePassage, selectedPassages,
     type CommentaryPlace, type Passage, type ReaderPlace,
 } from './commentary-reading';
 
@@ -216,5 +216,54 @@ describe('saving', () => {
         expect(samePlace({ ...a, passageId: 'm1-2' }, a)).toBe(false);
         expect(samePlace({ ...a, answered: reader([2, 3]) }, a)).toBe(false);
         expect(samePlace({ ...a, following: false }, a)).toBe(false);
+    });
+});
+
+describe('taking back a followed move (a double-click)', () => {
+    const left = at('m1-12-15', { top: { block: 7, offset: 40 }, answered: reader([]) });
+    const moved = step(left, reader([1]), matt1).place;
+
+    it('goes back to the place the move left, top included, when the verses are as before the move', () => {
+        expect(moved.passageId).toBe('m1-1');
+        expect(takeBack(moved, reader([]), { left, verses: [] })).toEqual({ ...left, answered: reader([]) });
+    });
+
+    it('does nothing for any other change', () => {
+        expect(takeBack(moved, reader([1, 2]), { left, verses: [] })).toBeNull();
+        expect(takeBack(moved, reader([], 'Luke', 3), { left, verses: [] })).toBeNull();
+        expect(takeBack({ ...moved, following: false }, reader([]), { left, verses: [] })).toBeNull();
+        expect(takeBack({ ...moved, chapter: 2 }, reader([], 'Matt', 2), { left, verses: [] })).toBeNull();
+    });
+
+    it('matches the verses whatever their order', () => {
+        const from = { ...left, answered: reader([3, 12]) };
+        expect(takeBack(moved, reader([12, 3]), { left: from, verses: [3, 12] })?.passageId).toBe('m1-12-15');
+    });
+});
+
+describe('lemmaPreview', () => {
+    it('returns a short lemma whole', () => {
+        expect(lemmaPreview('In the beginning was the Word.')).toBe('In the beginning was the Word.');
+        expect(lemmaPreview('a'.repeat(110))).toBe('a'.repeat(110));
+    });
+
+    it('cuts a long one on a whole word, with an ellipsis', () => {
+        const long = 'And Jesus himself began to be about thirty years of age, being (as was supposed) the son of Joseph, which was the son of Heli, which was the son of Matthat.';
+        const cut = lemmaPreview(long);
+        expect(cut.endsWith('…')).toBe(true);
+        const body = cut.slice(0, -1);
+        expect(body.length).toBeLessThanOrEqual(110);
+        expect(long.startsWith(body)).toBe(true);
+        expect(long[body.length]).toMatch(/[\s,]/);
+        expect(body).not.toMatch(/[\s,]$/);
+    });
+
+    it('never leaves a space or a comma before the ellipsis', () => {
+        const comma = `${'word '.repeat(20)}tail, and more words to cut away here`;
+        for (const text of [comma, `${'x'.repeat(104)}, more and more`, `${'y '.repeat(60)}`]) expect(lemmaPreview(text)).not.toMatch(/[\s,]…$/);
+    });
+
+    it('cuts a word with no space in reach at the limit', () => {
+        expect(lemmaPreview('z'.repeat(200))).toBe(`${'z'.repeat(110)}…`);
     });
 });

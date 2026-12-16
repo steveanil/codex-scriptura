@@ -140,3 +140,29 @@ export function samePlace(a: CommentaryPlace, b: CommentaryPlace | null): boolea
         && a.passageId === b.passageId && a.outline === b.outline && answeredSame
         && a.top?.block === b.top?.block && a.top?.offset === b.top?.offset;
 }
+
+/** What a followed move left behind, so a deselect straight after it can take the move back. */
+export type FollowedMove = { left: CommentaryPlace; verses: number[] };
+
+/**
+ * A followed move within the chapter (R2) is taken back when the reader's
+ * next change returns to exactly the verses it had before the move: a
+ * double-click selects a verse and deselects it again, and a word lookup
+ * must not cost the reading place. Returns the place to go back to, or
+ * null. The panel decides whether the change came soon enough.
+ */
+export function takeBack(place: CommentaryPlace, reader: ReaderPlace, move: FollowedMove): CommentaryPlace | null {
+    const { left } = move;
+    if (!place.following || !inChapter(left, reader) || left.book !== place.book || left.chapter !== place.chapter) return null;
+    const was = [...move.verses].sort((x, y) => x - y), now = [...reader.verses].sort((x, y) => x - y);
+    if (was.length !== now.length || was.some((v, i) => v !== now[i])) return null;
+    return { ...left, answered: reader };
+}
+
+/** The start of a lemma for an outline row: whole when short, else cut on a word with an ellipsis. */
+export function lemmaPreview(lemma: string, limit = 110): string {
+    if (lemma.length <= limit) return lemma;
+    const cut = lemma.slice(0, limit + 1);
+    const space = cut.lastIndexOf(' ');
+    return `${(space > 0 ? cut.slice(0, space) : lemma.slice(0, limit)).replace(/[\s,;:]+$/, '')}…`;
+}
