@@ -359,6 +359,11 @@ check('with two installed the section offers a choice', await pick.count() === 1
 check('it opens on the first, the Catena', allCatena && /Thomas Aquinas/.test(await page.locator('.commentary-panel header.resource').innerText()));
 await page.evaluate(() => { window.__sameDocument = true; });
 await pick.selectOption(FIX.resource);
+// The choice is made in the outline, which stays open on the other commentary's passages with the selector still focused
+await page.waitForSelector('.commentary-panel .outline-row[data-entry="fx-john-3-16"]', { timeout: 10000 }).catch(() => {});
+const outlineKept = await page.evaluate(() => [...document.querySelectorAll('.commentary-panel .outline-row')].map((r) => r.dataset.entry).join(',') === 'fx-john-3-16' && document.activeElement?.matches('.commentary-panel .resource-pick select'));
+check('choosing the other keeps the outline open on its passages, and focus on the selector', outlineKept);
+await page.click('.commentary-panel .passage-ref');
 await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry === 'fx-john-3-16', null, { timeout: 10000 }).catch(() => {});
 const fixtureIds = await entryIds(page);
 const fixtureText = await page.locator('.commentary-panel').innerText();
