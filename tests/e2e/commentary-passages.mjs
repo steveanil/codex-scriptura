@@ -1,0 +1,484 @@
+/**
+ * Commentary one passage at a time (issue #537), on the real Catena Aurea
+ * corpus with real input: mouse clicks, wheel scrolling and hit tests.
+ *
+ * Run with `pnpm test:e2e:commentary:passages` after static/data/ holds the
+ * Catena. Covers: the first passage with nothing selected, any passage in
+ * two activations and a neighbour in one, the bar naming the passage at
+ * every scroll position, Following and not following, a boundary verse,
+ * the place surviving the rail being hidden, another tab and the phone
+ * sheet, the edges (no excerpts, no passages, a long lemma), phones, large
+ * text, the keyboard, and every entry of three chapters shown once, in
+ * order, with the text the parser reads from it.
+ */
+import { fileURLToPath } from 'node:url';
+import { BASE, ensureServer, launch, makeChecker, openOutline, openReader, passageOnShow, showPassage } from './harness.mjs';
+
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const server = await ensureServer();
+const { check, finish } = makeChecker();
+const ctx = await launch();
+await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
+const page = await ctx.newPage();
+const pageErrors = [];
+page.on('pageerror', (e) => pageErrors.push(String(e)));
+
+const PANEL = '.commentary-panel';
+const SCROLL = `${PANEL} .passage-scroll`;
+const BAR_CONTROLS = ['passage-prev', 'passage-ref', 'passage-next', 'follow-toggle'];
+
+async function openCommentary() {
+    if (await page.locator('.study-rail').count() === 0) await page.click('.rail-toggle-btn');
+    await page.waitForSelector('.study-rail');
+    if (await page.locator(PANEL).count() === 0) {
+        const item = page.locator('.rail-empty-item', { hasText: 'Commentary' });
+        const tab = page.locator('.study-rail .rail-tab', { hasText: 'Commentary' });
+        if (await item.count()) await item.click();
+        else if (await tab.count()) await tab.click();
+        else {
+            await page.click('[aria-label="Rail options"]');
+            await page.getByRole('menuitem', { name: 'Open commentary' }).click();
+        }
+    }
+    await page.waitForSelector(`${PANEL} .passage-bar`);
+}
+async function goto(book, chapter) {
+    await page.goto(`${BASE}/read?book=${book}&chapter=${chapter}`);
+    await page.waitForSelector('.verse[data-verse="1"]', { timeout: 60000 });
+    await openCommentary();
+}
+/** Move the reader inside the app, through the passage picker, so the rail and its tabs stay. */
+async function moveReader(reference, heading) {
+    await page.click('#book-selector-toggle');
+    await page.fill('.picker-input', reference);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction((h) => document.querySelector('.chapter-heading')?.textContent?.trim() === h, heading, { timeout: 20000 });
+    await page.waitForSelector('.verse[data-verse="1"]', { timeout: 20000 });
+}
+const waitPassage = (id) => page.waitForFunction((id) => document.querySelector('.commentary-panel .entry')?.dataset.entry === id, id, { timeout: 10000 }).then(() => true, () => false);
+const scrollTop = () => page.locator(SCROLL).evaluate((el) => Math.round(el.scrollTop));
+const following = async () => (await page.getAttribute(`${PANEL} .follow-toggle`, 'aria-pressed')) === 'true';
+const railHeader = () => page.locator('.study-rail .rail-header').innerText();
+
+/** A real click at the centre of an element, once the browser agrees that the point is that element's. */
+async function clickAt(selector) {
+    const box = await page.locator(selector).first().boundingBox();
+    if (!box) throw new Error(`${selector} is not on the page`);
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    const mine = await page.evaluate(([sel, x, y]) => !!document.querySelector(sel)?.contains(document.elementFromPoint(x, y)), [selector, x, y]);
+    if (!mine) throw new Error(`${selector} does not take a click at its centre`);
+    await page.mouse.click(x, y);
+}
+/** Wheel the outline until a row is wholly inside the panel's view. */
+async function wheelToRow(id) {
+    for (let i = 0; i < 80; i++) {
+        const r = await page.evaluate(([sel, id]) => {
+            const row = document.querySelector(`.commentary-panel .outline-row[data-entry="${id}"]`).getBoundingClientRect();
+            const view = document.querySelector(sel).getBoundingClientRect();
+            return { above: view.top - row.top, below: row.bottom - view.bottom, x: view.left + view.width / 2, y: view.top + view.height / 2 };
+        }, [SCROLL, id]);
+        if (r.above <= 0 && r.below <= 0) return;
+        await page.mouse.move(r.x, r.y);
+        await page.mouse.wheel(0, r.above > 0 ? -Math.max(r.above + 8, 40) : Math.max(r.below + 8, 40));
+        await page.waitForTimeout(60);
+    }
+    throw new Error(`could not scroll the outline to ${id}`);
+}
+/** Two activations: the reference on the bar, then the passage's row. */
+async function byOutline(id) {
+    await clickAt(`${PANEL} .passage-ref`);
+    await page.waitForSelector(`${PANEL} .passage-outline`);
+    await wheelToRow(id);
+    await clickAt(`${PANEL} .outline-row[data-entry="${id}"]`);
+    return waitPassage(id);
+}
+/** The block at the top of the passage's view and how far it is scrolled past, as the panel counts them. */
+const topBlock = () => page.locator(SCROLL).evaluate((el) => {
+    const top = el.getBoundingClientRect().top;
+    const blocks = [...el.querySelectorAll('.entry .commentary > p, .entry .commentary > blockquote, .entry .commentary > h4')];
+    const i = blocks.findIndex((b) => b.getBoundingClientRect().bottom > top);
+    return { block: i, offset: i < 0 ? null : Math.round(top - blocks[i].getBoundingClientRect().top) };
+});
+/** Wheel the passage's view by `dy` and let the panel keep the place. */
+async function wheelPassage(dy) {
+    const box = await page.locator(SCROLL).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, dy);
+    await page.waitForTimeout(400);
+}
+/** The chapter's entries as stored, in the order the app reads them. */
+const storedEntries = (chapterId) => page.evaluate(async (chapterId) => {
+    const db = await new Promise((res, rej) => { const r = indexedDB.open('codex-scriptura'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const rows = await new Promise((res, rej) => { const q = db.transaction('commentaryEntries').objectStore('commentaryEntries').index('chapters').getAll(chapterId); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    db.close();
+    const at = (ref) => ref.split('.').slice(1).map(Number);
+    const cmp = (a, b) => a[0] - b[0] || a[1] - b[1];
+    return rows.filter((r) => r.resourceId === 'catena-aurea')
+        .sort((a, b) => cmp(at(a.startRef), at(b.startRef)) || cmp(at(a.endRef), at(b.endRef)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        .map((r) => ({ id: r.id, content: r.content }));
+}, chapterId);
+
+await openReader(page);
+
+// ── Any passage in two activations, a neighbour in one ──
+const CHAPTERS = [['Matt', 1, 14, 'Matthew 1'], ['John', 1, 23, 'John 1'], ['Luke', 1, 38, 'Luke 1']];
+for (const [book, chapter, count, name] of CHAPTERS) {
+    await goto(book, chapter);
+    await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
+    const stored = await storedEntries(`${book}.${chapter}`);
+    const ids = stored.map((e) => e.id);
+    check(`${name} has ${count} passages`, ids.length === count, `${ids.length}`);
+    check(`${name} with nothing selected shows its first passage`, await passageOnShow(page) === ids[0], await passageOnShow(page));
+    const inDom = await page.evaluate(() => ({ entries: document.querySelectorAll('.commentary-panel .entry').length, texts: document.querySelectorAll('.commentary-panel .commentary').length }));
+    check(`${name}: only one passage's excerpts are in the page`, inDom.entries === 1 && inDom.texts === 1, JSON.stringify(inDom));
+    const misses = [];
+    for (const s of [0, Math.floor(ids.length / 2), ids.length - 1]) {
+        if (!await byOutline(ids[s])) { misses.push(`could not start from ${ids[s]}`); continue; }
+        for (const [t, id] of ids.entries()) {
+            if (t === s) continue;
+            if (!await byOutline(id)) misses.push(`${ids[s]} -> ${id}`);
+            if (!await byOutline(ids[s])) misses.push(`back to ${ids[s]}`);
+        }
+        for (const [by, button, back] of [[-1, 'passage-prev', 'passage-next'], [1, 'passage-next', 'passage-prev']]) {
+            const n = s + by;
+            if (n < 0 || n >= ids.length) continue;
+            await clickAt(`${PANEL} .${button}`);
+            if (!await waitPassage(ids[n])) misses.push(`${button} from ${ids[s]}`);
+            await clickAt(`${PANEL} .${back}`);
+            await waitPassage(ids[s]);
+        }
+    }
+    check(`${name}: from the first, a middle and the last passage, any other in two activations and a neighbour in one`, misses.length === 0, misses.slice(0, 3).join(' | '));
+}
+
+// ── The bar names the passage at every scroll position ──
+await goto('John', 1);
+await page.waitForSelector(`${PANEL} .entry[data-entry="catena-john-1-1"]`, { timeout: 20000 });
+const stops = [];
+for (let i = 0; i < 200; i++) {
+    stops.push(await page.evaluate(() => {
+        const panel = document.querySelector('.commentary-panel').getBoundingClientRect();
+        const hit = document.elementFromPoint(panel.left + panel.width / 2, panel.top + 4);
+        const view = document.querySelector('.commentary-panel .passage-scroll');
+        return { bar: !!hit?.closest('.passage-bar'), name: document.querySelector('.commentary-panel .ref-name')?.textContent, top: Math.round(view.scrollTop), end: view.scrollTop + view.clientHeight >= view.scrollHeight - 1 };
+    }));
+    const before = stops.at(-1).top;
+    await wheelPassage(400);
+    if (await scrollTop() === before) break;
+}
+check('wheeling through John 1:1 to its end, the bar is at the top of the panel at every stop and names John 1:1', stops.length > 20 && stops.at(-1).end && stops.every((s) => s.bar && s.name === 'John 1:1'), `${stops.length} stops, ${stops.filter((s) => !s.bar || s.name !== 'John 1:1').length} wrong, last scrollTop ${stops.at(-1).top}`);
+
+// ── Following ──
+await goto('Matt', 1);
+await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
+await page.locator('.verse[data-verse="3"]').click();
+check('following: verse 3 goes to Matthew 1:3-6', await waitPassage('catena-matt-1-3-6'));
+await wheelPassage(800);
+await page.locator('.verse[data-verse="12"]').click();
+check('following: verse 12 goes to Matthew 1:12-15, from its top', await waitPassage('catena-matt-1-12-15') && await scrollTop() === 0, `scrollTop ${await scrollTop()}`);
+await wheelPassage(500);
+let held = { id: await passageOnShow(page), top: await scrollTop() };
+await page.getByRole('button', { name: 'Clear', exact: true }).click();
+await page.waitForTimeout(500);
+check('following: Clear keeps the passage and its scroll position', await passageOnShow(page) === held.id && await scrollTop() === held.top && held.top > 0, `${await passageOnShow(page)} at ${await scrollTop()}, was ${held.top}`);
+await wheelPassage(300);
+held = { id: await passageOnShow(page), top: await scrollTop() };
+await page.locator('.verse[data-verse="13"]').click();
+await page.waitForTimeout(500);
+check('following: verse 13, inside the passage being read, moves nothing', await passageOnShow(page) === held.id && await scrollTop() === held.top, `${await passageOnShow(page)} at ${await scrollTop()}, was ${held.top}`);
+await page.getByRole('button', { name: 'Clear', exact: true }).click();
+
+// ── Not following ──
+await byOutline('catena-matt-1-3-6');
+await wheelPassage(2400);
+await clickAt(`${PANEL} .follow-toggle`);
+check('Follow turns off and says so', !await following());
+held = { id: await passageOnShow(page), top: await scrollTop() };
+const unmoved = async () => await passageOnShow(page) === held.id && await scrollTop() === held.top;
+const steps = [];
+await page.locator('.verse[data-verse="12"]').click();
+await page.waitForTimeout(400);
+steps.push(['clicking verse 12', await unmoved()]);
+const line = async () => (await page.locator(`${PANEL} .reader-line`).innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+check('not following: the line under the bar names the selected passage', await line() === 'Selected: Matthew 1:12-15. Go there', await line());
+await page.locator('.selection-toolbar .color-btn').first().click();
+await page.waitForTimeout(600);
+steps.push(['highlighting it', await unmoved()]);
+await page.locator('.verse[data-verse="12"]').click();
+await page.getByRole('button', { name: 'Remove highlight' }).click();
+await page.waitForTimeout(600);
+steps.push(['removing the highlight', await unmoved()]);
+await page.locator('.verse[data-verse="12"]').click();
+await page.locator('.selection-toolbar .action-btn', { hasText: 'Copy' }).click();
+await page.waitForTimeout(400);
+steps.push(['copying it', await unmoved()]);
+await page.getByRole('button', { name: 'Clear', exact: true }).click();
+await page.waitForTimeout(400);
+steps.push(['clearing it', await unmoved()]);
+check('not following: selecting, highlighting, copying and clearing leave the passage and its scrollTop as they were', held.top > 1000 && steps.every(([, ok]) => ok), `${held.id} at ${held.top}; ${steps.filter(([, ok]) => !ok).map(([s]) => s).join(', ') || 'nothing moved'}`);
+await page.locator('.verse[data-verse="12"]').click();
+await page.waitForSelector(`${PANEL} .reader-line .go-there`);
+await clickAt(`${PANEL} .reader-line .go-there`);
+check('"Go there" goes to the selected passage and leaves Follow off', await waitPassage('catena-matt-1-12-15') && !await following());
+await byOutline('catena-matt-1-3-6');
+await clickAt(`${PANEL} .follow-toggle`);
+check('turning Follow on goes to the selected passage', await waitPassage('catena-matt-1-12-15') && await following());
+await page.getByRole('button', { name: 'Clear', exact: true }).click();
+
+// ── Not following across a chapter change ──
+await clickAt(`${PANEL} .follow-toggle`);
+await moveReader('Luke 3', 'Luke 3');
+await page.waitForTimeout(600);
+check('not following: the panel and the rail header stay on Matthew 1 when the reader goes to Luke 3', await passageOnShow(page) === 'catena-matt-1-12-15' && /Matthew 1/.test(await railHeader()), `${await passageOnShow(page)}, header ${(await railHeader()).replace(/\s+/g, ' ')}`);
+check('the line under the bar says where the reader is', await line() === 'Reader is at Luke 3. Go there', await line());
+await clickAt(`${PANEL} .follow-toggle`);
+check('rejoining goes to Luke 3', await waitPassage('catena-luke-3-1-2') && /Luke 3/.test(await railHeader()), `${await passageOnShow(page)}, header ${(await railHeader()).replace(/\s+/g, ' ')}`);
+
+// ── A verse in two passages ──
+await moveReader('Matt 1', 'Matthew 1');
+await waitPassage('catena-matt-1-1');
+await page.locator('.verse[data-verse="6"]').click();
+const toBoundary = await waitPassage('catena-matt-1-3-6');
+const foot = (await page.locator(`${PANEL} .passage-foot`).innerText()).replace(/\s+/g, ' ');
+await openOutline(page);
+const marked = await page.locator(`${PANEL} .outline-row:has(.row-mark)`).evaluateAll((rows) => rows.map((r) => r.dataset.entry));
+check('verse 6 goes to Matthew 1:3-6, marks 1:3-6 and 1:6-8 in the outline, and names 1:6-8 at the foot', toBoundary && JSON.stringify(marked) === '["catena-matt-1-3-6","catena-matt-1-6-8"]' && foot.includes('Also selected: Matthew 1:6-8'), `${marked.join(', ')}; foot "${foot}"`);
+await clickAt(`${PANEL} .passage-ref`);
+await page.getByRole('button', { name: 'Clear', exact: true }).click();
+
+// ── The place survives ──
+await byOutline('catena-matt-1-3-6');
+await clickAt(`${PANEL} .follow-toggle`);
+await wheelPassage(1900);
+const place = async () => ({ id: await passageOnShow(page), following: await following(), top: await topBlock() });
+const same = (a, b) => a.id === b.id && a.following === b.following && a.top.block === b.top.block && Math.abs(a.top.offset - b.top.offset) <= 2;
+let before = await place();
+await page.click('.rail-toggle-btn');
+await page.waitForSelector('.study-rail', { state: 'detached' });
+await page.click('.rail-toggle-btn');
+await page.waitForSelector(`${PANEL} .entry`);
+await page.waitForTimeout(300);
+let after = await place();
+check('hiding the rail and showing it keeps the passage, Following and the block at the top', before.top.block > 2 && same(before, after), `${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+// A double-click on a word opens its lookup as another tab
+const word = await page.evaluate(() => {
+    const verse = document.querySelector('.verse[data-verse="2"]');
+    const walker = document.createTreeWalker(verse, NodeFilter.SHOW_TEXT);
+    for (let n; (n = walker.nextNode());) {
+        const at = n.textContent.indexOf('Abraham');
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(n, at);
+        range.setEnd(n, at + 7);
+        const r = range.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }
+    return null;
+});
+await page.mouse.dblclick(word.x, word.y);
+await page.waitForFunction(() => !document.querySelector('.commentary-panel'), null, { timeout: 10000 });
+await page.locator('.study-rail .rail-tab', { hasText: 'Commentary' }).click();
+await page.waitForSelector(`${PANEL} .entry`);
+await page.waitForTimeout(300);
+after = await place();
+check('another tab and back keeps the passage, Following and the block at the top', same(before, after), `${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+if (await page.locator('.selection-toolbar').count()) await page.getByRole('button', { name: 'Clear', exact: true }).click();
+await page.setViewportSize({ width: 390, height: 844 });
+await page.waitForTimeout(500);
+await wheelPassage(-300);
+before = await place();
+await clickAt('.sheet-handle');
+await page.waitForTimeout(500);
+const raised = await page.locator('.study-rail').evaluate((r) => r.classList.contains('sheet-full'));
+await clickAt('.sheet-handle');
+await page.waitForTimeout(500);
+after = await place();
+check('raising the phone sheet and dropping it keeps the passage, Following and the block at the top', raised && same(before, after), `${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+await page.setViewportSize({ width: 1440, height: 900 });
+
+// ── Edges ──
+await goto('Matt', 15);
+await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
+await showPassage(page, 'catena-matt-15-39');
+check('Matthew 15:39 shows its lemma and says no commentary is recorded under it', await page.locator(`${PANEL} .no-excerpts`).innerText() === 'No commentary is recorded under this passage.' && /sent away the multitude/.test(await page.locator(`${PANEL} .lemma`).innerText()));
+await goto('Gen', 1);
+await page.waitForFunction(() => /nothing on Genesis 1/.test(document.querySelector('.commentary-panel')?.textContent ?? ''), null, { timeout: 15000 }).catch(() => {});
+check('Genesis 1 shows the empty message in the outline', /This commentary has nothing on Genesis 1\./.test(await page.locator(`${PANEL} .passage-outline`).innerText().catch(() => '')));
+await goto('Luke', 3);
+await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
+await byOutline('catena-luke-3-23-38');
+const lemma = await page.evaluate(() => {
+    const text = document.querySelector('.commentary-panel .lemma-text');
+    const line = parseFloat(getComputedStyle(text).lineHeight);
+    const view = document.querySelector('.commentary-panel .passage-scroll').getBoundingClientRect();
+    const p = document.querySelector('.commentary-panel .entry .commentary > p').getBoundingClientRect();
+    const x = p.left + 8, y = p.top + 6;
+    return { lines: Math.round(text.getBoundingClientRect().height / line), words: text.textContent.split(/\s+/).length, inView: y < view.bottom, hit: !!document.elementFromPoint(x, y)?.closest('.commentary > p'), scrollTop: document.querySelector('.commentary-panel .passage-scroll').scrollTop };
+});
+check('the longest lemma (Luke 3:23-38) is clamped to two lines with commentary visible under it, unscrolled', lemma.lines === 2 && lemma.words > 400 && lemma.inView && lemma.hit && lemma.scrollTop === 0, JSON.stringify(lemma));
+await clickAt(`${PANEL} .lemma`);
+const opened = await page.evaluate(() => { const t = document.querySelector('.commentary-panel .lemma-text'); return Math.round(t.getBoundingClientRect().height / parseFloat(getComputedStyle(t).lineHeight)); });
+check('the lemma opens to show all of it, and clamps again', opened > 2 && await page.getAttribute(`${PANEL} .lemma`, 'aria-expanded') === 'true', `${opened} lines`);
+await clickAt(`${PANEL} .lemma`);
+
+// ── Phones ──
+const phoneNumbers = [];
+for (const [w, h] of [[390, 844], [360, 640], [320, 568]]) {
+    await page.setViewportSize({ width: w, height: h });
+    for (const [book, name] of [['Matt', 'Matthew 1'], ['John', 'John 1']]) {
+        await goto(book, 1);
+        await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
+        await page.waitForTimeout(500);
+        const seen = await page.evaluate(() => {
+            const rail = document.querySelector('.study-rail');
+            const view = document.querySelector('.commentary-panel .passage-scroll').getBoundingClientRect();
+            const p = document.querySelector('.commentary-panel .entry .commentary > p').getBoundingClientRect();
+            const text = document.querySelector('.commentary-panel .entry .commentary').getBoundingClientRect();
+            const top = Math.max(p.top, view.top), bottom = Math.min(p.bottom, view.bottom);
+            const hit = top < bottom && !!document.elementFromPoint(p.left + 8, top + Math.min(6, (bottom - top) / 2))?.closest('.commentary > p');
+            // From the top of the first excerpt to the foot of the view
+            return { peek: !rail.classList.contains('sheet-full'), visible: Math.max(0, Math.round(Math.min(text.bottom, view.bottom) - top)), first: Math.max(0, Math.round(bottom - top)), whole: Math.round(p.height), hit };
+        });
+        phoneNumbers.push(`${w}x${h} ${name}: ${seen.visible}px of excerpt text (first excerpt ${seen.first} of ${seen.whole}px)`);
+        check(`${w}x${h}, ${name}, sheet at peek: text of the first excerpt is visible`, seen.peek && seen.hit && seen.first > 0, `${seen.visible}px of excerpt text in view, ${seen.first} of the first excerpt's ${seen.whole}px`);
+    }
+    // The bar on a middle passage, so every control does something when clicked
+    await byOutline('catena-john-1-14');
+    await page.evaluate(() => {
+        window.__barHit = 'nothing';
+        if (window.__barWatch) return;
+        window.__barWatch = true;
+        document.addEventListener('click', (e) => {
+            const b = e.target instanceof Element ? e.target.closest('.passage-bar button') : null;
+            window.__barHit = b ? ['passage-prev', 'passage-ref', 'passage-next', 'follow-toggle'].find((c) => b.classList.contains(c)) : 'no control';
+        }, true);
+    });
+    const wrong = [], small = [];
+    for (const control of BAR_CONTROLS) {
+        const r = await page.locator(`${PANEL} .${control}`).boundingBox();
+        if (r.width < 44 || r.height < 44) small.push(`${control} ${Math.round(r.width)}x${Math.round(r.height)}`);
+        for (const [edge, x, y] of [['top', r.x + r.width / 2, r.y + 2], ['bottom', r.x + r.width / 2, r.y + r.height - 2], ['left', r.x + 2, r.y + r.height / 2], ['right', r.x + r.width - 2, r.y + r.height / 2]]) {
+            const was = { id: await passageOnShow(page), following: await following() };
+            await page.evaluate(() => { window.__barHit = 'nothing'; });
+            await page.mouse.click(x, y);
+            await page.waitForTimeout(150);
+            const hit = await page.evaluate(() => window.__barHit);
+            if (hit !== control) wrong.push(`${control} ${edge}: ${hit}`);
+            // Put back what the click did
+            if (hit === 'passage-ref' || hit === 'follow-toggle') await clickAt(`${PANEL} .${hit}`);
+            if (hit === 'passage-next') await clickAt(`${PANEL} .passage-prev`);
+            if (hit === 'passage-prev') await clickAt(`${PANEL} .passage-next`);
+            await waitPassage(was.id);
+            if (await following() !== was.following) wrong.push(`${control} ${edge}: Follow left changed`);
+        }
+    }
+    check(`${w}x${h}: every bar control is at least 44px`, small.length === 0, small.join(', '));
+    check(`${w}x${h}: a click 2px inside each edge of a bar control activates it and no other`, wrong.length === 0, wrong.slice(0, 3).join(' | '));
+}
+await page.setViewportSize({ width: 1440, height: 900 });
+
+// ── Large text ──
+const barLayout = () => page.evaluate((controls) => {
+    const bar = document.querySelector('.commentary-panel .passage-bar').getBoundingClientRect();
+    const boxes = controls.map((c) => [c, document.querySelector(`.commentary-panel .${c}`)]);
+    const rects = boxes.map(([c, el]) => [c, el.getBoundingClientRect(), el]);
+    const meet = (p, q) => Math.min(p.right, q.right) - Math.max(p.left, q.left) > 0.5 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 0.5;
+    const inside = (p, q) => p.left >= q.left - 0.5 && p.right <= q.right + 0.5 && p.top >= q.top - 0.5 && p.bottom <= q.bottom + 0.5;
+    const problems = [];
+    rects.forEach(([c, r, el], i) => {
+        if (!inside(r, bar) || r.right > window.innerWidth + 0.5) problems.push(`${c} outside the bar`);
+        for (const [d, q] of rects.slice(i + 1)) if (meet(r, q)) problems.push(`${c} over ${d}`);
+        // Nothing inside a control is cut off, except the reference's own name, which ends in an ellipsis
+        for (const part of el.querySelectorAll('svg, .ref-place')) if (!inside(part.getBoundingClientRect(), r)) problems.push(`${c} clips its ${part.tagName.toLowerCase() === 'svg' ? 'icon' : 'count'}`);
+    });
+    const rows = new Set(rects.map(([, r]) => Math.round(r.top / 4))).size;
+    const tallest = Math.max(...rects.map(([, r]) => r.height));
+    return { problems, rows, height: Math.round(bar.height), tallest: Math.round(tallest), lines: Math.round(bar.height / tallest) };
+}, BAR_CONTROLS);
+await goto('Matt', 1);
+await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
+await byOutline('catena-matt-1-12-15');
+for (const [w, h] of [[1440, 900], [320, 568]]) {
+    await page.setViewportSize({ width: w, height: h });
+    for (const scale of [150, 200]) {
+        const bigger = await page.addStyleTag({ content: `html { font-size: ${scale}%; }` });
+        await page.waitForTimeout(300);
+        const b = await barLayout();
+        check(`${w}px, text ${scale}%: the bar is at most two lines tall and no control is clipped or overlapped`, b.rows <= 2 && b.height <= 2 * b.tallest + 12 && b.problems.length === 0, JSON.stringify(b));
+        await bigger.evaluate((node) => node.remove());
+    }
+}
+await page.setViewportSize({ width: 1440, height: 900 });
+
+// ── Keyboard ──
+await page.locator('.study-rail .rail-close').focus();
+const order = [];
+for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('Tab');
+    order.push(await page.evaluate((controls) => { const el = document.activeElement; return controls.find((c) => el?.classList.contains(c)) ?? el?.className ?? 'nothing'; }, BAR_CONTROLS));
+}
+check('Tab reaches the bar controls in order', JSON.stringify(order) === JSON.stringify(BAR_CONTROLS), order.join(' > '));
+await page.locator(`${PANEL} .passage-next`).focus();
+await page.keyboard.press('Enter');
+const enterNext = await waitPassage('catena-matt-1-16');
+await page.locator(`${PANEL} .passage-prev`).focus();
+await page.keyboard.press('Space');
+const spacePrev = await waitPassage('catena-matt-1-12-15');
+await page.locator(`${PANEL} .follow-toggle`).focus();
+await page.keyboard.press('Space');
+const spaceFollow = !await following();
+await page.keyboard.press('Enter');
+const enterFollow = await following();
+check('Enter and Space work on the bar', enterNext && spacePrev && spaceFollow && enterFollow, JSON.stringify({ enterNext, spacePrev, spaceFollow, enterFollow }));
+await page.locator(`${PANEL} .passage-ref`).focus();
+await page.keyboard.press('Enter');
+await page.waitForSelector(`${PANEL} .passage-outline`);
+let onRow = null;
+for (let i = 0; i < 12 && !onRow; i++) {
+    await page.keyboard.press('Tab');
+    onRow = await page.evaluate(() => document.activeElement?.closest('.outline-row')?.dataset.entry ?? null);
+}
+await page.keyboard.press('Enter');
+const chosen = onRow && await waitPassage(onRow);
+const focusOnRef = await page.evaluate(() => document.activeElement?.classList.contains('passage-ref'));
+check('a row chosen from the keyboard opens its passage and puts focus on the reference', !!chosen && focusOnRef, `${onRow}, focus on the reference: ${focusOnRef}`);
+
+// ── Nothing lost between passages ──
+// The page loads the app's own parser and compares each block on show with what the parser reads from the stored text
+const parserUrl = `/@fs${ROOT}packages/core/src/commentary.ts`;
+const parserLoads = await page.evaluate(async (url) => { try { await import(/* @vite-ignore */ url); return true; } catch (e) { return String(e); } }, parserUrl);
+check('the page can load the app\'s parser to compare with', parserLoads === true, String(parserLoads));
+for (const [book, chapter, , name] of CHAPTERS) {
+    await goto(book, chapter);
+    await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
+    const stored = await storedEntries(`${book}.${chapter}`);
+    const visited = [], differ = [];
+    let at = await passageOnShow(page);
+    for (;;) {
+        visited.push(at);
+        const diff = await page.evaluate(async ([url, content]) => {
+            const { parseCommentaryMarkdown, commentaryLemma } = await import(/* @vite-ignore */ url);
+            const flat = (nodes) => nodes.map((n) => (n.type === 'text' ? n.text : n.type === 'break' ? '' : flat(n.children))).join('');
+            const lemma = commentaryLemma(content);
+            const want = [...(lemma === null ? [] : [lemma]), ...parseCommentaryMarkdown(content).slice(lemma === null ? 0 : 1).map((b) => flat(b.children))];
+            const entry = document.querySelector('.commentary-panel .entry');
+            const got = [entry.querySelector('.lemma-text'), ...entry.querySelectorAll('.commentary > p, .commentary > blockquote, .commentary > h4')].filter(Boolean).map((el) => el.textContent);
+            const i = want.findIndex((t, k) => t !== got[k]);
+            return want.length === got.length && i < 0 ? null : `${want.length} blocks stored, ${got.length} shown, first difference at ${i}`;
+        }, [parserUrl, stored.find((e) => e.id === at)?.content ?? '']);
+        if (diff) differ.push(`${at}: ${diff}`);
+        if (await page.getAttribute(`${PANEL} .passage-next`, 'aria-disabled') === 'true') break;
+        await clickAt(`${PANEL} .passage-next`);
+        await page.waitForFunction((prev) => { const id = document.querySelector('.commentary-panel .entry')?.dataset.entry; return !!id && id !== prev; }, at, { timeout: 10000 });
+        at = await passageOnShow(page);
+    }
+    check(`${name}: next from the first passage to the last visits every stored entry once, in stored order`, JSON.stringify(visited) === JSON.stringify(stored.map((e) => e.id)), `${visited.length} visited of ${stored.length}`);
+    check(`${name}: each passage's blocks equal its stored content`, differ.length === 0, differ.slice(0, 2).join(' | '));
+}
+
+check('no page errors', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
+console.log(`\nPhones, excerpt text visible at the peek stop: ${phoneNumbers.join('; ')}`);
+
+await ctx.close();
+if (server) process.kill(-server.pid);
+finish();
