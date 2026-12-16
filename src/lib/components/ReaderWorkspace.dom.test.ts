@@ -686,3 +686,38 @@ describe('ReaderWorkspace restores a saved scroll only on its own chapter (issue
         expect(stubLog.scrolls).toEqual(['WEB:Exod.1:0.4']);
     });
 });
+
+describe('the split layout saves the passage each pane landed on (issue #534)', () => {
+    type Saved = { locations: Array<{ book: string; chapter: number; translation: string }>; syncScroll: boolean };
+    const lastSave = () => splitWrites().at(-1) as Saved;
+    const syncScrollToggle = () => document.getElementById('sync-scroll-toggle')!;
+    const genesis1 = { book: 'Gen', chapter: 1, translation: 'KJV' };
+    const psalm1 = { book: 'Ps', chapter: 1, translation: 'WEB' };
+
+    for (const [idx, landed] of [[0, genesis1], [1, psalm1]] as const) {
+        it(`a save while pane ${idx} is still loading a cross-reference keeps the passage it is on`, async () => {
+            const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+            try {
+                kv.set('splitPanes', { count: 2, locations: [genesis1, psalm1] });
+                await boot(['KJV:Gen.1', 'WEB:Ps.1']);
+                let rejectRead!: (err: Error) => void;
+                db.getChapter.mockImplementationOnce(() => new Promise((_, reject) => { rejectRead = reject; }));
+                await fireEvent.click(within(panes()[idx]).getByText('xref'));
+                // The pane already names Exodus 2 while its chapter is still being read
+                await waitFor(() => expect(locations()[idx]).toBe(`${landed.translation}:Exod.2`));
+
+                await fireEvent.click(syncScrollToggle());
+                expect(lastSave().syncScroll).toBe(true);
+                expect(lastSave().locations[idx]).toEqual(landed);
+
+                rejectRead(new Error('disk'));
+                await waitFor(() => expect(panes()[idx].dataset.loading).toBe('false'));
+                await fireEvent.click(syncScrollToggle());
+                expect(lastSave().syncScroll).toBe(false);
+                expect(lastSave().locations[idx]).toEqual(landed);
+            } finally {
+                error.mockRestore();
+            }
+        });
+    }
+});

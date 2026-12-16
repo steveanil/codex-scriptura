@@ -402,8 +402,18 @@ export class PaneState {
 
     // ─── Serialisation ────────────────────────────────────────
 
+    /**
+     * Where the pane should reopen: what the split layout saves. That is the
+     * last passage whose move landed, not the one the pane names, because a
+     * move names its target before its chapter is read, and a save can fire
+     * at any moment (scroll, a toggle, closing the tab). A move that then
+     * fails or is overtaken must not be what the pane reopens on. Before
+     * anything has landed it is the passage the pane was asked to open.
+     * A fresh plain object every call: it goes to IndexedDB.
+     */
     toLocation(): PaneLocation {
-        return { book: this.book, chapter: this.chapter, translation: this.translation };
+        const loc = this.#shown ?? this;
+        return { book: loc.book, chapter: loc.chapter, translation: loc.translation };
     }
 }
 
@@ -441,9 +451,9 @@ export type SplitLayout = {
 export function persistSplitPanes(layout: SplitLayout): void {
     const data: PersistedPanes = {
         count: layout.locations.length,
-        // Locations come from toLocation() reading $state fields - plain
-        // strings/numbers, safe for IndexedDB's structured clone; the
-        // arrays are rebuilt fresh by the workspace on every call.
+        // Locations come from toLocation(), a fresh object of plain
+        // strings/numbers per call - safe for IndexedDB's structured clone;
+        // the arrays are rebuilt fresh by the workspace on every call.
         locations: layout.locations,
         weights: layout.weights,
         syncScroll: layout.syncScroll,
