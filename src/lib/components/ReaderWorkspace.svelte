@@ -46,6 +46,7 @@
         visitCurrent();
         persistSettings();
     };
+    pane0.onLoadError = () => toast.show('That passage could not be loaded');
 
     // Installed translations only - what panes can actually render. The
     // pickers list nothing else; downloads live in Settings > Translations.
@@ -211,7 +212,7 @@
     async function jumpToHistoryEntry(entry: NavEntry) {
         if (entry.book === pane0.book && entry.chapter === pane0.chapter) return;
         visitCurrent();
-        await pane0.goTo({ book: entry.book, chapter: entry.chapter }, { silent: true });
+        if (!(await pane0.goTo({ book: entry.book, chapter: entry.chapter }, { silent: true }))) return;
         // Record the destination as visited so backStack knows where we are
         visitCurrent();
         requestAnimationFrame(() => {
@@ -279,6 +280,7 @@
         // persistSplitLayout - a translation/chapter switch was lost on
         // reload (known-issues #14).
         pane.onAfterNavigate = () => persistSplitLayout();
+        pane.onLoadError = () => toast.show('That passage could not be loaded');
         return pane;
     }
 
@@ -547,7 +549,7 @@
         if (intent.mode === 'return') {
             const entry = navHistory.goBack();
             if (!entry) return;
-            await pane0.goTo({ book: entry.book, chapter: entry.chapter }, { silent: true });
+            if (!(await pane0.goTo({ book: entry.book, chapter: entry.chapter }, { silent: true }))) return;
             requestAnimationFrame(() => {
                 const scrollEl = leadScrollEl();
                 if (scrollEl) scrollEl.scrollTop = entry.scrollTop;
@@ -568,7 +570,7 @@
         const pane = idx === 0 ? pane0 : extraPanes[idx - 1];
         if (!pane) return;
         const silent = intent.mode === 'replace';
-        await pane.goTo(target, { silent });
+        if (!(await pane.goTo(target, { silent }))) return;
         const verse = target.verse;
         if (verse === undefined) return;
         // A URL-driven move has always waited 100 ms before flashing

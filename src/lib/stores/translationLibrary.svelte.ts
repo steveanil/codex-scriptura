@@ -132,21 +132,26 @@ function createTranslationLibrary() {
 
 export const translationLibrary = createTranslationLibrary();
 
+const latestPaneRequest = new WeakMap<object, string>();
+
 /**
  * Switch a reader pane to a translation. Shared by the solo picker and the
  * split-pane headers, which list installed translations only; the download
  * branch stays as a guard for any other caller handing in a catalog id.
  * No-op on download failure - the reader's status line shows the error
- * from state().
+ * from state(). The pane decides whether the id on screen is a no-op (it
+ * is not while another move is pending), and the last choice wins: a
+ * download that finishes after a newer request switches nothing.
  */
 export async function requestPaneTranslation(
-    pane: { translation: string; switchTranslation(id: string): Promise<void> },
+    pane: { switchTranslation(id: string): Promise<void> },
     id: string,
 ): Promise<void> {
-    if (id === pane.translation) return;
+    latestPaneRequest.set(pane, id);
     if (!translationLibrary.isInstalled(id)) {
         const ok = await translationLibrary.ensureInstalled(id);
         if (!ok) return;
+        if (latestPaneRequest.get(pane) !== id) return;
     }
     await pane.switchTranslation(id);
 }
