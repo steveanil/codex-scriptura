@@ -12,7 +12,7 @@
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import { RAIL_DEFAULT_WIDTH, clampRailWidth, type RailTab } from '$lib/stores/studyRail.svelte';
     import { preferences } from '$lib/stores/preferences.svelte';
-    import { renderVerseHtml, getEntitiesForVerse as sharedEntitiesForVerse, parseWjRanges, formatOsisLabel, isVerseInAnnotation, verseHighlightColor, type EntityRef } from '$lib/utils/verse-render';
+    import { renderVerseHtml, getEntitiesForVerse as sharedEntitiesForVerse, parseWjRanges, formatOsisLabel, isVerseInAnnotation, verseHighlightColor, rowVerseFor, type EntityRef } from '$lib/utils/verse-render';
     import type { Divergence } from '$lib/engines/divergence';
     import type { VerseRecord, Annotation, Person, Place, BibleEvent, DictionaryEntry, CrossReference, ScratchPadVerseBlock } from '@codex-scriptura/core';
     import { bookDisplayName, parseOsisId, parseVerseNotes } from '@codex-scriptura/core';
@@ -357,7 +357,9 @@
         // data-verse, not a DOM id: several panes render the same verse
         // numbers while a split is open, and duplicate ids are invalid
         // HTML (and getElementById would always hit the first pane).
-        const el = (scrollEl ?? document).querySelector(`.verse[data-verse="${verseNum}"]`) as HTMLElement | null;
+        // A verse joined into an earlier record is shown on that record's row.
+        const row = rowVerseFor(verses, Number(verseNum)) ?? verseNum;
+        const el = (scrollEl ?? document).querySelector(`.verse[data-verse="${row}"]`) as HTMLElement | null;
         if (!el) return;
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         el.classList.remove('verse-flash');

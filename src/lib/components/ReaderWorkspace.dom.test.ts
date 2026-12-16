@@ -66,7 +66,7 @@ vi.mock('$lib/stores/translationLibrary.svelte', () => library);
 vi.mock('$lib/components/ReaderPane.svelte', async () => ({ default: (await import('../../../tests/stubs/reader/ReaderPaneStub.svelte')).default }));
 vi.mock('$lib/components/AnnotationSidebar.svelte', async () => ({ default: (await import('../../../tests/stubs/reader/AnnotationSidebarStub.svelte')).default }));
 vi.mock('$lib/components/VersePreviewCard.svelte', async () => ({ default: (await import('../../../tests/stubs/reader/VersePreviewCardStub.svelte')).default }));
-vi.mock('$lib/components/PaneHeader.svelte', async () => ({ default: (await import('../../../tests/stubs/reader/EmptyStub.svelte')).default }));
+vi.mock('$lib/components/PaneHeader.svelte', async () => ({ default: (await import('../../../tests/stubs/reader/PaneHeaderStub.svelte')).default }));
 vi.mock('$lib/components/PassagePicker.svelte', async () => ({ default: (await import('../../../tests/stubs/reader/EmptyStub.svelte')).default }));
 vi.mock('$lib/components/ScratchPad.svelte', async () => ({ default: (await import('../../../tests/stubs/reader/EmptyStub.svelte')).default }));
 
@@ -228,6 +228,32 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
         expect(ui.annotationSidebarOpen).toBe(false);
         expect(visited()).toEqual([]);
         expect(prefs.update).not.toHaveBeenCalled();
+    });
+
+    it('a picker verse in a pane closed before the next frame flashes nowhere', async () => {
+        kv.set('splitPanes', {
+            count: 3,
+            locations: [{ book: 'Gen', chapter: 1, translation: 'KJV' }, { book: 'Exod', chapter: 1, translation: 'KJV' }, { book: 'Ps', chapter: 1, translation: 'KJV' }],
+        });
+        await boot(['KJV:Gen.1', 'KJV:Exod.1', 'KJV:Ps.1']);
+        const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+        const middle = screen.getAllByTestId('pane-header')[1];
+        await fireEvent.click(within(middle).getByText('picker verse'));
+        await fireEvent.click(within(middle).getByText('close pane'));
+        await nextFrame();
+        await nextFrame();
+        expect(locations()).toEqual(['KJV:Gen.1', 'KJV:Ps.1']);
+        expect(stubLog.flashes).toEqual([]);
+    });
+
+    it('a picker verse flashes in its own pane', async () => {
+        kv.set('splitPanes', {
+            count: 3,
+            locations: [{ book: 'Gen', chapter: 1, translation: 'KJV' }, { book: 'Exod', chapter: 1, translation: 'KJV' }, { book: 'Ps', chapter: 1, translation: 'KJV' }],
+        });
+        await boot(['KJV:Gen.1', 'KJV:Exod.1', 'KJV:Ps.1']);
+        await fireEvent.click(within(screen.getAllByTestId('pane-header')[2]).getByText('picker verse'));
+        await waitFor(() => expect(stubLog.flashes).toEqual(['KJV:Ps.1:3']));
     });
 
     it('a verse-preview link moves pane 0 like a cross-reference and closes the sidebar', async () => {

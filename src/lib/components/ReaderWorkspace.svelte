@@ -132,8 +132,13 @@
     }
 
     /** Flash a verse in a pane once its chapter has rendered (the passage pickers). */
-    function flashIn(paneIdx: number, verse: number) {
-        requestAnimationFrame(() => paneRefAt(paneIdx)?.flashVerse(verse));
+    function flashIn(pane: PaneState, verse: number) {
+        requestAnimationFrame(() => {
+            // Found by identity in the frame: panes may have closed and shifted since.
+            const extra = extraPanes.indexOf(pane);
+            if (pane === pane0) paneRefAt(0)?.flashVerse(verse);
+            else if (extra >= 0) paneRefAt(extra + 1)?.flashVerse(verse);
+        });
     }
 
     function leadScrollEl(): Element | null {
@@ -817,7 +822,7 @@
 
     <!-- Passage picker (solo; split panes carry their own) -->
     {#if extraPanes.length === 0}
-        <PassagePicker pane={pane0} {translations} {readingTimeMinutes} onVerse={(v) => flashIn(0, v)} />
+        <PassagePicker pane={pane0} {translations} {readingTimeMinutes} onVerse={(v) => flashIn(pane0, v)} />
     {/if}
 
     <!-- Workspace toolbar: split-view controls (issue #24) -->
@@ -869,7 +874,7 @@
         <!-- Primary pane (pane 0) -->
         <div class="pane-wrapper" style="flex: {paneWeights[0] ?? 1} 1 0%">
             {#if extraPanes.length > 0}
-                <PaneHeader pane={pane0} {translations} onVerse={(v) => flashIn(0, v)} />
+                <PaneHeader pane={pane0} {translations} onVerse={(v) => flashIn(pane0, v)} />
             {/if}
             {@render readerPane(pane0, 0)}
         </div>
@@ -886,7 +891,7 @@
                 ondblclick={resetLayout}
             ></div>
             <div class="pane-wrapper pane-extra" style="flex: {paneWeights[idx + 1] ?? 1} 1 0%">
-                <PaneHeader {pane} {translations} canClose onClose={() => removePane(idx)} onVerse={(v) => flashIn(idx + 1, v)} />
+                <PaneHeader {pane} {translations} canClose onClose={() => removePane(idx)} onVerse={(v) => flashIn(pane, v)} />
                 {@render readerPane(pane, idx + 1)}
             </div>
         {/each}

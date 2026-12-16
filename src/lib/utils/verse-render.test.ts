@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { Annotation } from '@codex-scriptura/core';
+import type { Annotation, VerseRecord } from '@codex-scriptura/core';
 import {
     escapeHtml,
+    rowVerseFor,
     isVerseInAnnotation,
     parseWjRanges,
     renderVerseHtml,
@@ -427,5 +428,32 @@ describe('footnote callouts (issue #39)', () => {
         const text = 'the "light" & dark <divided>';
         const html = renderVerseHtml(text, [], undefined, { ...opts, footnotes: [{ at: 11 }, { at: 13 }] });
         expect(stripTags(html.replace(/<sup class="fn-call"[^>]*>[a-z]+<\/sup>/g, ''))).toBe(escapeHtml(text));
+    });
+});
+
+describe('rowVerseFor', () => {
+    function rec(verse: number, verseEnd?: number): VerseRecord {
+        const osisId = `Neh.7.${verse}`;
+        return { id: `KJV.${osisId}`, translationId: 'KJV', book: 'Neh', chapter: 7, verse, verseEnd, osisId, text: 'x' };
+    }
+    const chapter = [rec(14), rec(15, 16), rec(17)];
+
+    it('finds the row of a verse joined into another record', () => {
+        expect(rowVerseFor(chapter, 15)).toBe(15);
+        expect(rowVerseFor(chapter, 16)).toBe(15);
+    });
+
+    it('a verse with its own record is its own row', () => {
+        expect(rowVerseFor(chapter, 14)).toBe(14);
+        expect(rowVerseFor(chapter, 17)).toBe(17);
+    });
+
+    it('a verse no record shows has no row', () => {
+        expect(rowVerseFor(chapter, 18)).toBeUndefined();
+        expect(rowVerseFor([], 1)).toBeUndefined();
+    });
+
+    it('a record of its own wins over a bridge that also covers the verse', () => {
+        expect(rowVerseFor([rec(15, 16), rec(16)], 16)).toBe(16);
     });
 });

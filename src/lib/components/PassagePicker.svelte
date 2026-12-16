@@ -68,9 +68,12 @@
     async function go(book: string, chapter: number, verse?: number) {
         if (!available.has(book)) return;
         await pane.navigateTo(book, chapter);
-        // navigateTo falls back to another chapter when this one does not
-        // exist, and the verse must not be flashed there.
-        if (verse !== undefined && pane.book === book && pane.chapter === chapter) onVerse?.(verse);
+        // Only where the move really landed: navigateTo falls back to another
+        // chapter when this one does not exist, and a pane closed or moved on
+        // mid-read resolves without having loaded it.
+        if (verse === undefined || pane.loading) return;
+        const shown = pane.verses[0];
+        if (shown?.book === book && shown.chapter === chapter) onVerse?.(verse);
     }
 
     function onKey(e: KeyboardEvent) {
