@@ -431,6 +431,89 @@ await page.waitForTimeout(800);
 check('two single clicks on verse 3: the first follows to Matthew 1:3-6, the second deselects and the panel stays', firstClick && await passageOnShow(page) === 'catena-matt-1-3-6' && !await isSelected(3), `${await passageOnShow(page)}, verse 3 selected: ${await isSelected(3)}`);
 await clearSelection();
 
+// ── A scroll that has not rested yet survives the outline ──
+await goto('John', 1);
+await page.waitForSelector(`${PANEL} .entry[data-entry="catena-john-1-1"]`, { timeout: 20000 });
+if (!await following()) await clickAt(`${PANEL} .follow-toggle`);
+await wheelPassage(1500);
+const restedTop = await scrollTop();
+{
+    const box = await page.locator(SCROLL).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, 1800);
+}
+// Only until the scroll itself has happened: scrollTop has moved and held for a frame, so its scroll event is out
+await page.evaluate((sel) => new Promise((done) => {
+    const el = document.querySelector(sel);
+    let before = el.scrollTop, moved = false;
+    const tick = () => {
+        const now = el.scrollTop;
+        if (now !== before) moved = true;
+        else if (moved) return done();
+        before = now;
+        requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+}), SCROLL);
+const scrolledTo = await topBlock();
+await clickAt(`${PANEL} .passage-ref`);
+await page.waitForSelector(`${PANEL} .passage-outline`);
+await clickAt(`${PANEL} .passage-ref`);
+await page.waitForSelector(`${PANEL} .entry`);
+await page.waitForTimeout(300);
+const reopened = await topBlock();
+check('opening the outline at once after a wheel, and closing it, comes back to the block scrolled to', restedTop > 0 && scrolledTo.block > 0 && reopened.block === scrolledTo.block && Math.abs(reopened.offset - scrolledTo.offset) <= 2, `rested at ${restedTop}, scrolled to ${JSON.stringify(scrolledTo)}, back at ${JSON.stringify(reopened)}`);
+
+// ── The notice for a verse no passage covers lasts until the reader's next change ──
+// Matthew 5:15 and 5:16 are the only verses of a covered chapter that no passage covers
+/** Wheel the reader until verse `n` is in view, then a point on its text that the browser agrees is the verse's. */
+async function verseAt(n) {
+    for (let i = 0; i < 40; i++) {
+        const r = await page.evaluate((n) => {
+            const view = document.querySelector('.reader-content').getBoundingClientRect();
+            const verse = document.querySelector(`.verse[data-verse="${n}"]`);
+            for (const q of verse.getClientRects()) {
+                if (q.top < view.top || q.bottom > view.bottom) continue;
+                for (let x = q.left + 30; x < q.right - 10; x += 12) {
+                    const y = q.top + q.height / 2;
+                    const el = document.elementFromPoint(x, y);
+                    if (el?.closest('.verse')?.dataset.verse === String(n) && !el.closest('sup, .verse-num, a, button, .verse-badges, .xref-row, .quotation-row')) return { x, y };
+                }
+            }
+            const first = verse.getClientRects()[0];
+            return { dy: first.top < view.top ? first.top - view.top - 80 : first.bottom - view.bottom + 80, mx: view.left + view.width / 2, my: view.top + view.height / 2 };
+        }, n);
+        if ('x' in r) return r;
+        await page.mouse.move(r.mx, r.my);
+        await page.mouse.wheel(0, r.dy);
+        await page.waitForTimeout(150);
+    }
+    throw new Error(`verse ${n} could not be brought into view`);
+}
+const clickVerse = async (n) => { const p = await verseAt(n); await page.mouse.click(p.x, p.y); await page.waitForTimeout(200); };
+const notice = async () => (await page.locator(`${PANEL} .reader-line`).innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+await goto('Matt', 5);
+await page.waitForSelector(`${PANEL} .entry[data-entry="catena-matt-5-1-3"]`, { timeout: 20000 });
+const noticeSteps = [];
+await clickVerse(15);
+noticeSteps.push(['select 15', await notice(), 'Nothing in this commentary covers verse 15.']);
+await page.getByRole('button', { name: 'Clear', exact: true }).click();
+await page.waitForTimeout(200);
+noticeSteps.push(['then Clear', await notice(), '']);
+await clickVerse(15);
+await clickVerse(2);
+noticeSteps.push(['select 15 then 2', await notice(), '']);
+const stayed = await passageOnShow(page);
+await page.getByRole('button', { name: 'Clear', exact: true }).click();
+await clickVerse(15);
+await clickVerse(16);
+noticeSteps.push(['select 15 then 16', await notice(), 'Nothing in this commentary covers verse 16.']);
+await page.getByRole('button', { name: 'Clear', exact: true }).click();
+await page.waitForTimeout(200);
+noticeSteps.push(['then Clear', await notice(), '']);
+const wrongNotice = noticeSteps.filter(([, got, want]) => got !== want);
+check('Matthew 5: the notice for verse 15 or 16 goes with the reader\'s next change (Clear, a covered verse of the passage being read), and names the newest verse', wrongNotice.length === 0 && stayed === 'catena-matt-5-1-3' && await page.locator('.selection-toolbar').count() === 0, wrongNotice.map(([step, got]) => `${step}: "${got}"`).join(' | ') || `passage ${stayed}`);
+
 // ── Phones ──
 const phoneNumbers = [];
 for (const [w, h] of [[390, 844], [360, 640], [320, 568]]) {
