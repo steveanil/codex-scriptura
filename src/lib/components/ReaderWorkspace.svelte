@@ -31,7 +31,7 @@
     import { notesForSelection, notesForAnchors } from '$lib/annotations/create';
     import { deleteWithUndo } from '$lib/annotations/remove.svelte';
     import { scratchPad } from '$lib/stores/scratchPad.svelte';
-    import { normalizeWeights, startDividerDrag } from '$lib/utils/splitLayout';
+    import { normalizeWeights, savedScrollApplies, startDividerDrag } from '$lib/utils/splitLayout';
     import { buildChapterRows, computeChapterDivergence, chapterDivergenceKey, type Divergence } from '$lib/engines/divergence';
 
     // ─── Pane state ───────────────────────────────────────────
@@ -672,7 +672,12 @@
             extraPaneRefs = restoredPanes.map(() => undefined);
             syncScroll = layout.syncScroll;
             paneWeights = normalizeWeights(layout.weights, paneCount());
-            paneScrolls = Array.from({ length: paneCount() }, (_, i) => layout.scrolls[i] ?? 0);
+            // Pane 0's saved scroll belongs to the chapter it was saved on. A
+            // link to another chapter opens at the top (issue #511), and the
+            // stale fraction must not be persisted again under the new one.
+            const resumingLead = savedScrollApplies(layout.leadLocation, pane0);
+            paneScrolls = Array.from({ length: paneCount() }, (_, i) =>
+                i === 0 && !resumingLead ? 0 : layout.scrolls[i] ?? 0);
             for (const pane of restoredPanes) await pane.load();
 
             const hash = window.location.hash || bootUrl.hash;

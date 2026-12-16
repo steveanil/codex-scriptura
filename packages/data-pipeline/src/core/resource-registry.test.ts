@@ -109,6 +109,14 @@ describe('resource registry (issue #51)', () => {
             expect(acquisitionProblem(acq({ basis: 'scan', thirdPartyTranscriptionReused: true }))).toMatch(/cannot reuse a third-party transcription/);
         });
 
+        it("the Catena's scans each name the year on their title page, and the publisher line spans them", () => {
+            const catena = getResourceDefinition('catena-aurea');
+            const years = catena.sources.map((id) => Number(/Oxford (\d{4}) /.exec(SOURCES[id].name)?.[1]));
+            // Read from the title-page images: Matthew 1841, 1841, 1842; Mark 1842; Luke 1843, 1843; John 1845, 1845
+            expect(years).toEqual([1841, 1841, 1842, 1842, 1843, 1843, 1845, 1845]);
+            expect(catena.publisher).toMatch(new RegExp(`, ${Math.min(...years)}-${Math.max(...years)}$`));
+        });
+
         it('permission needs a record, and a record belongs only with permission', () => {
             expect(acquisitionProblem(acq({ basis: 'permission' }))).toMatch(/needs a permissionRecord/);
             expect(acquisitionProblem(acq({ basis: 'permission', permissionRecord: 'ledger:haydock-2026-09-28' }))).toBeNull();

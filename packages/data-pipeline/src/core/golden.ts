@@ -10,6 +10,14 @@
 
 import { parseVerseNotes } from '@codex-scriptura/core';
 
+/**
+ * The golden tests read the pipeline's output and skip where there is none,
+ * which is every CI job that has not run the pipeline. The release job runs
+ * it and sets GOLDEN_REQUIRE_DATA, and there a file that is absent fails, so
+ * no golden test passes by not running.
+ */
+export const GOLDEN_DATA_REQUIRED = !!process.env.GOLDEN_REQUIRE_DATA;
+
 export type GoldenAnchor = {
     osisId: string;
     text: string;

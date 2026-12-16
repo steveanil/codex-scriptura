@@ -11,7 +11,7 @@
     import { getAllAnnotations } from '@codex-scriptura/db';
     import { applyBackup, exportBackup, lastExportAt, readBackupFile, readLocalState } from '$lib/utils/backup';
     import { BackupValidationError, type Backup, type ImportPlan, type LocalState } from '$lib/utils/backup-format';
-    import { formatDate } from '$lib/utils/format';
+    import { formatDate, plural } from '$lib/utils/format';
 
     let {
         storagePersisted,
@@ -46,7 +46,7 @@
         exporting = true;
         try {
             const s = await exportBackup();
-            toast.show(`Backup written: ${s.annotations} annotations, ${s.tags} tags`);
+            toast.show(`Backup written: ${plural(s.annotations, 'annotation')}, ${plural(s.tags, 'tag')}`);
             await refresh();
         } catch (err) {
             toast.show(`Export failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -74,7 +74,7 @@
     function importedMessage(p: ImportPlan): string {
         const types = [p.annotations, p.tags, p.savedSearches];
         const sum = (pick: (t: (typeof types)[number]) => unknown[]) => types.reduce((n, t) => n + pick(t).length, 0);
-        if (p.mode === 'replace') return `Restored ${sum((t) => t.write)} records from the backup`;
+        if (p.mode === 'replace') return `Restored ${plural(sum((t) => t.write), 'record')} from the backup`;
         const kept = sum((t) => t.older);
         return `Merged: ${sum((t) => t.added)} new, ${sum((t) => t.newer)} updated${kept ? `, ${kept} kept because they are newer here` : ''}`;
     }
@@ -106,7 +106,7 @@
 <SettingsCard id="data" kicker="Data">
     <p class="note">Annotations, highlights, themes and reading position live in this browser. A backup file is the only thing that survives a cleared profile or a new machine.</p>
 
-    <SettingRow label="Export backup" hint={`Annotations, tags, saved searches, settings and the scratch pad as one file.${annotationCount !== null ? ` ${annotationCount.toLocaleString()} annotations · last export ${formatDate(lastExport)}.` : ''}`}>
+    <SettingRow label="Export backup" hint={`Annotations, tags, saved searches, settings and the scratch pad as one file.${annotationCount !== null ? ` ${plural(annotationCount, 'annotation')} · last export ${formatDate(lastExport)}.` : ''}`}>
         <Button variant="primary" onclick={doExport} loading={exporting}>Export…</Button>
     </SettingRow>
 

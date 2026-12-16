@@ -16,7 +16,9 @@
 		"test:e2e": "node tests/e2e/split-view.mjs",
 		"test:e2e:scratch": "node tests/e2e/scratch-pad.mjs",
 		"test:e2e:coverage": "node tests/e2e/topic-coverage.mjs",
+		"test:e2e:search": "node tests/e2e/search-url.mjs",
 		"test:e2e:commentary": "node tests/e2e/commentary.mjs",
+		"test:e2e:topics": "node tests/e2e/topic-links.mjs",
 		"test:e2e:commentary:offline": "node tests/e2e/commentary-offline.mjs",
 		"test:e2e:commentary:rail": "node tests/e2e/commentary-rail.mjs",
 		"test:e2e:picker": "node tests/e2e/passage-picker.mjs",
@@ -41,14 +43,14 @@
 		"@types/d3-force": "^3.0.10",
 		"@types/leaflet": "^1.9.23",
 		"fake-indexeddb": "^6.2.9",
-		"jsdom": "^31.0.1",
-		"playwright-core": "^1.65.2",
+		"jsdom": "^31.1.0",
+		"playwright-core": "^1.66.0",
 		"svelte": "^5.60.2",
 		"svelte-check": "^4.7.9",
 		"typescript": "^6.0.3",
 		"vite": "^7.3.8",
 		"vitest": "^5.1.2",
-		"wrangler": "4.172.1"
+		"wrangler": "4.173.1"
 	},
 	"dependencies": {
 		"@codex-scriptura/core": "workspace:*",

@@ -5,6 +5,7 @@
     import { highlightQuery } from '$lib/search/highlight';
     import SearchStatus from './SearchStatus.svelte';
     import VerseResultCard from './VerseResultCard.svelte';
+    import { plural } from '$lib/utils/format';
 
     /**
      * Full Text mode: the best-matching verses for a phrase, ranked by the
@@ -71,7 +72,7 @@
 </script>
 
 {#if query && results.length > 0}
-    <p class="search-meta">{results.length} results{results.length >= 50 ? ' (top 50)' : ''}</p>
+    <p class="search-meta">{plural(results.length, 'result')}{results.length >= 50 ? ' (top 50)' : ''}</p>
 {/if}
 
 {#if failed.length > 0 && !anyBuilding && results.length === 0}

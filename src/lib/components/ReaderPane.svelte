@@ -23,7 +23,7 @@
     import { ui } from '$lib/stores/ui.svelte';
     import type { PaneState } from '$lib/stores/splitPanes.svelte';
     import type { PassageTarget } from '$lib/reader/navigation';
-    import { resolveWord } from '$lib/reader/wordLookup';
+    import { openWordLookup, tokenAround } from '$lib/reader/wordLookup';
     import { anchorAtTop, scrollTopForAnchor, type ScrollAnchor } from '$lib/reader/scrollAnchor';
     import ReaderEmptyState from '$lib/components/ReaderEmptyState.svelte';
     import SelectionToolbar from '$lib/components/SelectionToolbar.svelte';
@@ -486,15 +486,8 @@
     }
 
     // ─── Word double-click lookup ───────────────────────────
-    async function lookupWord(word: string) {
-        const found = await resolveWord(word, enrichment, lookupDictionary);
-        if (found.kind === 'person' || found.kind === 'place' || found.kind === 'event') {
-            selectEntity(found.kind, found.entity);
-        } else if (found.kind === 'dictionary') {
-            rail.show<LookupPayload>({ id: `lookup:${found.key}`, kind: 'lookup', title: word, qualifier: "Easton's", payload: { word, dictEntry: found.entry, type: 'dictionary' } });
-        } else {
-            rail.show<LookupPayload>({ id: `lookup:${found.key}`, kind: 'lookup', title: word, qualifier: 'No entry', payload: { word, type: 'fallback' } });
-        }
+    async function lookupWord(word: string, token?: string) {
+        await openWordLookup(word, token, enrichment, lookupDictionary, selectEntity, (tab) => rail.show<LookupPayload>(tab));
     }
 
     function handleWordDoubleClick(e: MouseEvent) {
@@ -503,7 +496,25 @@
         if (!selection || selection.isCollapsed) return;
         const word = selection.toString().trim();
         if (!word || word.includes(' ')) return;
-        lookupWord(word);
+        lookupWord(word, selectedToken(e.currentTarget as Element, selection));
+    }
+
+    // The dash-joined word the selection sits in: a double-click on "Beth"
+    // selects only that much of "Beth–el". Undefined when it cannot be measured.
+    function selectedToken(verseEl: Element, selection: Selection): string | undefined {
+        try {
+            const range = selection.getRangeAt(0);
+            if (!verseEl.contains(range.startContainer) || !verseEl.contains(range.endContainer)) return undefined;
+            const upTo = (node: Node, offset: number) => {
+                const r = document.createRange();
+                r.setStart(verseEl, 0);
+                r.setEnd(node, offset);
+                return r.toString().length;
+            };
+            return tokenAround(verseEl.textContent ?? '', upTo(range.startContainer, range.startOffset), upTo(range.endContainer, range.endOffset));
+        } catch {
+            return undefined;
+        }
     }
 </script>
 

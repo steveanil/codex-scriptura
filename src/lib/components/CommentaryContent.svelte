@@ -111,4 +111,19 @@
         text-decoration: underline;
         text-underline-offset: 2px;
     }
+    /* Phones: a 44px tap target with room of its own. The box fills the gap between its excerpt and what follows, so those margins go and no other text lies under it. */
+    @media (max-width: 768px) {
+        .commentary p:has(+ .excerpt-meta > .page-link) { margin-bottom: 0; }
+        .excerpt-meta:has(> .page-link) { row-gap: 0; }
+        /* A row that ends in a question keeps its gap to the next excerpt */
+        .excerpt-meta:has(> .page-link:last-child) { margin-bottom: 0; }
+        .page-link {
+            display: flex;
+            align-items: flex-start;
+            box-sizing: border-box;
+            min-width: 44px;
+            min-height: 44px;
+            padding-top: var(--space-1);
+        }
+    }
 </style>

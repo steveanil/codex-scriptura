@@ -759,6 +759,28 @@ describe('a failed read never rejects a move and never leaves it loading (issue 
         expect(events.filter((e) => e.startsWith('after:'))).toEqual(['after:Exod.2']);
     });
 
+    it('a second move into a book whose notes are still on their way waits for them too', async () => {
+        const notes = annotationsPerBook();
+        const { pane, events } = await paneWithErrors({ book: 'Gen', chapter: 2 });
+        notes.hold('Exod');
+        const first = pane.navigateTo('Exod', 1);
+        await subscribedTo('Exod');
+        const second = pane.navigateTo('Exod', 2);
+        await flush();
+
+        expect(pane.loading).toBe(true);
+        expect(pane.verses.map((v) => v.id)).toEqual(['KJV:Gen.2.1']);
+        expect(notesOf(pane)).toEqual(['Gen-note']);
+        expect(events.filter((e) => e.startsWith('after:'))).toEqual([]);
+
+        notes.release('Exod');
+        await expect(second).resolves.toBe(true);
+        await expect(first).resolves.toBe(false);
+        expectShowing(pane, 'KJV:Exod.2');
+        expect(notesOf(pane)).toEqual(['Exod-note']);
+        expect(events.filter((e) => e.startsWith('after:'))).toEqual(['after:Exod.2']);
+    });
+
     it('after a restore the people and places are the restored chapter\'s', async () => {
         const held = deferred<{ persons: { id: string }[]; places: never[]; events: never[] }>();
         db.getEntitiesForChapter.mockImplementationOnce(() => held.promise);
@@ -987,7 +1009,7 @@ describe('restoreSplitLayout migration matrix', () => {
 
     it('returns defaults when nothing is persisted anywhere', async () => {
         expect(await restoreSplitLayout()).toEqual({
-            extraLocations: [], weights: [], syncScroll: false, scrolls: [],
+            extraLocations: [], leadLocation: null, weights: [], syncScroll: false, scrolls: [],
             showRefs: false, showDivergence: true, mapOpen: false, showEntities: false,
         });
     });
@@ -1001,6 +1023,7 @@ describe('restoreSplitLayout migration matrix', () => {
         });
         const r = await restoreSplitLayout();
         expect(r.extraLocations.map((l) => l.book)).toEqual(['Exod', 'Ps']);
+        expect(r.leadLocation).toEqual(loc('Gen'));
         expect(r.weights).toEqual([1, 2, 1]);
         expect(r.syncScroll).toBe(true);
         expect(r.scrolls).toEqual([0, 0.5, 1]);
@@ -1053,7 +1076,14 @@ describe('restoreSplitLayout migration matrix', () => {
 
     it('a rejecting kv read degrades to defaults instead of throwing', async () => {
         db.getKv.mockRejectedValue(new Error('quota'));
-        expect((await restoreSplitLayout()).extraLocations).toEqual([]);
+        const r = await restoreSplitLayout();
+        expect(r.extraLocations).toEqual([]);
+        expect(r.leadLocation).toBeNull();
+    });
+
+    it('a toggles-only stub has no lead location to resume', async () => {
+        db.getKv.mockResolvedValue({ count: 1, locations: [], syncScroll: true });
+        expect((await restoreSplitLayout()).leadLocation).toBeNull();
     });
 
     it('persistSplitPanes derives count and warns on write failures instead of throwing', async () => {

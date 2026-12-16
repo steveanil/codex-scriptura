@@ -74,7 +74,7 @@ await openCommentary();
 check('the rail has a commentary section', await page.locator('.commentary-panel').count() === 1);
 await page.waitForSelector('.commentary-panel header.resource');
 const header = await page.locator('.commentary-panel header.resource').innerText();
-check('the header names the work, its compiler and edition', /Catena Aurea/.test(header) && /Thomas Aquinas/.test(header) && /Oxford, 1841/.test(header), header.replace(/\s+/g, ' ').slice(0, 120));
+check('the header names the work, its compiler and edition', /Catena Aurea/.test(header) && /Thomas Aquinas/.test(header) && /Oxford, 1841-1845/.test(header), header.replace(/\s+/g, ' ').slice(0, 120));
 check('the header gives the licence and a source link', /Public domain/.test(header) && (await page.locator('.commentary-panel header.resource a[href*="archive.org/details/"]').count()) === 1);
 await page.waitForFunction(() => /nothing on Genesis 1/.test(document.querySelector('.commentary-panel')?.textContent ?? ''), null, { timeout: 15000 }).catch(() => {});
 check('Genesis 1 shows the empty state, not an error', /This commentary has nothing on Genesis 1/.test(await page.locator('.commentary-panel').innerText()));

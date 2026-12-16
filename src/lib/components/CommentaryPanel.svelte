@@ -71,9 +71,17 @@
         return `${bookName} ${a.chapter}:${a.verse}${end}`;
     }
     const hasProvenance = $derived(entries.some((e) => e.excerpts?.length));
+
+    // A new chapter, commentary or selection is read from its top
+    let panel = $state<HTMLDivElement>();
+    const showing = $derived(`${want}|${selectedVerses.join(',')}`);
+    $effect(() => {
+        void showing;
+        if (panel) panel.scrollTop = 0;
+    });
 </script>
 
-<div class="commentary-panel">
+<div class="commentary-panel" bind:this={panel}>
     {#if catalogFailed}
         <InlineError message="The commentary list could not be read." detail={catalogFailed} />
     {:else if catalog === null}
@@ -91,11 +99,10 @@
         {/if}
         <header class="resource">
             <h3>{current.resource.title}</h3>
+            <p class="byline">{[current.resource.author, current.resource.publisher].filter(Boolean).join(', ')}</p>
+            <!-- The separator is an expression: Svelte trims plain spaces at the edge of a block -->
             <p class="byline">
-                {#if current.resource.author}{current.resource.author}{/if}{#if current.resource.author && current.resource.publisher}, {/if}{#if current.resource.publisher}{current.resource.publisher}{/if}
-            </p>
-            <p class="byline">
-                {current.resource.license.name}{#each current.resource.provenance.slice(0, 1) as p (p.sourceId)} · source: <a href={p.url} target="_blank" rel="noopener noreferrer">{p.name}</a>{/each}
+                {current.resource.license.name}{#each current.resource.provenance.slice(0, 1) as p (p.sourceId)}{' · source: '}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.name}</a>{/each}
             </p>
         </header>
         <DatasetGate datasets={current.datasetId} label={current.resource.title} skeleton="text" lines={6}>
@@ -125,7 +132,8 @@
 </div>
 
 <style>
-    .commentary-panel { padding: var(--space-3) var(--space-4) var(--space-6); }
+    /* The rail body clips its content, so each panel scrolls itself */
+    .commentary-panel { height: 100%; overflow-y: auto; box-sizing: border-box; padding: var(--space-3) var(--space-4) var(--space-6); }
     .resource h3 { margin: 0; font-size: var(--font-size-base, 1rem); font-weight: 600; }
     .byline, .note { margin: var(--space-1) 0 0; font-size: 0.75rem; color: var(--color-text-secondary); }
     .provenance-note { margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border-left: 2px solid var(--color-border); }
@@ -134,4 +142,16 @@
     .entry { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--color-border); }
     .entry-ref { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); margin: 0 0 var(--space-2); font-family: var(--font-mono, monospace); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.02em; color: var(--color-text-secondary); }
     a { color: var(--color-accent); text-decoration: underline; text-underline-offset: 2px; }
+    /* Phones: the heading row is 44px tall and its scanned-page link fills it. The row takes the place of the entry's top padding and its own bottom margin, so nothing else lies under the link. */
+    @media (max-width: 768px) {
+        .entry { padding-top: 0; }
+        .entry-ref { align-items: center; min-height: 44px; margin-bottom: 0; }
+        .entry-ref a {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            align-self: stretch;
+            min-width: 44px;
+        }
+    }
 </style>

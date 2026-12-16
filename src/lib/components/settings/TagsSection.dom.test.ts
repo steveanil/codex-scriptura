@@ -35,11 +35,14 @@ async function mount() {
     return { ...view, tagList, themeList };
 }
 
+// The number is written in the runner's locale, which need not use ASCII digits
+const n = (count: number) => count.toLocaleString();
+
 describe('TagsSection (issue #323)', () => {
     it('lists tags with counts and theme threads with links', async () => {
         const { tagList, themeList } = await mount();
         await waitFor(() => expect(within(tagList).getAllByRole('listitem').map((li) => li.textContent?.replace(/\s+/g, ' ').trim()))
-            .toEqual(['#grace 2 annotations Rename Delete', '#law 1 annotation Rename Delete', '#mercy 1 annotation Rename Delete']));
+            .toEqual([`#grace ${n(2)} annotations Rename Delete`, `#law ${n(1)} annotation Rename Delete`, `#mercy ${n(1)} annotation Rename Delete`]));
         expect(within(themeList).getByRole('link', { name: 'Covenant' }).getAttribute('href')).toBe('/themes?t=covenant');
     });
 
@@ -70,11 +73,11 @@ describe('TagsSection (issue #323)', () => {
         await fireEvent.input(input, { target: { value: 'Mercy' } });
         await fireEvent.keyDown(input, { key: 'Enter' });
         const prompt = await findByRole('alert');
-        expect(prompt.textContent?.replace(/\s+/g, ' ')).toMatch(/#mercy already exists on 1 annotation\. Merge #grace \(2 annotations\) into it\?/);
+        expect(prompt.textContent?.replace(/\s+/g, ' ')).toContain(`#mercy already exists on ${n(1)} annotation. Merge #grace (${n(2)} annotations) into it?`);
         expect((await db.annotations.get('n1'))!.tags).toEqual(['grace']);
 
         await fireEvent.click(within(prompt).getByRole('button', { name: 'Merge' }));
-        await waitFor(() => expect(within(tagList).getByText('#mercy').parentElement?.textContent).toContain('3 annotations'));
+        await waitFor(() => expect(within(tagList).getByText('#mercy').parentElement?.textContent).toContain(`${n(3)} annotations`));
         expect(within(tagList).queryByText('#grace')).toBeNull();
         expect((await db.annotations.get('n1'))!.tags).toEqual(['mercy']);
     });
@@ -83,7 +86,7 @@ describe('TagsSection (issue #323)', () => {
         const { tagList, findByRole, queryByRole } = await mount();
         await fireEvent.click(within(tagList).getByRole('button', { name: 'Delete #grace' }));
         const prompt = await findByRole('alert');
-        expect(prompt.textContent?.replace(/\s+/g, ' ')).toMatch(/Remove #grace from 2 annotations\? The annotations stay/);
+        expect(prompt.textContent?.replace(/\s+/g, ' ')).toContain(`Remove #grace from ${n(2)} annotations? The annotations stay`);
         // Focus moves into the prompt onto the safe choice, so Escape reaches it
         expect(document.activeElement).toBe(within(prompt).getByRole('button', { name: 'Cancel' }));
         await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
@@ -111,11 +114,11 @@ describe('TagsSection (issue #323)', () => {
         await fireEvent.input(next, { target: { value: 'the covenant' } });
         await fireEvent.keyDown(next, { key: 'Enter' });
         const prompt = await findByRole('alert');
-        expect(prompt.textContent?.replace(/\s+/g, ' ')).toMatch(/The Covenant already exists on 1 passage\. Merge Promise \(1 passage\) into it, named the covenant\?/);
+        expect(prompt.textContent?.replace(/\s+/g, ' ')).toContain(`The Covenant already exists on ${n(1)} passage. Merge Promise (${n(1)} passage) into it, named the covenant?`);
         await fireEvent.click(within(prompt).getByRole('button', { name: 'Merge' }));
         await waitFor(() => expect(within(themeList).getAllByRole('listitem')).toHaveLength(1));
         expect(within(themeList).getByRole('link').textContent).toBe('the covenant');
-        expect(within(themeList).getByText('2 passages')).toBeTruthy();
+        expect(within(themeList).getByText(`${n(2)} passages`)).toBeTruthy();
     });
 
     it('shows how tags and themes get created when there are none', async () => {
