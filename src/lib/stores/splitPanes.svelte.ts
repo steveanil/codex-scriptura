@@ -75,8 +75,9 @@ export class PaneState {
     // Which translation and book the two lists on screen were read for.
     // Null until a move has committed lists.
     #listsFor: { translation: string; book: string } | null = null;
-    // The passage whose verses are on screen, with its lists: what a failed
-    // move goes back to.
+    // The last passage whose move landed, with its lists: its verses are the
+    // ones on screen, and it is what a failed move goes back to. Taken only
+    // when a move lands, never by one still waiting or overtaken.
     #shown: {
         translation: string;
         book: string;
@@ -176,17 +177,20 @@ export class PaneState {
             }
             return await this.#loadChapter(isCurrent);
         } catch (err) {
-            return this.#fail(isCurrent, err);
+            return await this.#fail(isCurrent, err);
         }
     }
 
     /**
      * A read failed. A request a newer move (or dispose) has overtaken
-     * changes nothing. The current one puts back the passage whose verses
-     * are on screen, so the pane never names one passage while showing
-     * another, and reports the failure.
+     * changes nothing. The current one goes back to the last passage that
+     * landed, so the pane never names one passage while showing another:
+     * its location and lists, and its book's annotations too, since a move
+     * that did not land may already have followed another book. The
+     * failure is reported once those annotations are in, the same gate a
+     * landing waits at, and only if no newer move began meanwhile.
      */
-    #fail(isCurrent: () => boolean, err: unknown): false {
+    async #fail(isCurrent: () => boolean, err: unknown): Promise<false> {
         if (!isCurrent()) {
             console.warn('[reader] A read for a passage no longer wanted failed:', err);
             return false;
@@ -199,6 +203,16 @@ export class PaneState {
             this.availableBooks = shown.availableBooks;
             this.availableChapters = shown.availableChapters;
             this.#listsFor = shown.listsFor;
+            await this.#annotations.follow(shown.book);
+            if (!isCurrent()) {
+                console.warn('[reader] A read for a passage no longer wanted failed:', err);
+                return false;
+            }
+            // The failed move's start dropped any people and places still
+            // being read for this chapter, so ask again.
+            this.refreshEnrichment().catch((enrichErr) => {
+                console.warn('[reader] Could not load the chapter\'s people, places and events:', enrichErr);
+            });
         }
         this.loading = false;
         this.loadError = true;
@@ -227,6 +241,14 @@ export class PaneState {
                 }
             }
         }
+        // The loading gate covers annotations too: resolves on the book's
+        // first emission, at once when the book has not changed.
+        await this.#annotations.follow(this.book);
+        if (!isCurrent()) return false;
+
+        // Landed. Only now does the chapter become what the pane shows (and
+        // what a later failure goes back to): a move overtaken before this
+        // point leaves the verses and the snapshot as they were.
         this.verses = loaded;
         this.#shown = {
             translation: this.translation,
@@ -236,11 +258,6 @@ export class PaneState {
             availableChapters: this.availableChapters,
             listsFor: this.#listsFor,
         };
-
-        // The loading gate covers annotations too: resolves on the book's
-        // first emission, at once when the book has not changed.
-        await this.#annotations.follow(this.book);
-        if (!isCurrent()) return false;
         this.loading = false;
         this.#inFlight = false;
         // The move has landed: its chapter is on screen. The people and places

@@ -655,6 +655,125 @@ describe('a failed read never rejects a move and never leaves it loading (issue 
         expect(errorSpy).not.toHaveBeenCalled();
     });
 
+    /**
+     * Each book's notes are `[{ id: '<book>-note' }]`. `hold(book)` keeps the
+     * next subscription to that book from emitting until `release(book)`.
+     */
+    function annotationsPerBook() {
+        const holding = new Set<string>();
+        const waiting = new Map<string, () => void>();
+        db.observeAnnotationsForBook.mockImplementation((book: string) => ({
+            subscribe: (obs: { next: (a: unknown[]) => void }) => {
+                const emit = () => obs.next([{ id: `${book}-note` }]);
+                if (holding.delete(book)) waiting.set(book, emit);
+                else emit();
+                return { unsubscribe };
+            },
+        }));
+        return {
+            hold: (book: string) => void holding.add(book),
+            release: (book: string) => {
+                waiting.get(book)!();
+                waiting.delete(book);
+            },
+        };
+    }
+    const notesOf = (pane: PaneState) => pane.allBookAnnotations.map((a) => a.id);
+    const subscribedTo = (book: string) =>
+        vi.waitFor(() => expect(db.observeAnnotationsForBook).toHaveBeenLastCalledWith(book));
+
+    it('a move left at the annotations gate is not what a later failure goes back to', async () => {
+        const notes = annotationsPerBook();
+        const { pane, events, failures } = await paneWithErrors({ book: 'Gen', chapter: 2 });
+        expect(notesOf(pane)).toEqual(['Gen-note']);
+
+        notes.hold('Exod');
+        const exodus = pane.navigateTo('Exod', 1);
+        await subscribedTo('Exod');
+        db.getChapterList.mockRejectedValueOnce(new Error('disk'));
+        await expect(pane.navigateTo('Ps', 3)).resolves.toBe(false);
+
+        expectShowing(pane, 'KJV:Gen.2');
+        expect(notesOf(pane)).toEqual(['Gen-note']);
+        expect(pane.loadError).toBe(true);
+        expect(failures).toHaveLength(1);
+        await expect(exodus).resolves.toBe(false);
+        expect(events.filter((e) => e.startsWith('after:'))).toEqual([]);
+    });
+
+    it('while a move waits at its annotations gate the verses on screen stay the old passage\'s', async () => {
+        const notes = annotationsPerBook();
+        const { pane } = await paneWithErrors({ book: 'Gen', chapter: 2 });
+        notes.hold('Exod');
+        const exodus = pane.navigateTo('Exod', 1);
+        await subscribedTo('Exod');
+        expect(pane.loading).toBe(true);
+        expect(pane.verses.map((v) => v.id)).toEqual(['KJV:Gen.2.1']);
+        notes.release('Exod');
+        await expect(exodus).resolves.toBe(true);
+        expectShowing(pane, 'KJV:Exod.1');
+        expect(notesOf(pane)).toEqual(['Exod-note']);
+    });
+
+    it('the restore waits for the restored book\'s notes before it reports the failure', async () => {
+        const notes = annotationsPerBook();
+        const { pane, failures } = await paneWithErrors({ book: 'Gen', chapter: 2 });
+        notes.hold('Exod');
+        void pane.navigateTo('Exod', 1);
+        await subscribedTo('Exod');
+        notes.hold('Gen');
+        db.getChapterList.mockRejectedValueOnce(new Error('disk'));
+        const failed = pane.navigateTo('Ps', 3);
+        await subscribedTo('Gen');
+        await flush();
+        expect(pane.loading).toBe(true);
+        expect(pane.loadError).toBe(false);
+        expect(failures).toEqual([]);
+
+        notes.release('Gen');
+        await expect(failed).resolves.toBe(false);
+        expect(pane.loading).toBe(false);
+        expect(pane.loadError).toBe(true);
+        expect(failures).toHaveLength(1);
+        expectShowing(pane, 'KJV:Gen.2');
+        expect(notesOf(pane)).toEqual(['Gen-note']);
+    });
+
+    it('a newer move started while the restore waits for notes wins', async () => {
+        const notes = annotationsPerBook();
+        const { pane, events, failures } = await paneWithErrors({ book: 'Gen', chapter: 2 });
+        notes.hold('Exod');
+        void pane.navigateTo('Exod', 1);
+        await subscribedTo('Exod');
+        notes.hold('Gen');
+        db.getChapterList.mockRejectedValueOnce(new Error('disk'));
+        const failed = pane.navigateTo('Ps', 3);
+        await subscribedTo('Gen');
+
+        await expect(pane.navigateTo('Exod', 2)).resolves.toBe(true);
+        await expect(failed).resolves.toBe(false);
+        expectShowing(pane, 'KJV:Exod.2');
+        expect(notesOf(pane)).toEqual(['Exod-note']);
+        expect(pane.loadError).toBe(false);
+        expect(failures).toEqual([]);
+        expect(events.filter((e) => e.startsWith('after:'))).toEqual(['after:Exod.2']);
+    });
+
+    it('after a restore the people and places are the restored chapter\'s', async () => {
+        const held = deferred<{ persons: { id: string }[]; places: never[]; events: never[] }>();
+        db.getEntitiesForChapter.mockImplementationOnce(() => held.promise);
+        const { pane } = await paneWithErrors({ book: 'Gen', chapter: 2 });
+        db.getEntitiesForChapter.mockImplementation(async (ids: string[]) =>
+            ({ persons: [{ id: ids[0] }], places: [], events: [] }));
+
+        db.getBookList.mockRejectedValueOnce(new Error('disk'));
+        await expect(pane.navigateTo('Exod', 1)).resolves.toBe(false);
+        held.resolve({ persons: [{ id: 'dropped' }], places: [], events: [] });
+        expectShowing(pane, 'KJV:Gen.2');
+        await vi.waitFor(() => expect(pane.enrichment).toEqual({ persons: [{ id: 'Gen.2.1' }], places: [], events: [] }));
+        expect(db.getEntitiesForChapter).toHaveBeenCalledTimes(2);
+    });
+
     it('a rejected enrichment read does not fail the move', async () => {
         const { pane, events, failures } = await paneWithErrors({ book: 'Gen', chapter: 1 });
         db.getEntitiesForChapter.mockRejectedValueOnce(new Error('disk'));
