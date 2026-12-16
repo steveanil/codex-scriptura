@@ -149,6 +149,8 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
 
     it('a cross-reference whose chapter read fails leaves pane 0 where it was, persists nothing and says so', async () => {
         const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
+        toast.items = [];
         try {
             await boot(['KJV:Gen.1']);
             db.getChapter.mockRejectedValueOnce(new Error('disk'));
@@ -159,6 +161,33 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
             expect(prefs.update).not.toHaveBeenCalled();
             expect(window.location.search).toBe('?book=Gen&chapter=1');
             expect(splitWrites()).toEqual([]);
+            await nextFrame();
+            expect(stubLog.flashes).toEqual([]);
+        } finally {
+            error.mockRestore();
+        }
+    });
+
+    it('a Back whose chapter read fails stays put and applies none of the entry\'s scroll', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
+        toast.items = [];
+        try {
+            await boot(['KJV:Gen.1']);
+            const scrollEl = () => panes()[0] as HTMLElement;
+            scrollEl().scrollTop = 120;
+            await fireEvent.click(within(panes()[0]).getByText('xref'));
+            await waitFor(() => expect(visited()).toEqual(['Gen.1', 'Exod.2']));
+            expect(navHistory.entries[0].scrollTop).toBe(120);
+            scrollEl().scrollTop = 0;
+            await nextFrame();
+
+            db.getChapter.mockRejectedValueOnce(new Error('disk'));
+            await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+            await waitFor(() => expect(toast.items.map((t) => t.message)).toContain('That passage could not be loaded'));
+            await nextFrame();
+            expect(locations()).toEqual(['KJV:Exod.2']);
+            expect(scrollEl().scrollTop).toBe(0);
         } finally {
             error.mockRestore();
         }

@@ -283,8 +283,11 @@ export class PaneState {
         if (bookId === this.book && !this.#inFlight) return;
         this.onBeforeNavigate?.();
         this.bookSelectorOpen = false;
+        // The book already named keeps its chapter; another book opens at its first
+        const keep = bookId === this.book ? this.chapter : undefined;
         const isCurrent = this.#beginMove();
-        if (await this.#move(isCurrent, this.translation, bookId, (chs) => chs[0] ?? 1)) {
+        const pick = (chs: number[]) => keep !== undefined && chs.includes(keep) ? keep : chs[0] ?? 1;
+        if (await this.#move(isCurrent, this.translation, bookId, pick)) {
             this.onAfterNavigate?.();
         }
     }

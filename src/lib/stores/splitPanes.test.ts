@@ -527,13 +527,13 @@ describe('choosing what is on screen cancels a pending move (issue #512)', () =>
     });
 
     const back: Array<[string, (pane: PaneState) => Promise<unknown>]> = [
-        ['navigateTo', (p) => p.navigateTo('Gen', 1)],
+        ['navigateTo', (p) => p.navigateTo('Gen', 2)],
         ['navigateToBook', (p) => p.navigateToBook('Gen')],
-        ['navigateToChapter', (p) => p.navigateToChapter(1)],
+        ['navigateToChapter', (p) => p.navigateToChapter(2)],
     ];
     for (const [name, move] of back) {
         it(`${name} back to the passage on screen while another book is loading`, async () => {
-            const pane = await makePane({ book: 'Gen', chapter: 1 });
+            const pane = await makePane({ book: 'Gen', chapter: 2 });
             const events = trackHooks(pane);
             const books = deferred<string[]>();
             db.getBookList.mockImplementationOnce(() => books.promise);
@@ -544,8 +544,8 @@ describe('choosing what is on screen cancels a pending move (issue #512)', () =>
             await first;
             await flush();
 
-            expectShowing(pane, 'KJV:Gen.1');
-            expect(events).toEqual(['before:Gen.1', 'before:Gen.1', 'after:Gen.1']);
+            expectShowing(pane, 'KJV:Gen.2');
+            expect(events).toEqual(['before:Gen.2', 'before:Gen.2', 'after:Gen.2']);
         });
     }
 });
