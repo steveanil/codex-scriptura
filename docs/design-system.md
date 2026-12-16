@@ -249,7 +249,9 @@ the column.
 
 - **Header**, fixed 56px: kind icon, title, optional mono qualifier
   ("Person", "Gen 10:2", "Easton's"), overflow menu (close other tabs,
-  close all, hide rail and keep tabs), close (closes the active tab).
+  close all, hide rail and keep tabs), close (closes the active tab). At
+  340px wide and narrower the kind icon is dropped so the title and
+  qualifier stay whole.
 - **Residency**: up to four tabs stay resident; showing a fifth evicts the
   least recently used. Re-showing an id updates it in place. Tabs survive
   chapter changes (the Who's here tab follows the chapter). The strip with
