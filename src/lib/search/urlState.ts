@@ -43,7 +43,7 @@ export function parseSearchUrl(params: URLSearchParams): SearchUrlRequest {
 
     const testamentParam = params.get('testament');
     const testament = TESTAMENTS.find((t) => t === testamentParam) ?? 'all';
-    const translations = (params.get('translations') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    const translations = [...new Set((params.get('translations') ?? '').split(',').map((s) => s.trim()).filter(Boolean))];
 
     return {
         query,

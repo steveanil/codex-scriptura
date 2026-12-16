@@ -10,6 +10,7 @@
     import type { Testament } from '$lib/search/fulltext';
     import { SearchIndexSet } from '$lib/search/index-set.svelte';
     import { parseSearchUrl, searchHref, type SearchMode } from '$lib/search/urlState';
+    import { LatestOnly } from '$lib/utils/latestOnly';
     import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
     import type { SegmentOption } from '$lib/components/ui/segmented';
     import FullTextResults from '$lib/components/search/FullTextResults.svelte';
@@ -51,7 +52,10 @@
     let seq = $state(0);
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     let topics = $state<ReturnType<typeof TopicsResults>>();
+    // A search restored from an address; anything the user does takes the screen back
+    const linkRun = new LatestOnly();
     onDestroy(() => {
+        linkRun.cancel();
         if (debounceTimer) clearTimeout(debounceTimer);
     });
 
@@ -81,23 +85,27 @@
     }
 
     function switchMode(mode: SearchMode) {
+        linkRun.cancel();
         pendingTopic = null;
         searchMode = mode;
         runSearch();
     }
 
     function clearQuery() {
+        linkRun.cancel();
         query = '';
         runSearch();
     }
 
     /** From a Word Study group or lexicon card: the full concordance of a Strong's number. */
     function openOccurrences(strongsId: string) {
+        linkRun.cancel();
         query = strongsId;
         switchMode('concordance');
     }
 
     function toggleTranslation(id: string) {
+        linkRun.cancel();
         if (selectedTranslations.includes(id)) {
             if (selectedTranslations.length === 1) return; // Keep at least one
             selectedTranslations = selectedTranslations.filter((t) => t !== id);
@@ -108,6 +116,7 @@
     }
 
     function setTestamentFilter(f: Testament) {
+        linkRun.cancel();
         testamentFilter = f;
         // An empty query lists every annotation, so the testament filter applies to it too
         if (query.trim() || searchMode === 'annotations') scheduleSearch();
@@ -147,6 +156,7 @@
     }
 
     function applySavedSearch(s: SavedSearch) {
+        linkRun.cancel();
         pendingTopic = null;
         query = s.query;
         // A saved search may reference translations removed since it was
@@ -171,13 +181,17 @@
     let pendingTopic = $state<{ id: string; query: string } | null>(null);
     let openTopicId = $state<string | null>(null);
 
-    /** Opens a topic; a bare ?topic= link has no query, so it takes the topic's name. */
-    async function openTopic(id: string, queryFromName: boolean): Promise<boolean> {
+    /**
+     * Opens a topic; a bare ?topic= link has no query, so it takes the topic's name.
+     * `isCurrent` turns false once a newer link or the user owns the screen; a stale open writes nothing.
+     */
+    async function openTopic(id: string, queryFromName: boolean, isCurrent: () => boolean): Promise<boolean> {
         const topic = await getTopicById(id);
-        if (!topic) return false;
+        if (!topic || !isCurrent()) return false;
         if (queryFromName) query = topic.name;
         runSearch();
         await tick();
+        if (!isCurrent()) return false;
         topics?.showTopic(topic);
         return true;
     }
@@ -189,7 +203,7 @@
             pendingTopic = null;
             // The index can land long after mount; by then the user may have
             // typed or moved to another mode, and the link must not replace that
-            if (searchMode === 'topics' && query.trim() === pending.query) void openTopic(pending.id, !pending.query);
+            if (searchMode === 'topics' && query.trim() === pending.query) void openTopic(pending.id, !pending.query, linkRun.begin());
         });
     });
 
@@ -231,36 +245,41 @@
      * topic it names is open, or kept pending for the topical index.
      */
     async function applyLink(params: URLSearchParams) {
+        const isCurrent = linkRun.begin();
+        // A search typed just before must not fire over the restored one
+        if (debounceTimer) clearTimeout(debounceTimer);
         const link = parseSearchUrl(params);
         pendingTopic = null;
-        if (link.translations) {
-            // As with a saved search: only what is still installed
-            const installed = new Set(availableTranslations.map((t) => t.id));
-            const restorable = link.translations.filter((id) => installed.has(id));
-            if (restorable.length > 0) selectedTranslations = restorable;
-        } else {
-            // No translations in the address means the default selection
-            selectedTranslations = [...defaultTranslations];
-        }
+        // As with a saved search: only what is still installed. None of it
+        // installed, or none named, means the default selection.
+        const installed = new Set(availableTranslations.map((t) => t.id));
+        const restorable = (link.translations ?? []).filter((id) => installed.has(id));
+        selectedTranslations = restorable.length > 0 ? restorable : [...defaultTranslations];
         testamentFilter = link.testament;
         includeVariants = link.variants;
         searchMode = link.mode;
         query = link.query;
         if (link.topic) {
-            if (!(await openTopic(link.topic, !link.query))) pendingTopic = { id: link.topic, query: link.query };
+            const opened = await openTopic(link.topic, !link.query, isCurrent);
+            if (!isCurrent()) return;
+            if (!opened) pendingTopic = { id: link.topic, query: link.query };
         } else {
             runSearch();
         }
+        urlReady = true;
     }
 
     // A navigation to this route while it is on screen (the sidebar's Search
     // link, or Back and Forward between two searches) does not remount it.
     // The navigation that mounted it is ignored: onMount reads that one.
-    afterNavigate(({ to }) => {
-        if (!urlReady || to?.route.id !== '/search') return;
-        // The bare link keeps what is on screen; an address with a search is applied
+    let linksReady = false;
+    afterNavigate(({ to, type }) => {
+        if (!linksReady || to?.route.id !== '/search') return;
+        // An address with a search is applied. A bare one is the empty search
+        // when Back or Forward lands on it; the bare Search link keeps what is on screen.
         if (to.url.search) void applyLink(to.url.searchParams);
-        else writeAddress();
+        else if (type === 'popstate') void applyLink(new URLSearchParams());
+        else if (urlReady) writeAddress();
     });
 
     onMount(async () => {
@@ -275,6 +294,7 @@
 
         // A bare /search leaves alone whatever was typed while this loaded
         const restoring = page.url.search ? applyLink(page.url.searchParams) : undefined;
+        linksReady = true;
         translationsLoaded = true;
         await restoring;
         urlReady = true;
@@ -329,7 +349,7 @@
                                     ? 'Building index…'
                                     : failedIndexes.length > 0 ? 'Search index failed to build' : 'Loading…'}
                     bind:value={query}
-                    oninput={scheduleSearch}
+                    oninput={() => { linkRun.cancel(); scheduleSearch(); }}
                     id="search-input"
                 />
                 {#if query}
@@ -407,7 +427,7 @@
                     <input
                         type="checkbox"
                         bind:checked={includeVariants}
-                        onchange={() => { if (query.trim()) runSearch(); }}
+                        onchange={() => { linkRun.cancel(); if (query.trim()) runSearch(); }}
                     />
                     Match word variants (loved, loves, loveth…)
                 </label>

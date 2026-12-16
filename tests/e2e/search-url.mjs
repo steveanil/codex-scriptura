@@ -174,6 +174,33 @@ try {
     const filterSearch = await search(page);
     check('Filters: the address matches', filterSearch === '?q=love&mode=concordance&testament=NT&variants=1', filterSearch);
 
+    // ── Back to a bare /search ──
+    // A click on the Search link while the address is already a bare
+    // /search replaces that entry, so the bare entry is made by clearing.
+    await page.goto(`${BASE}/search`);
+    await page.click('#search-input');
+    await page.keyboard.type('mercy', { delay: 40 });
+    await page.waitForFunction(() => location.search.includes('q=mercy'), null, { timeout: 30000 });
+    await page.locator('a[href="/search"]:visible').first().click();
+    await page.waitForTimeout(1000);
+    await page.goBack();
+    await page.waitForFunction(() => document.querySelector('#search-input')?.value === 'mercy', null, { timeout: 10000 }).catch(() => {});
+    await page.click('[aria-label="Clear search"]');
+    await page.waitForFunction(() => location.search === '', null, { timeout: 10000 }).catch(() => {});
+    check('bare entry: clearing the earlier search leaves a bare address', await search(page) === '', await search(page));
+    await page.goForward();
+    await page.waitForFunction(() => document.querySelector('#search-input')?.value === 'mercy', null, { timeout: 10000 }).catch(() => {});
+    await page.goBack();
+    await page.waitForTimeout(1000);
+    const bareAddress = await page.evaluate(() => location.pathname + location.search);
+    check('Back to a bare /search: the input is empty', await inputValue(page) === '', await inputValue(page));
+    check('Back to a bare /search: the address is /search', bareAddress === '/search', bareAddress);
+    await page.goForward();
+    await page.waitForFunction(() => document.querySelector('#search-input')?.value === 'mercy', null, { timeout: 10000 }).catch(() => {});
+    const mercyAddress = await search(page);
+    check('Forward from a bare /search: the query is back', await inputValue(page) === 'mercy', await inputValue(page));
+    check('Forward from a bare /search: the address agrees', mercyAddress === '?q=mercy&mode=fulltext', mercyAddress);
+
     // ── Older link shapes ──
     await page.goto(`${BASE}/search?q=grace`);
     await page.locator('.lex-card').first().waitFor({ timeout: 60000 });

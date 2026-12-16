@@ -95,6 +95,11 @@ describe('legacy links', () => {
         expect(parse('/search')).toEqual({ ...base, translations: null });
     });
 
+    it('keeps the first of each repeated translation, in order', () => {
+        expect(parse('/search?q=x&translations=KJV,WEB,KJV,WEB,ASV').translations).toEqual(['KJV', 'WEB', 'ASV']);
+        expect(parse('/search?q=x&translations=KJV,KJV').translations).toEqual(['KJV']);
+    });
+
     it('ignores a testament it does not know', () => {
         expect(parse('/search?q=x&testament=all').testament).toBe('all');
         expect(parse('/search?q=x&testament=nt').testament).toBe('all');

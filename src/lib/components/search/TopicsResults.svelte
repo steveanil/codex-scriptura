@@ -7,6 +7,7 @@
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import DatasetGate from '$lib/components/DatasetGate.svelte';
     import SearchStatus from './SearchStatus.svelte';
+    import { LatestOnly } from '$lib/utils/latestOnly';
 
     /**
      * Topics mode (Nave's, issue #28): the topics matching a subject, and
@@ -35,28 +36,44 @@
         untrack(() => { void run(); });
     });
 
+    // A late search or topic lookup must not write over a newer one
+    const searches = new LatestOnly();
+    const opens = new LatestOnly();
+    $effect(() => () => {
+        searches.cancel();
+        opens.cancel();
+    });
+
     async function run() {
+        const isCurrent = searches.begin();
+        opens.cancel();
         selected = null;
         onTopicChange?.(null);
         if (!query.trim()) {
             results = [];
+            searching = false;
             return;
         }
         searching = true;
         try {
-            results = await searchTopics(query);
+            const found = await searchTopics(query);
+            if (isCurrent()) results = found;
         } finally {
-            searching = false;
+            if (isCurrent()) searching = false;
         }
     }
 
     async function open(id: string) {
-        selected = (await getTopicById(id)) ?? null;
+        const isCurrent = opens.begin();
+        const topic = (await getTopicById(id)) ?? null;
+        if (!isCurrent()) return;
+        selected = topic;
         onTopicChange?.(selected?.id ?? null);
     }
 
     /** Open a topic the route resolved itself (the ?topic= deep link). */
     export function showTopic(topic: Topic) {
+        opens.cancel();
         selected = topic;
         onTopicChange?.(topic.id);
     }
