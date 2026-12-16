@@ -105,8 +105,9 @@ function nameKeys(name: string): { whole: string; words: string[] } {
  * When it is longer than the selection it is tried first, as a whole name and
  * as a dictionary term.
  *
- * Returns null when neither has two letters: a verse number, punctuation or a
- * lone "I" or "O" is not worth opening anything for.
+ * Returns null when the selection itself has fewer than two letters, whatever
+ * the token: a verse number, punctuation, the dash of a joined name or a lone "I"
+ * or "O" is not worth opening anything for.
  */
 export async function resolveWord(
     word: string,
@@ -116,11 +117,11 @@ export async function resolveWord(
 ): Promise<WordLookupResult | null> {
     const exact = letters(word);
     const forms = [...new Set([exact, normalizeWord(word)])].filter(f => f.length >= 2);
+    if (forms.length === 0) return null;
     const tokenExact = token ? letters(token) : exact;
     const tokenForms = tokenExact === exact || !token
         ? []
         : [...new Set([tokenExact, normalizeWord(token)])].filter(f => f.length >= 2 && !forms.includes(f));
-    if (forms.length === 0 && tokenForms.length === 0) return null;
 
     if (enrichment) {
         // The text capitalises the proper-noun part of a longer name ("Spirit",
@@ -157,4 +158,39 @@ export async function resolveWord(
         if (entry) return { kind: 'dictionary', key: tokenForms.includes(term) ? tokenExact : exact, entry };
     }
     return { kind: 'none', key: exact };
+}
+
+/** The payload of a rail tab opened by a word lookup. */
+export type WordLookupPayload = { word: string; dictEntry?: DictionaryEntry; type: 'dictionary' | 'fallback' };
+
+export type WordLookupTab = {
+    id: string;
+    kind: 'lookup';
+    title: string;
+    qualifier: string;
+    payload: WordLookupPayload;
+};
+
+/**
+ * What a double-click on `word` (inside `token`) opens: an entity through
+ * `openEntity`, otherwise a lookup tab through `showTab`. Nothing at all when
+ * `resolveWord` finds the selection not worth looking up.
+ */
+export async function openWordLookup(
+    word: string,
+    token: string | undefined,
+    enrichment: ChapterEnrichment | null,
+    lookupDictionary: (term: string) => Promise<DictionaryEntry | undefined>,
+    openEntity: (kind: 'person' | 'place' | 'event', entity: Person | Place | BibleEvent) => unknown,
+    showTab: (tab: WordLookupTab) => unknown,
+): Promise<void> {
+    const found = await resolveWord(word, enrichment, lookupDictionary, token);
+    if (!found) return;
+    if (found.kind === 'person' || found.kind === 'place' || found.kind === 'event') {
+        openEntity(found.kind, found.entity);
+    } else if (found.kind === 'dictionary') {
+        showTab({ id: `lookup:${found.key}`, kind: 'lookup', title: word, qualifier: "Easton's", payload: { word, dictEntry: found.entry, type: 'dictionary' } });
+    } else {
+        showTab({ id: `lookup:${found.key}`, kind: 'lookup', title: word, qualifier: 'No entry', payload: { word, type: 'fallback' } });
+    }
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Person, Place, BibleEvent, DictionaryEntry } from '@codex-scriptura/core';
-import { normalizeWord, resolveWord, stems, tokenAround, type ChapterEnrichment } from './wordLookup';
+import { StudyRailState } from '$lib/stores/studyRail.svelte';
+import { normalizeWord, openWordLookup, resolveWord, stems, tokenAround, type ChapterEnrichment } from './wordLookup';
 
 const person = (name: string) => ({ id: `p-${name}`, name }) as Person;
 const place = (name: string) => ({ id: `l-${name}`, name }) as Place;
@@ -255,6 +256,20 @@ describe('resolveWord', () => {
             expect(await resolveWord('Beth', names, dictionary(['beth']), 'Beth\u2013el')).toEqual({ kind: 'place', entity: bethel });
         });
 
+        it('"el" in "Beth\u2013el" opens Bethel too', async () => {
+            const names = { persons: [], places: [ai, bethel], events: [] };
+            expect(await resolveWord('el', names, dictionary([]), 'Beth\u2013el')).toEqual({ kind: 'place', entity: bethel });
+        });
+
+        it('a selection with fewer than two letters opens nothing, whatever the token around it', async () => {
+            const names = { persons: [], places: [ai, bethel], events: [] };
+            const lookup = dictionary(['bethel', 'water', 'isaac']);
+            expect(await resolveWord('\u2013', names, lookup, 'Beth\u2013el')).toBeNull();
+            expect(await resolveWord(',', null, lookup, tokenAround('water,', 5, 6))).toBeNull();
+            expect(await resolveWord('I', { persons: [person('Isaac')], places: [], events: [] }, lookup, 'Isaac')).toBeNull();
+            expect(lookup).not.toHaveBeenCalled();
+        });
+
         it('"Kadesh" in "Kadesh\u2013barnea" opens it through the whole name, before a word of another name', async () => {
             const meribah = place('Meribah-kadesh');
             const barnea = place('Kadesh-barnea');
@@ -285,5 +300,76 @@ describe('resolveWord', () => {
             await resolveWord('sheba\u2019s', null, possessive, 'Beer\u2013sheba\u2019s');
             expect(possessive.mock.calls).toEqual([['beershebas'], ['beersheba'], ['shebas'], ['sheba']]);
         });
+    });
+});
+
+describe('openWordLookup', () => {
+    const bethel = place('Bethel (of Judah)');
+    const names: ChapterEnrichment = { persons: [], places: [bethel], events: [] };
+    const empty = () => vi.fn(async (_t: string): Promise<DictionaryEntry | undefined> => undefined);
+
+    async function open(word: string, token: string | undefined, enrichment: ChapterEnrichment | null, lookup = empty()) {
+        const openEntity = vi.fn();
+        const showTab = vi.fn();
+        await openWordLookup(word, token, enrichment, lookup, openEntity, showTab);
+        return { lookup, openEntity, showTab };
+    }
+
+    it('a comma selected after "water" asks nothing and opens nothing', async () => {
+        const token = tokenAround('water,', 5, 6);
+        expect(token).toBe('water,');
+        const { lookup, openEntity, showTab } = await open(',', token, null);
+        expect(lookup).not.toHaveBeenCalled();
+        expect(showTab).not.toHaveBeenCalled();
+        expect(openEntity).not.toHaveBeenCalled();
+    });
+
+    it('leaves a real Study Rail empty for the same comma', async () => {
+        const rail = new StudyRailState();
+        const lookup = empty();
+        await openWordLookup(',', tokenAround('water,', 5, 6), null, lookup, vi.fn(), (tab) => rail.show(tab));
+        expect(rail.tabs).toEqual([]);
+        expect(rail.open).toBe(false);
+        expect(lookup).not.toHaveBeenCalled();
+    });
+
+    it('the dash alone in "Beth\u2013el" opens nothing', async () => {
+        const { lookup, openEntity, showTab } = await open('\u2013', 'Beth\u2013el', names);
+        expect(lookup).not.toHaveBeenCalled();
+        expect(showTab).not.toHaveBeenCalled();
+        expect(openEntity).not.toHaveBeenCalled();
+    });
+
+    it('one letter inside a longer name opens nothing', async () => {
+        const isaac = person('Isaac');
+        const { lookup, openEntity, showTab } = await open('I', 'Isaac', { persons: [isaac], places: [], events: [] });
+        expect(lookup).not.toHaveBeenCalled();
+        expect(showTab).not.toHaveBeenCalled();
+        expect(openEntity).not.toHaveBeenCalled();
+    });
+
+    it('either half of "Beth\u2013el" opens Bethel', async () => {
+        for (const half of ['Beth', 'el']) {
+            const { openEntity, showTab } = await open(half, 'Beth\u2013el', names);
+            expect(openEntity.mock.calls).toEqual([['place', bethel]]);
+            expect(showTab).not.toHaveBeenCalled();
+        }
+    });
+
+    it('a dictionary hit shows an Easton\'s tab keyed by the term found', async () => {
+        const { showTab } = await open('Beth', 'Beth\u2013el', null, dictionary(['bethel']));
+        expect(showTab.mock.calls).toEqual([[{
+            id: 'lookup:bethel', kind: 'lookup', title: 'Beth', qualifier: "Easton's",
+            payload: { word: 'Beth', dictEntry: entry('bethel'), type: 'dictionary' },
+        }]]);
+    });
+
+    it('a miss still shows the "No entry" tab with a non-empty key', async () => {
+        const { showTab, openEntity } = await open('Zzzs,', 'Zzzs,', null);
+        expect(openEntity).not.toHaveBeenCalled();
+        expect(showTab.mock.calls).toEqual([[{
+            id: 'lookup:zzzs', kind: 'lookup', title: 'Zzzs,', qualifier: 'No entry',
+            payload: { word: 'Zzzs,', type: 'fallback' },
+        }]]);
     });
 });

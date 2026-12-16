@@ -23,7 +23,7 @@
     import { ui } from '$lib/stores/ui.svelte';
     import type { PaneState } from '$lib/stores/splitPanes.svelte';
     import type { PassageTarget } from '$lib/reader/navigation';
-    import { resolveWord, tokenAround } from '$lib/reader/wordLookup';
+    import { openWordLookup, tokenAround } from '$lib/reader/wordLookup';
     import { anchorAtTop, scrollTopForAnchor, type ScrollAnchor } from '$lib/reader/scrollAnchor';
     import ReaderEmptyState from '$lib/components/ReaderEmptyState.svelte';
     import SelectionToolbar from '$lib/components/SelectionToolbar.svelte';
@@ -485,15 +485,7 @@
 
     // ─── Word double-click lookup ───────────────────────────
     async function lookupWord(word: string, token?: string) {
-        const found = await resolveWord(word, enrichment, lookupDictionary, token);
-        if (!found) return;
-        if (found.kind === 'person' || found.kind === 'place' || found.kind === 'event') {
-            selectEntity(found.kind, found.entity);
-        } else if (found.kind === 'dictionary') {
-            rail.show<LookupPayload>({ id: `lookup:${found.key}`, kind: 'lookup', title: word, qualifier: "Easton's", payload: { word, dictEntry: found.entry, type: 'dictionary' } });
-        } else {
-            rail.show<LookupPayload>({ id: `lookup:${found.key}`, kind: 'lookup', title: word, qualifier: 'No entry', payload: { word, type: 'fallback' } });
-        }
+        await openWordLookup(word, token, enrichment, lookupDictionary, selectEntity, (tab) => rail.show<LookupPayload>(tab));
     }
 
     function handleWordDoubleClick(e: MouseEvent) {
