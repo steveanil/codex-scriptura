@@ -420,11 +420,15 @@
                             {#if entry.source}
                                 <a class="foot-link scan-link" href={sourceLocatorUrl(entry.source)} target="_blank" rel="noopener noreferrer">{pages(entry.source)}</a>
                             {/if}
-                            {#if otherSelected}
-                                <button class="foot-link foot-nav" onclick={() => go(otherSelected.id, true)}>{selected.includes(passageId ?? '') ? 'Also selected' : 'Selected'}: {nameOf(otherSelected)}</button>
-                            {/if}
-                            {#if next}
-                                <button class="foot-link foot-nav" onclick={() => go(next.id, true)}>Next: {nameOf(next)}{@render arrow('M9 18l6-6-6-6')}</button>
+                            {#if otherSelected || next}
+                                <div class="foot-navs">
+                                    {#if otherSelected}
+                                        <button class="foot-link foot-nav" onclick={() => go(otherSelected.id, true)}>{selected.includes(passageId ?? '') ? 'Also selected' : 'Selected'}: {nameOf(otherSelected)}</button>
+                                    {/if}
+                                    {#if next}
+                                        <button class="foot-link foot-nav" onclick={() => go(next.id, true)}>Next: {nameOf(next)}{@render arrow('M9 18l6-6-6-6')}</button>
+                                    {/if}
+                                </div>
                             {/if}
                         </footer>
                     </section>
@@ -534,7 +538,8 @@
         transition: color var(--transition-fast), background var(--transition-fast);
     }
     .foot-nav:hover { background: var(--color-bg-hover); }
-    .foot-nav:first-of-type { margin-left: auto; }
+    /* The passage buttons are one group at the right, so a button that wraps stays at the right too */
+    .foot-navs { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: var(--space-1) var(--space-4); }
 
     .passage-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-3) var(--space-4) var(--space-6); }
 
@@ -616,7 +621,8 @@
         .bar-btn, .passage-ref { min-width: 44px; min-height: 44px; }
         .go-there { min-height: 44px; }
         .lemma-less { display: flex; align-items: center; min-width: 44px; min-height: 44px; margin-top: 0; }
-        .passage-foot { align-items: stretch; gap: var(--space-1) var(--space-4); padding-top: 0; }
+        .passage-foot, .foot-navs { align-items: stretch; gap: var(--space-1) var(--space-4); }
+        .passage-foot { padding-top: 0; }
         .foot-link { display: flex; align-items: center; min-width: 44px; min-height: 44px; }
     }
 </style>
