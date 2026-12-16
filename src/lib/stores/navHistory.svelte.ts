@@ -62,19 +62,40 @@ function createNavHistoryStore() {
      * back action never consumes the stack and then lands on nothing.
      */
     function goBack(): NavEntry | undefined {
-        while (backStack.length >= 2) {
-            backStack = backStack.slice(0, -1);
-            const prevKey = backStack[backStack.length - 1];
-            const entry = entries.find(
-                (e) => entryKey(e.book, e.chapter) === prevKey
-            );
-            if (entry) {
-                persist();
-                return entry;
-            }
-        }
+        const back = findBack();
+        // Nothing to land on: the walk would have used up all but the current key
+        backStack = back ? backStack.slice(0, back.index + 1) : backStack.slice(-1);
         persist();
+        return back?.entry;
+    }
+
+    /** The entry goBack() would return, changing nothing. */
+    function peekBack(): NavEntry | undefined {
+        return findBack()?.entry;
+    }
+
+    /** The walk goBack() makes: the nearest earlier stack key whose chip still exists. */
+    function findBack(): { index: number; entry: NavEntry } | undefined {
+        for (let index = backStack.length - 2; index >= 0; index--) {
+            const entry = entries.find((e) => entryKey(e.book, e.chapter) === backStack[index]);
+            if (entry) return { index, entry };
+        }
         return undefined;
+    }
+
+    /**
+     * The browser's own Back or Forward moved the reader to this chapter
+     * without recording it. Bring the back stack in line so the reader's
+     * Back steps on from where the reader is: nothing to do when the stack
+     * already ends there, cut back to the chapter's last visit when it is
+     * in the stack, otherwise put it on top. The chips never change.
+     */
+    function alignTo(book: string, chapter: number) {
+        const key = entryKey(book, chapter);
+        if (backStack[backStack.length - 1] === key) return;
+        const at = backStack.lastIndexOf(key);
+        backStack = at >= 0 ? backStack.slice(0, at + 1) : [...backStack, key].slice(-20);
+        persist();
     }
 
     function clear() {
@@ -117,13 +138,13 @@ function createNavHistoryStore() {
         },
         get canGoBack() {
             // A back target must still exist in entries - stack keys whose
-            // entries were evicted don't count (mirrors goBack's skip logic).
-            return backStack
-                .slice(0, -1)
-                .some((k) => entries.some((e) => entryKey(e.book, e.chapter) === k));
+            // entries were evicted don't count (the same walk goBack makes).
+            return findBack() !== undefined;
         },
         visit,
         goBack,
+        peekBack,
+        alignTo,
         clear,
         load,
     };

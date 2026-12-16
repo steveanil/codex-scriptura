@@ -27,7 +27,7 @@
     import { ui } from '$lib/stores/ui.svelte';
     import { navHistory, type NavEntry } from '$lib/stores/navHistory.svelte';
     import { PaneState, type PaneLocation, persistSplitPanes, restoreSplitLayout } from '$lib/stores/splitPanes.svelte';
-    import { targetFromUrl, type NavigationIntent } from '$lib/reader/navigation';
+    import { modeForNavigation, targetFromUrl, type NavigationIntent } from '$lib/reader/navigation';
     import { notesForSelection, notesForAnchors } from '$lib/annotations/create';
     import { deleteWithUndo } from '$lib/annotations/remove.svelte';
     import { scratchPad } from '$lib/stores/scratchPad.svelte';
@@ -189,8 +189,13 @@
         return el ? el.scrollTop : 0;
     }
 
-    /** Record current location in the breadcrumb trail. */
+    /**
+     * Record current location in the breadcrumb trail. A passage still
+     * loading is not a visit; callers are unaffected, since the before hook
+     * runs before its move starts loading and the after calls once it lands.
+     */
     function visitCurrent() {
+        if (pane0.loading) return;
         navHistory.visit({
             book: pane0.book,
             chapter: pane0.chapter,
@@ -198,14 +203,16 @@
         });
     }
 
-    /** Breadcrumb click: records both ends like a move, but persists nothing. */
+    /** Breadcrumb click: records both ends like a move and brings the URL and saved location along. */
     async function jumpToHistoryEntry(entry: NavEntry) {
         if (entry.book === pane0.book && entry.chapter === pane0.chapter) return;
         visitCurrent();
         if (!(await pane0.goTo({ book: entry.book, chapter: entry.chapter }, { silent: true }))) return;
         // Record the destination as visited so backStack knows where we are
         visitCurrent();
+        persistSettings();
         requestAnimationFrame(() => {
+            if (!stillShows(0, pane0, entry.book, entry.chapter)) return;
             const scrollEl = leadScrollEl();
             if (scrollEl) scrollEl.scrollTop = entry.scrollTop;
             if (entry.verseId) flashLead(entry.verseId);
@@ -220,21 +227,28 @@
     let translationFellBack = false;
 
     function persistSettings() {
+        // A move that finishes after the reader is gone must not write onto the page now showing
+        if (destroyed) return;
         preferences.update({
             ...(translationFellBack ? {} : { activeTranslation: pane0.translation }),
             lastBook: pane0.book,
             lastChapter: pane0.chapter
         });
+        syncAddress();
+        persistSplitLayout();
+    }
 
-        // Update URL to reflect current reading location so user can refresh or share
+    /** Point the address at pane 0's chapter so a refresh or a shared link opens what is shown. */
+    function syncAddress() {
+        if (destroyed) return;
         const url = new URL(window.location.href);
         if (url.searchParams.get('book') !== pane0.book || url.searchParams.get('chapter') !== pane0.chapter.toString()) {
             url.searchParams.set('book', pane0.book);
             url.searchParams.set('chapter', pane0.chapter.toString());
+            // The anchor named a verse of the chapter the address had (issue #530)
+            if (url.hash.startsWith('#verse-')) url.hash = '';
             history.replaceState(history.state, '', url.toString());
         }
-
-        persistSplitLayout();
     }
 
     // ─── Split pane helpers ───────────────────────────────────
@@ -531,16 +545,35 @@
     }
 
     // ─── Navigation ───────────────────────────────────────────
-    // Every "go to this passage" comes through here. The panes' hooks do
-    // the bookkeeping: pane 0 records history and persists settings and
-    // the URL, an extra pane persists the split layout. Following the URL
-    // ('replace') and going back ('return') record nothing.
+    /** Whether the reader is still alive and the pane at `idx` is still `pane`, settled on this book and chapter. */
+    function stillShows(idx: number, pane: PaneState, book: string, chapter: number): boolean {
+        return !destroyed && paneAt(idx) === pane && !pane.loading && pane.book === book && pane.chapter === chapter;
+    }
+
+    // Every "go to this passage" comes through here. Every move of pane 0
+    // ends with the URL and the saved last location on the chapter shown;
+    // only moves the reader made ('open') go into the trail. The panes'
+    // hooks do that bookkeeping for an 'open' move (an extra pane persists
+    // the split layout). Going back ('return') and following the browser's
+    // own Back and Forward ('replace') move silently, add nothing to the
+    // trail, and persist here instead; the browser's move also brings the
+    // trail's back stack to where the pane is, so the reader's Back steps
+    // on from there. A move that did not land does none of this (except that
+    // a router-driven one whose read failed puts the address back on the
+    // chapter shown), and a scroll or flash waiting for the next frame is
+    // dropped when the pane has moved on or the reader is gone.
     async function navigate(intent: NavigationIntent) {
         if (intent.mode === 'return') {
-            const entry = navHistory.goBack();
+            // The step is taken off the trail only once the move lands, so a
+            // failed Back keeps it. Two Backs pressed while the first is still
+            // loading therefore go back one step: the second overtakes the first.
+            const entry = navHistory.peekBack();
             if (!entry) return;
             if (!(await pane0.goTo({ book: entry.book, chapter: entry.chapter }, { silent: true }))) return;
+            navHistory.goBack();
+            persistSettings();
             requestAnimationFrame(() => {
+                if (!stillShows(0, pane0, entry.book, entry.chapter)) return;
                 const scrollEl = leadScrollEl();
                 if (scrollEl) scrollEl.scrollTop = entry.scrollTop;
                 if (entry.verseId) flashLead(entry.verseId);
@@ -560,12 +593,25 @@
         const pane = idx === 0 ? pane0 : extraPanes[idx - 1];
         if (!pane) return;
         const silent = intent.mode === 'replace';
-        if (!(await pane.goTo(target, { silent }))) return;
+        if (!(await pane.goTo(target, { silent }))) {
+            // The router had already moved the address. loadError is set only
+            // for the current request, so an overtaken one writes nothing.
+            if (idx === 0 && pane0.loadError) syncAddress();
+            return;
+        }
+        if (silent && idx === 0) {
+            navHistory.alignTo(pane0.book, pane0.chapter);
+            persistSettings();
+        }
         const verse = target.verse;
         if (verse === undefined) return;
+        // Not when the pane fell back to another chapter: the verse belongs to the one asked for
+        const flash = () => {
+            if (stillShows(idx, pane, target.book, target.chapter)) paneRefAt(idx)?.flashVerse(verse);
+        };
         // A URL-driven move has always waited 100 ms before flashing
-        if (silent) setTimeout(() => paneRefAt(idx)?.flashVerse(verse), 100);
-        else requestAnimationFrame(() => paneRefAt(idx)?.flashVerse(verse));
+        if (silent) setTimeout(flash, 100);
+        else requestAnimationFrame(flash);
     }
 
     /** Annotation links (sidebar cards, verse previews) close the sidebar once the pane has moved. */
@@ -581,13 +627,16 @@
     // The mount init below reads the URL itself; afterNavigate also fires
     // for the navigation that mounted this component, and that early load
     // ran on the default translation before init switched to the
-    // persisted one (issue #400).
+    // persisted one (issue #400). After that, a link or goto (the command
+    // palette) to a reader URL is a move the reader made, so it goes into
+    // the trail; the browser's own Back and Forward only follow the URL.
     let initialised = false;
+    let destroyed = false;
 
-    afterNavigate(async ({ to }) => {
-        if (!to || !initialised) return;
+    afterNavigate(async ({ to, type }) => {
+        if (!to || !initialised || destroyed) return;
         const target = targetFromUrl(to.url, pane0);
-        if (target) await navigate({ target, mode: 'replace' });
+        if (target) await navigate({ target, mode: modeForNavigation(type) });
     });
 
     onMount(() => {
@@ -695,6 +744,7 @@
     });
 
     onDestroy(() => {
+        destroyed = true;
         if (scrollPersistTimer) clearTimeout(scrollPersistTimer);
         ui.splitRail = false;
         pane0.dispose();
