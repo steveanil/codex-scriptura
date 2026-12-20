@@ -82,7 +82,10 @@ await page.waitForSelector('.commentary-panel header.resource');
 await openAbout();
 const header = await page.locator('.commentary-panel header.resource').innerText();
 check('the header names the work, its compiler and edition', /Catena Aurea/.test(header) && /Thomas Aquinas/.test(header) && /Oxford, 1841-1845/.test(header), header.replace(/\s+/g, ' ').slice(0, 120));
-check('the header gives the licence and a source link', /Public domain/.test(header) && (await page.locator('.commentary-panel header.resource a[href*="archive.org/details/"]').count()) === 1);
+// With no passage on show it cannot say which volume one came from, so it links every source the manifest gives
+const sourceUrls = await page.evaluate(async () => (await (await fetch('/data/manifest.json')).json()).resources.find((r) => r.id === 'catena-aurea').provenance.map((p) => p.url));
+const sourceLinks = await page.locator('.commentary-panel header.resource a').evaluateAll((as) => as.map((a) => a.getAttribute('href')));
+check('the header gives the licence and, with no passage on show, a link to every source', /Public domain/.test(header) && sourceUrls.length > 1 && JSON.stringify(sourceLinks) === JSON.stringify(sourceUrls), `${sourceLinks.length} links, ${sourceUrls.length} sources`);
 await page.waitForFunction(() => /nothing on Genesis 1/.test(document.querySelector('.commentary-panel')?.textContent ?? ''), null, { timeout: 15000 }).catch(() => {});
 check('Genesis 1 shows the empty state, not an error', /This commentary has nothing on Genesis 1/.test(await page.locator('.commentary-panel').innerText()));
 
