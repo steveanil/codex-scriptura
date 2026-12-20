@@ -510,11 +510,20 @@ async function highlightThenErase(where, tb) {
 
 // ── Two panes at 1024: the left pane is too narrow for the rail beside its text, so the rail lies over it and the toolbar with it ──
 {
+    // Tabs an earlier block left in this pane's rail are closed first, so the rail opens empty
+    if (await pane0().locator('.study-rail').count() === 0) await pane0().locator('.pane-header .rail-toggle-btn').click();
+    await settle(300);
+    for (let k = 0; k < 6 && await pane0().locator('.study-rail').count(); k++) {
+        await pane0().locator('.study-rail .rail-header .rail-close').click();
+        await settle(300);
+    }
     await tapVerse(pane0(), 2);
     await pane0().locator('.pane-header .rail-toggle-btn').click();
     await pane0().locator('.study-rail').waitFor();
     await settle();
-    const yellow = pane0().locator('.selection-toolbar').getByRole('button', { name: 'Highlight Yellow', exact: true });
+    // Hidden under the rail it is out of the accessibility tree, so it is found by its markup
+    const yellow = pane0().locator('.selection-toolbar button[aria-label="Highlight Yellow"]');
+    check('overlay: the covered toolbar is out of the accessibility tree', await pane0().getByRole('toolbar').count() === 0 && await yellow.count() === 1);
     const under = await yellow.evaluate((el) => {
         const r = el.getBoundingClientRect();
         const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -534,20 +543,23 @@ async function highlightThenErase(where, tb) {
     const top = await pane0().locator('.reader-content').evaluate((e) => e.scrollTop);
     await pane0().locator('.pane-header .rail-toggle-btn').click();
     await pane0().locator('.study-rail .rail-empty-item', { hasText: 'Commentary' }).click();
-    await pane0().locator('.commentary-panel .follow-toggle').waitFor({ timeout: 20000 });
-    await pane0().locator('.commentary-panel .follow-toggle').click();
-    await settle(300);
-    const follow = await pane0().locator('.commentary-panel .follow-toggle').getAttribute('aria-pressed');
+    await pane0().locator('.commentary-panel').waitFor({ timeout: 20000 });
+    await settle(800);
+    // Follow comes with the commentary passage bar (#543); without it only the selection and the scroll are checked
+    const followBtn = pane0().locator('.commentary-panel .follow-toggle');
+    const hasFollow = await followBtn.count() > 0;
+    if (hasFollow) { await followBtn.click(); await settle(300); }
+    const follow = hasFollow ? await followBtn.getAttribute('aria-pressed') : null;
     await pane0().locator('.pane-header .rail-toggle-btn').click();
     await settle(300);
     await pane0().locator('.pane-header .rail-toggle-btn').click();
-    await pane0().locator('.commentary-panel .follow-toggle').waitFor({ timeout: 20000 });
-    const again = await pane0().locator('.commentary-panel .follow-toggle').getAttribute('aria-pressed');
+    await pane0().locator('.commentary-panel').waitFor({ timeout: 20000 });
+    await settle(800);
+    const again = hasFollow ? await followBtn.getAttribute('aria-pressed') : null;
     const sel = await pane0().locator('.verse[data-verse="2"].selected').count();
     const now = await pane0().locator('.reader-content').evaluate((e) => e.scrollTop);
-    check('overlay hidden and shown again: Follow, the selection and the scroll are as they were', again === follow && sel === 1 && Math.abs(now - top) < 2, `Follow ${follow} then ${again}, selected ${sel}, scrollTop ${top} then ${now}`);
-    await pane0().locator('.commentary-panel .follow-toggle').click();
-    await settle(200);
+    check(`overlay hidden and shown again: ${hasFollow ? 'Follow, ' : ''}the selection and the scroll are as they were`, again === follow && sel === 1 && Math.abs(now - top) < 2, `${hasFollow ? `Follow ${follow} then ${again}, ` : 'no Follow on this branch, '}selected ${sel}, scrollTop ${top} then ${now}`);
+    if (hasFollow) { await followBtn.click(); await settle(200); }
     await realClick(pane0().locator('.study-rail .rail-header button[aria-label^="Close"]').last());
     await settle(300);
     if (await pane0().locator('.study-rail').count()) await realClick(pane0().locator('.study-rail .rail-header button[aria-label="Close study rail"]'));
