@@ -253,6 +253,12 @@ async function closeExtra(index) {
     const panes = await page.locator('.pane-wrapper').count();
     await page.locator('.pane-extra .pane-close-btn').nth(index).click();
     await page.waitForFunction((n) => document.querySelectorAll('.pane-wrapper').length === n, panes - 1, { timeout: 5000 }).catch(() => {});
+    // The row is narrower for a moment after a pane goes; the checks below measure the layout it settles to
+    await page.waitForFunction(() => {
+        const row = document.querySelector('.panes-row');
+        const used = [...document.querySelectorAll('.pane-wrapper, .pane-divider')].reduce((sum, el) => sum + el.getBoundingClientRect().width, 0);
+        return !!row && Math.abs(used - row.clientWidth) <= 2;
+    }, null, { timeout: 5000 }).catch(() => {});
 }
 
 for (const run of [
