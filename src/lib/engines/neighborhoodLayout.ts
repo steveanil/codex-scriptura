@@ -101,6 +101,12 @@ export function nodeShape(node: GraphNode): 'circle' | 'diamond' {
  */
 export const DIAMOND_SCALE = 1.2;
 
+/** What a node is, in the legend's words, for its accessible name. */
+export function nodeKind(node: GraphNode): string {
+    if (node.type !== 'verse') return node.type;
+    return nodeFill(node) === VERSE_NT_COLOR ? 'NT verse' : 'OT verse';
+}
+
 /** A square stood on its corner, centred on (x, y). */
 export function diamondPath(x: number, y: number, r: number): string {
     const h = r * DIAMOND_SCALE;

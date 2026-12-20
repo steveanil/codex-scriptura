@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { layoutNeighborhood, bfsDepths, nodeFill, nodeShape, diamondPath, DIAMOND_SCALE, NEIGHBORHOOD_VIEW, VERSE_OT_COLOR, VERSE_NT_COLOR, PERSON_COLOR } from './neighborhoodLayout';
+import { layoutNeighborhood, bfsDepths, nodeFill, nodeShape, nodeKind, diamondPath, DIAMOND_SCALE, NEIGHBORHOOD_VIEW, VERSE_OT_COLOR, VERSE_NT_COLOR, PERSON_COLOR } from './neighborhoodLayout';
 import type { GraphNode, GraphEdge } from '@codex-scriptura/core';
 
 function verse(osis: string): GraphNode {
@@ -106,5 +106,15 @@ describe('nodeShape', () => {
     it('stands the diamond on its corner around the node centre', () => {
         const h = 10 * DIAMOND_SCALE;
         expect(diamondPath(100, 50, 10)).toBe(`M 100 ${50 - h} L ${100 + h} 50 L 100 ${50 + h} L ${100 - h} 50 Z`);
+    });
+});
+
+describe('nodeKind', () => {
+    it("gives the legend's word for each kind of node", () => {
+        expect(nodeKind(verse('Gen.7.11'))).toBe('OT verse');
+        expect(nodeKind(verse('John.1.1'))).toBe('NT verse');
+        expect(nodeKind(person('moses_1', 'Moses'))).toBe('person');
+        expect(nodeKind({ id: 'place:egypt_1', type: 'place', label: 'Egypt' })).toBe('place');
+        expect(nodeKind({ id: 'event:the_flood', type: 'event', label: 'The Flood' })).toBe('event');
     });
 });

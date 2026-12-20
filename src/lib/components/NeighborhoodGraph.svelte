@@ -4,6 +4,7 @@
     import {
         layoutNeighborhood,
         nodeShape,
+        nodeKind,
         diamondPath,
         NEIGHBORHOOD_VIEW,
         VERSE_OT_COLOR,
@@ -171,7 +172,7 @@
                         'stroke-width': p.node.id === selectedId ? 2.5 : p.depth === 0 ? 1.5 : 0,
                         role: 'button',
                         tabindex: 0,
-                        'aria-label': `Inspect ${p.node.label}`,
+                        'aria-label': `Inspect ${p.node.label}, ${nodeKind(p.node)}`,
                         onclick: () => handleNodeClick(p),
                         onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleNodeClick(p); } },
                     }}
