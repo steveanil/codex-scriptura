@@ -76,6 +76,14 @@ describe('Catena excerpt provenance (issue #85)', () => {
         expect(() => of({ questions: [{ ...q, excerpt: 'Or thus' }, { ...q, excerpt: '.' }] })).toThrow(/is in 4 excerpts/);
         expect(() => of({ questions: [{ ...q, entry: 'catena-gone' }] })).toThrow(/not an entry of the corpus/);
     });
+
+    it('refuses two open questions on one excerpt, in either order, since its record can carry one', () => {
+        const finding = { kind: 'source fidelity', status: 'open', item: 'scan', leaf: 15, entry: entry.id, question: 'Is a line missing here?', excerpt: 'Or thus', concerns: 'text' as const, finding: `${entry.id}#3` };
+        const citation = { kind: 'attribution', status: 'open', item: 'scan', leaf: 16, entry: entry.id, question: 'Whose margin note is this?', excerpt: 'Aug. Tr. i.', concerns: 'citation' as const };
+        for (const questions of [[finding, citation], [citation, finding]]) {
+            expect(() => of({ questions })).toThrow(`${entry.id} excerpt 3 has two open questions, and its record can carry one: leaf ${questions[0].leaf}, "${questions[0].question}" and leaf ${questions[1].leaf}, "${questions[1].question}"`);
+        }
+    });
 });
 
 describe('question records', () => {

@@ -43,9 +43,9 @@ export function excerptsHolding(content: string, text: string): number[] {
     return paragraphsOf(content).filter((p) => p.startsWith('**')).flatMap((p, i) => (unescape(p).includes(text) ? [i] : []));
 }
 
-/** The leaves an excerpt stands on: its own, through the one the next excerpt begins on. */
-export function excerptSpan(excerptLeaves: number[], i: number): [number, number] {
-    return [excerptLeaves[i], excerptLeaves[i + 1] ?? excerptLeaves[i]];
+/** The leaves an excerpt stands on: its own, through the one the next excerpt begins on, or for the last excerpt the entry's end leaf. */
+export function excerptSpan(excerptLeaves: number[], i: number, entryEnd?: number): [number, number] {
+    return [excerptLeaves[i], excerptLeaves[i + 1] ?? Math.max(excerptLeaves[i], entryEnd ?? excerptLeaves[i])];
 }
 
 /**
@@ -54,7 +54,7 @@ export function excerptSpan(excerptLeaves: number[], i: number): [number, number
  * warning only where this allows, and the gate defers the finding only
  * where this allows, so the two cannot settle on different excerpts.
  */
-export function findingQuestionProblem(q: QuestionRecord, entry: { id: string; content: string; item: string; excerptLeaves: number[] }): string | null {
+export function findingQuestionProblem(q: QuestionRecord, entry: { id: string; content: string; item: string; excerptLeaves: number[]; source?: { leafEnd: number } }): string | null {
     const named = /^([^#]+)#(\d+)$/.exec(q.finding ?? '');
     const at = `finding ${q.finding}: its open question`;
     if (!named) return `${at} does not name an entry and excerpt number`;
@@ -68,7 +68,7 @@ export function findingQuestionProblem(q: QuestionRecord, entry: { id: string; c
     const hits = excerptsHolding(entry.content, q.excerpt);
     if (hits.length !== 1) return `${at} quotes "${q.excerpt}", which is in ${hits.length} excerpts of ${id}`;
     if (hits[0] !== i) return `${at} quotes "${q.excerpt}", which is in excerpt ${hits[0] + 1} of ${id}, not excerpt ${n}`;
-    const [from, to] = excerptSpan(entry.excerptLeaves, i);
+    const [from, to] = excerptSpan(entry.excerptLeaves, i, entry.source?.leafEnd);
     if (q.leaf < from || q.leaf > to) return `${at} is recorded on leaf ${q.leaf}, but excerpt ${n} stands on leaves ${from}-${to}`;
     return null;
 }
@@ -97,7 +97,7 @@ export function excerptProvenance(entries: TracedEntry[], records: ProvenanceRec
         seenRange.set(range, occurrence);
         const { chapter, verse: verseStart } = verseRef(e.startRef), verseEnd = verseRef(e.endRef).verse;
         const keys = commentaryBlockKeys(e.content);
-        const paragraphs = e.content.split(/\n[ \t]*\n+/).filter((p) => p.trim() !== '');
+        const paragraphs = paragraphsOf(e.content);
         if (paragraphs.length !== keys.length) throw new Error(`[catena] ${e.id}: the content does not divide into the blocks its keys were made for`);
         const excerpts = paragraphs.map((text, at) => ({ text, key: keys[at] })).filter((p) => p.text.startsWith('**'));
         if (excerpts.length !== e.excerptLeaves.length) throw new Error(`[catena] ${e.id}: ${excerpts.length} excerpts in the content, ${e.excerptLeaves.length} traced to a leaf`);
@@ -108,6 +108,10 @@ export function excerptProvenance(entries: TracedEntry[], records: ProvenanceRec
             if (misplaced) throw new Error(`[catena] ${misplaced}`);
             const hits = excerptsHolding(e.content, q.excerpt!);
             if (hits.length !== 1) throw new Error(`[catena] the open question on leaf ${q.leaf} of ${q.item} names an excerpt of ${e.id} by "${q.excerpt}", which is in ${hits.length} excerpts`);
+            // An excerpt record carries one question, so a second one would silently replace the first and whatever it marks
+            const before = asked.get(hits[0]);
+            const words = (x: QuestionRecord) => `leaf ${x.leaf}, "${x.question.split(/\s+/).slice(0, 8).join(' ')}"`;
+            if (before) throw new Error(`[catena] ${e.id} excerpt ${hits[0] + 1} has two open questions, and its record can carry one: ${words(before)} and ${words(q)}`);
             asked.set(hits[0], q);
         }
         out.set(e.id, excerpts.map((x, i): CommentaryExcerptMeta => {
@@ -119,14 +123,14 @@ export function excerptProvenance(entries: TracedEntry[], records: ProvenanceRec
             // A question that stands for a gate finding asks whether words are missing: the reader is told, and given every page
             if (q?.finding) {
                 meta.text = 'possibly-incomplete';
-                const end = excerptSpan(e.excerptLeaves, i)[1];
+                const end = excerptSpan(e.excerptLeaves, i, e.source?.leafEnd)[1];
                 if (end > leaf) meta.leafEnd = end;
             }
             if (!cited) return meta;
             if (q && q.concerns !== 'text') return { ...meta, citation: 'unresolved' };
             // Checked by a correction made from the page image, or by a reading of the margin of every leaf it stands on
             const fix = corrected.get(`${e.item}|${chapter}|${verseStart}|${verseEnd}|${occurrence}|${i + 1}`);
-            const last = e.excerptLeaves[i + 1] ?? e.source?.leafEnd ?? leaf;
+            const last = excerptSpan(e.excerptLeaves, i, e.source?.leafEnd)[1];
             const read = Array.from({ length: Math.max(1, last - leaf + 1) }, (_, k) => margin.get(`${e.item}#${leaf + k}`));
             if (read.every((r) => r)) {
                 const all = read as { reviewed: string; reviewer: 'ai' | 'human' }[];

@@ -1,13 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { unresolved, staleDiscrepancies, completenessProblems, deferredOmissions, gateExceptionProblems } from './accept-catena-aurea.js';
+import { unresolved, staleDiscrepancies, completenessProblems, deferredOmissions, gateExceptionProblems, staleFindingQuestions } from './accept-catena-aurea.js';
 import { findingFingerprint } from './verify-catena-oracle.js';
 import { excerptProvenance, type QuestionRecord, type TracedEntry } from './catena-provenance.js';
 
 // An entry whose k-th excerpt reads "Excerpt k of the entry.", and the corpus the import builds from it with these questions
-const traced = (id: string, leaves: number[], startRef = 'Matt.15.32'): TracedEntry => ({ id, startRef, endRef: startRef, item: 'scan', excerptLeaves: leaves, source: { item: 'scan', leafStart: leaves[0], leafEnd: leaves[leaves.length - 1] }, content: ['> And Jesus called his disciples.', ...leaves.map((_, k) => `**Chrysostom.** Excerpt ${k + 1} of the entry.`)].join('\n\n') });
+const traced = (id: string, leaves: number[], startRef = 'Matt.15.32', leafEnd = leaves[leaves.length - 1]): TracedEntry => ({ id, startRef, endRef: startRef, item: 'scan', excerptLeaves: leaves, source: { item: 'scan', leafStart: leaves[0], leafEnd }, content: ['> And Jesus called his disciples.', ...leaves.map((_, k) => `**Chrysostom.** Excerpt ${k + 1} of the entry.`)].join('\n\n') });
 const build = (entries: TracedEntry[], questions: QuestionRecord[]) => {
     const meta = excerptProvenance(entries, { reviews: [], citationCorrections: [], questions });
-    return new Map(entries.map((e) => [e.id, { content: e.content, excerpts: meta.get(e.id) }]));
+    return new Map(entries.map((e) => [e.id, { content: e.content, source: e.source, excerpts: meta.get(e.id) }]));
 };
 const ask = (finding: string, leaf: number): QuestionRecord => ({ kind: 'source fidelity', status: 'open', item: 'scan', leaf, entry: finding.split('#')[0], question: `Is a line of ${finding} missing?`, excerpt: `Excerpt ${finding.split('#')[1]} of`, concerns: 'text', finding });
 
@@ -233,5 +233,28 @@ describe('a deferred omission and the excerpt the reader warns', () => {
         // An exception on the wrong scan or a leaf the excerpt does not stand on stops the gate
         expect(gate([good], [{ ...exception, item: 'other' }])).toContain('names other leaf 177');
         expect(gate([good], [{ ...exception, leaf: 178 }])).toContain('names scan leaf 178');
+    });
+});
+
+describe('the last excerpt of an entry', () => {
+    it('runs to the entry\'s end leaf, so an omission there on a held-out page is deferred and the reader links every page', () => {
+        // Excerpt 3 begins on leaf 201 and the entry ends on 202, which is held out
+        const C = traced('catena-matt-16-1-4', [200, 200, 201], 'Matt.16.1', 202);
+        const f = { id: `${C.id}#3`, kind: 'text', detail: 'd', item: 'scan' };
+        const exception = { finding: f.id, findingFingerprint: findingFingerprint(f), item: 'scan', leaf: 202, reason: 'r', approvedBy: 'maintainer', approved: '2026-11-15' };
+        const question = ask(f.id, 202);
+        const built = build([C], [question]);
+        expect(built.get(C.id)!.excerpts![2]).toMatchObject({ leaf: 201, leafEnd: 202, text: 'possibly-incomplete' });
+        expect(deferredOmissions([f], { [C.id]: { excerptLeaves: C.excerptLeaves } }, new Set(['scan#202']), [question], [exception], built)).toEqual([f]);
+    });
+});
+
+describe('an open question for a gate finding', () => {
+    it('is stale once its finding is no longer an open omission', () => {
+        const q = ask('catena-matt-15-32-38#2', 176);
+        const gone = ask('catena-matt-15-32-38#4', 177);
+        const plain = { ...ask('catena-matt-15-32-38#3', 177), finding: undefined };
+        expect(staleFindingQuestions([q, gone, { ...gone, status: 'answered' }, plain], [{ id: q.finding! }])).toEqual([gone]);
+        expect(staleFindingQuestions([q], [{ id: q.finding! }])).toEqual([]);
     });
 });
