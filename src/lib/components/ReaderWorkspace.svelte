@@ -699,7 +699,15 @@
                 history.replaceState(history.state, '', url.toString());
             }
 
+            const addressNamedPassage = targetFromUrl(bootUrl, pane0) !== null;
             await pane0.start({ book: startAt.book, chapter: startAt.chapter, translation: resolved.id ?? DEFAULT_TRANSLATION });
+            // A passage the address named is where the person is now reading,
+            // so it becomes the last location once it lands (issue #531). Only
+            // the location: the split layout has not been restored yet, and a
+            // start overtaken by a newer move leaves the save to that move.
+            if (addressNamedPassage && !destroyed && !pane0.loadError && !pane0.loading) {
+                preferences.update({ lastBook: pane0.book, lastChapter: pane0.chapter });
+            }
             await navHistory.load();
 
             // Restore the split layout from the previous session. A pane's

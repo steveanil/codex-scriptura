@@ -234,6 +234,17 @@ try {
     expectAt('mixed Back: browser Forward', s, 'Psalms 23', 'Ps 23');
     check('mixed Back: browser Forward adds no trail entry', JSON.stringify(s.trail) === JSON.stringify(['Gen 1', 'Gen 2', 'Ps 23']), s.trail.join(', '));
 
+    // ── #531: a passage opened from a link is saved as the last location ──
+    await freshAtGenesis1();
+    await next('Genesis 2');
+    expectAt('#531: next', await snapshot(), 'Genesis 2', 'Gen 2');
+    await page.goto(`${new URL(page.url()).origin}/read?book=Isa&chapter=40`);
+    await waitForHeading('Isaiah 40');
+    expectAt('#531: opened from a link', await snapshot(), 'Isaiah 40', 'Isa 40');
+    await page.goto(`${new URL(page.url()).origin}/read`);
+    await waitForHeading('Isaiah 40', 10000).catch(() => {});
+    expectAt('#531: a bare /read afterwards', await snapshot(), 'Isaiah 40', 'Isa 40');
+
     check('no page errors', pageErrors.length === 0, pageErrors.join(' | '));
 } catch (err) {
     aborted = true;
