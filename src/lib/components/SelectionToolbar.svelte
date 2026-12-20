@@ -483,10 +483,14 @@
         .between-groups {
             display: none;
         }
-        /* A column narrower than the five swatches: they wrap rather than spill past the border */
+        /* A column narrower than the five swatches: they wrap rather than spill past the border, and so does the count */
         .color-picker {
             flex-wrap: wrap;
             justify-content: center;
+        }
+        .selection-count {
+            white-space: normal;
+            text-align: center;
         }
     }
     @container selection-dock (width < 40.5rem) {
@@ -509,6 +513,10 @@
         .with-edit .color-picker {
             flex-wrap: wrap;
             justify-content: center;
+        }
+        .with-edit .selection-count {
+            white-space: normal;
+            text-align: center;
         }
     }
 

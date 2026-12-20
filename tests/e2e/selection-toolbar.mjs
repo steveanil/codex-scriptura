@@ -450,6 +450,34 @@ await tapVerse(pane1(), 3);
     await ensureSelected(pane0(), 2);
     await tb.getByRole('button', { name: 'Remove highlight', exact: true }).click();
     await settle(400);
+    // A two-digit count in the same column: the words wrap inside the border
+    await tapVerse(pane0(), 1);
+    // In a column this narrow a verse is many lines tall and the toolbar covers its lower part: take a point from its top lines
+    const p12 = await pane0().locator('.verse[data-verse="12"]').evaluate((el) => {
+        el.scrollIntoView({ block: 'start' });
+        const avoid = 'mark.entity, .dv, .verse-badges, .verse-num, .callout, button, a, sup';
+        for (const r of el.getClientRects()) {
+            for (let y = r.top + 8; y < r.bottom - 4; y += 10) {
+                for (let x = r.left + 4; x < r.right - 4; x += 6) {
+                    const hit = document.elementFromPoint(x, y);
+                    if (hit && hit.closest('.verse') === el && !hit.closest(avoid)) return { x, y };
+                }
+            }
+        }
+        return null;
+    });
+    if (!p12) throw new Error('no clickable point on verse 12');
+    await page.keyboard.down('Shift');
+    await page.mouse.click(p12.x, p12.y);
+    await page.keyboard.up('Shift');
+    await settle(300);
+    const count = tb.locator('.selection-count');
+    const words = (await count.textContent()).trim();
+    const cb = await box(count), tb12 = await box(tb);
+    const ch = await hitCentre(count);
+    const f12 = await fit(tb);
+    check('narrow split column, 12 verses: the count is inside the toolbar and takes its own hit test, and so does every control', words === `${(12).toLocaleString()} verses selected` && inside(cb, tb12) && ch.ok && f12.outside.length === 0 && f12.missed.length === 0, `"${words}" ${fmt(cb)} in toolbar ${fmt(tb12)}${ch.ok ? '' : `, its centre reaches ${ch.got}`}${f12.outside.length ? `, outside: ${f12.outside.join(', ')}` : ''}`);
+    await clearSelection();
     await pane0().locator('.pane-header .rail-toggle-btn').click();
     await page.waitForSelector('.study-rail', { state: 'detached', timeout: 5000 }).catch(() => {});
     await page.setViewportSize({ width: 1440, height: 900 });
