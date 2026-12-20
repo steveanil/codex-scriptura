@@ -193,6 +193,76 @@ try {
         await settle(500);
     }
 
+    // Across the threshold and back with the rail open: nothing is saved, and the rail is its saved width again where there is room
+    {
+        await setSoloWidth(360);
+        const before = await savedWidth();
+        const seen = [];
+        for (const w of [1024, 800, 1024, 800, 1440]) {
+            await page.setViewportSize({ width: w, height: 800 });
+            await settle(700);
+            const m = await measure(0);
+            seen.push(`${w}: ${Math.abs(m.rail.width - m.body.width) < 1 ? 'over the text' : `${r0(m.rail.width)}px beside it`}`);
+        }
+        const m = await measure(0);
+        check('window narrowed past the threshold and widened again: the saved width is unchanged and shown again', (await savedWidth()) === before && Math.abs(m.rail.width - before) < 1, `${seen.join(', ')}; saved ${await savedWidth()}`);
+        await clickClose(0);
+    }
+
+    // A drag in a pane that holds the rail under its saved width saves what was on screen
+    {
+        await setSoloWidth(360);
+        await clickClose(0);
+        await setPanes(2);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await settle();
+        await openRail(0);
+        await dragHandleTo(0, 60);
+        const shown = (await measure(0)).rail.width;
+        const stored = await savedWidth();
+        check('two panes at 1440: a drag hard left saves the width the rail showed', Math.abs(stored - shown) <= 1, `on screen ${shown}px, saved ${stored}`);
+        await clickClose(0);
+        await setPanes(1);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await settle();
+        await openRail(0);
+        const solo = (await measure(0)).rail.width;
+        check('then solo opens the rail at that saved width', Math.abs(solo - stored) <= 1, `solo ${solo}px, saved ${stored}`);
+        await clickClose(0);
+    }
+
+    // The covered text is out of the tab order while the rail lies over it
+    {
+        await setSoloWidth(360);
+        await clickClose(0);
+        await setPanes(2);
+        await page.setViewportSize({ width: 1024, height: 800 });
+        await settle();
+        await pane(0).locator('.reader-content').evaluate((e) => { e.scrollTop = 600; });
+        await settle(300);
+        const top = await pane(0).locator('.reader-content').evaluate((e) => e.scrollTop);
+        await openRail(0);
+        await pane(0).locator('.pane-header .rail-toggle-btn').focus();
+        const covered = [];
+        for (let k = 0; k < 30; k++) {
+            await page.keyboard.press('Tab');
+            const bad = await page.evaluate(() => {
+                const e = document.activeElement;
+                if (!e || e === document.body) return null;
+                const r = e.getBoundingClientRect();
+                const x = r.left + Math.min(r.width / 2, 4), y = r.top + Math.min(r.height / 2, 4);
+                const hit = document.elementFromPoint(x, y);
+                return hit && !e.contains(hit) && hit.closest('.study-rail') && !e.closest('.study-rail') ? (e.getAttribute('aria-label') || e.className || e.tagName) : null;
+            });
+            if (bad) covered.push(bad);
+        }
+        check('overlay: thirty Tab presses from the rail toggle land on nothing the rail covers', covered.length === 0, covered.slice(0, 4).join(', '));
+        const c = await clickClose(0);
+        const after = await pane(0).locator('.reader-content').evaluate((e) => e.scrollTop);
+        check('overlay closed: the text is where it was scrolled to', c.closed && Math.abs(after - top) < 2, `scrollTop ${top} then ${after}`);
+        await setPanes(1);
+    }
+
     // Dragging the handle to the window's left edge stops at the bound
     {
         await setSoloWidth(360);

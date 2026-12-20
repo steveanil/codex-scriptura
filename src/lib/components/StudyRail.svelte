@@ -71,11 +71,15 @@
         e.preventDefault();
         resizing = true;
         const startX = e.clientX;
-        // From the width on screen, which the pane may hold under the saved one
-        const startWidth = (e.currentTarget as HTMLElement).parentElement?.getBoundingClientRect().width ?? width;
+        // From the width on screen, which the pane may hold under the saved one,
+        // and never past the pane's bound, so what is saved is what was seen
+        const aside = (e.currentTarget as HTMLElement).parentElement;
+        const startWidth = aside?.getBoundingClientRect().width ?? width;
+        const bound = aside ? parseFloat(getComputedStyle(aside).maxWidth) : NaN;
         function onMove(ev: PointerEvent) {
             // The handle is on the rail's left edge: dragging left grows it
-            onResize(clampRailWidth(startWidth + (startX - ev.clientX)));
+            const next = clampRailWidth(startWidth + (startX - ev.clientX));
+            onResize(Number.isFinite(bound) ? Math.min(next, Math.floor(bound)) : next);
         }
         function onUp() {
             resizing = false;
@@ -257,6 +261,7 @@
         /* The pane keeps this much for the text, padding included: 320px
            at the default size, the narrowest phone the app supports */
         --rail-min-column: 20rem;
+        max-width: 60vw;
         max-width: calc(100cqi - var(--rail-min-column));
         overflow: hidden;
         background: var(--color-bg-elevated);
@@ -518,6 +523,9 @@
             border-left: none;
         }
         .rail-resize-handle { display: none; }
+        /* The covered text and its selection toolbar leave the tab order and
+           the accessibility tree; visibility keeps their layout and scroll */
+        :global(.reader-body:has(> .study-rail) > .reader-column) { visibility: hidden; }
     }
 
     /* The sheet handle and scrim exist only on phones */
@@ -558,6 +566,8 @@
             height: calc(100dvh - var(--mobile-nav-height) - 48px);
         }
         .rail-resize-handle { display: none; }
+        /* The sheet leaves the text above it in view */
+        :global(.reader-body:has(> .study-rail) > .reader-column) { visibility: visible; }
         .sheet-handle {
             display: flex;
             align-items: center;
