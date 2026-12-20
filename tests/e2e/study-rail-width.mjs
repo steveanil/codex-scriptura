@@ -1,0 +1,197 @@
+/**
+ * The Study Rail is bounded by its own pane, not by the window. Beside the
+ * text it leaves the pane a reading column of at least 23rem (about 40
+ * characters of Scripture and the column's padding). A pane too narrow for
+ * that and the rail's 320px minimum gets the rail laid over its text, inside
+ * the pane, with its close button reachable. The saved width never changes
+ * unless the reader drags the handle.
+ *
+ * Run with `pnpm test:e2e:rail-width`. Needs system Chrome (CHROME_PATH to
+ * override) and seeded app data. Desktop sizes only; the phone sheet is
+ * covered by the commentary suites.
+ */
+import { BASE, ensureServer, launch, makeChecker, openReader } from './harness.mjs';
+
+const server = await ensureServer();
+const { check, finish } = makeChecker();
+const ctx = await launch();
+const page = await ctx.newPage();
+const pageErrors = [];
+page.on('pageerror', (e) => pageErrors.push(String(e)));
+
+const settle = (ms = 400) => page.waitForTimeout(ms);
+const pane = (i) => page.locator('.pane-wrapper').nth(i);
+const RAIL_MIN = 320;
+
+const savedWidth = () => page.evaluate(async () => {
+    const db = await new Promise((res, rej) => { const r = indexedDB.open('codex-scriptura'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    try {
+        const rec = await new Promise((res) => { const r = db.transaction('settings').objectStore('settings').get('default'); r.onsuccess = () => res(r.result); r.onerror = () => res(undefined); });
+        return rec?.studyRailWidth ?? 360;
+    } finally { db.close(); }
+});
+
+/** Pane, body, rail and text boxes for pane i, and the minimum column in px at the current root size. */
+const measure = (i) => page.evaluate((i) => {
+    const pw = document.querySelectorAll('.pane-wrapper')[i];
+    const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return { pane: box(pw), body: box(pw.querySelector('.reader-body')), rail: box(pw.querySelector('.study-rail')), text: box(pw.querySelector('.reader-content')), minColumn: 23 * rem };
+}, i);
+
+const inside = (a, b) => a.left >= b.left - 0.5 && a.right <= b.right + 0.5 && a.top >= b.top - 0.5 && a.bottom <= b.bottom + 0.5;
+const r0 = (n) => Math.round(n);
+
+async function openRail(i) {
+    const solo = await page.locator('.pane-extra').count() === 0;
+    const toggle = solo ? page.locator('#study-rail-toggle') : pane(i).locator('.pane-header .rail-toggle-btn');
+    if (await pane(i).locator('.study-rail').count() === 0) await toggle.click();
+    await pane(i).locator('.study-rail').waitFor({ timeout: 5000 });
+    await settle(200);
+}
+
+/** A real click at the centre of pane i's rail close button, after a hit test there. */
+async function clickClose(i) {
+    const btn = pane(i).locator('.study-rail .rail-header button[aria-label^="Close"]').last();
+    const p = await btn.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        return { x, y, ok: !!hit && el.contains(hit), got: hit ? `${hit.tagName.toLowerCase()}.${[...hit.classList].join('.')}` : 'nothing' };
+    });
+    if (p.ok) await page.mouse.click(p.x, p.y);
+    await settle(300);
+    return { ...p, closed: await pane(i).locator('.study-rail').count() === 0 };
+}
+
+/** Drag the rail's handle from 2px inside its left edge to x. */
+async function dragHandleTo(i, x) {
+    const r = (await measure(i)).rail;
+    const y = r.top + r.height / 2;
+    await page.mouse.move(r.left + 2, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 10 });
+    await page.mouse.up();
+    await settle(1500);
+}
+
+async function setSoloWidth(target) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await settle();
+    await openRail(0);
+    for (let k = 0; k < 2; k++) {
+        const r = (await measure(0)).rail;
+        if (Math.abs(r.width - target) < 1) break;
+        await dragHandleTo(0, r.left + 2 - (target - r.width));
+    }
+    return (await measure(0)).rail.width;
+}
+
+/** Every check for pane i with its rail open, then a click on its close button. */
+async function checkPane(where, i) {
+    const m = await measure(i);
+    const wide = m.body.width >= RAIL_MIN + m.minColumn;
+    const at = `${where}, pane ${i + 1} (${r0(m.body.width)}px)`;
+    check(`${at}: the rail lies inside its pane`, inside(m.rail, m.pane), `rail ${r0(m.rail.left)}..${r0(m.rail.right)}, pane ${r0(m.pane.left)}..${r0(m.pane.right)}`);
+    if (wide) {
+        const column = m.rail.left - m.text.left;
+        check(`${at}: the text keeps at least the ${r0(m.minColumn)}px column beside the rail`, column >= m.minColumn - 0.5 && m.rail.width >= RAIL_MIN - 0.5, `column ${r0(column)}px, rail ${r0(m.rail.width)}px`);
+    } else {
+        check(`${at}: too narrow for both, the rail covers the pane's body edge to edge`, Math.abs(m.rail.left - m.body.left) < 1 && Math.abs(m.rail.width - m.body.width) < 1, `rail ${r0(m.rail.left)}+${r0(m.rail.width)}, body ${r0(m.body.left)}+${r0(m.body.width)}`);
+    }
+    const c = await clickClose(i);
+    check(`${at}: a click at the close button's centre closes the rail`, c.ok && c.closed, c.ok ? '' : `the centre reaches ${c.got}`);
+    if (!wide && c.closed) {
+        const after = await measure(i);
+        check(`${at}: closed, the text is back at the full width of the pane`, Math.abs(after.text.width - after.body.width) < 1, `text ${r0(after.text.width)}, body ${r0(after.body.width)}`);
+    }
+}
+
+async function setPanes(n) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await settle();
+    while (await page.locator('.pane-wrapper').count() > n) {
+        await page.keyboard.press('Control+\\');
+        await settle(600);
+    }
+    while (await page.locator('.pane-wrapper').count() < n) {
+        await page.click('#split-pane-btn');
+        await page.waitForFunction((k) => document.querySelectorAll('.pane-wrapper .reader-content').length >= k, (await page.locator('.pane-wrapper').count()) + 1, { timeout: 30000 });
+    }
+    await page.waitForFunction((k) => document.querySelectorAll('.pane-wrapper .verse[data-verse="1"]').length === k, n, { timeout: 60000 }).catch(async (e) => {
+        const shown = await page.evaluate(() => [...document.querySelectorAll('.pane-wrapper')].map((pw) => pw.querySelector('.verse')?.getAttribute('data-osis') ?? pw.querySelector('.reader-empty, .reader-loading')?.className ?? 'nothing'));
+        throw new Error(`${n} panes did not all show a passage: ${shown.join(', ')} (${e.message.split('\n')[0]})`);
+    });
+}
+
+let original = 360;
+try {
+    await openReader(page);
+    await page.goto(`${BASE}/read?book=Matt&chapter=1`);
+    await page.waitForSelector('.verse[data-verse="2"]', { timeout: 60000 });
+    original = await savedWidth();
+
+    for (const railWidth of [320, 360, 520]) {
+        await setPanes(1);
+        const got = await setSoloWidth(railWidth);
+        check(`the rail is dragged to ${railWidth}px at 1440`, Math.abs(got - railWidth) < 1, `${got}px`);
+        await clickClose(0);
+
+        for (const w of [1024, 1280, 1440]) {
+            await page.setViewportSize({ width: w, height: 800 });
+            await settle();
+            await openRail(0);
+            await checkPane(`${w} solo, rail ${railWidth}`, 0);
+        }
+
+        for (const n of [2, 3]) {
+            await setPanes(n);
+            for (const w of [1024, 1100, 1280, 1440]) {
+                await page.setViewportSize({ width: w, height: 800 });
+                await settle();
+                for (const each of [false, true]) {
+                    const panes = each ? [...Array(n).keys()] : [0];
+                    for (const i of panes) await openRail(i);
+                    for (const i of panes) await checkPane(`${w}, ${n} panes, rail ${railWidth}${each ? ' in each' : ''}`, i);
+                }
+            }
+        }
+        await setPanes(1);
+        check(`rail ${railWidth}: the narrow splits left the saved width as it was`, (await savedWidth()) === railWidth, `${await savedWidth()}`);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await settle();
+        await openRail(0);
+        const back = (await measure(0)).rail.width;
+        check(`rail ${railWidth}: back at 1440 solo the rail is ${railWidth}px again`, Math.abs(back - railWidth) < 1, `${back}px`);
+        await clickClose(0);
+    }
+
+    // Dragging the handle to the window's left edge stops at the bound
+    {
+        await setSoloWidth(360);
+        await page.setViewportSize({ width: 1024, height: 800 });
+        await settle();
+        await dragHandleTo(0, 1);
+        const m = await measure(0);
+        const bound = m.body.width - m.minColumn;
+        check('1024 solo: a drag to the far left stops where the text keeps its column', Math.abs(m.rail.width - Math.min(520, bound)) < 1 && m.rail.left - m.text.left >= m.minColumn - 0.5, `rail ${r0(m.rail.width)}px, bound ${r0(bound)}px, column ${r0(m.rail.left - m.text.left)}px`);
+        check('1024 solo: the rail is still inside its pane', inside(m.rail, m.pane));
+    }
+} catch (e) {
+    console.error(e);
+    check('suite ran to the end', false, String(e).split('\n')[0]);
+} finally {
+    // Leave the profile as it was found: one pane, the rail at its old width, closed
+    try {
+        await setPanes(1);
+        await setSoloWidth(original);
+        if (await pane(0).locator('.study-rail').count()) await clickClose(0);
+        check(`cleanup: one pane, the saved width back at ${original}px`, (await savedWidth()) === original, `${await savedWidth()}`);
+    } catch (e) {
+        check('cleanup ran', false, String(e).split('\n')[0]);
+    }
+    check('no page errors', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
+    await ctx.close();
+    if (server) process.kill(-server.pid);
+    finish();
+}

@@ -800,6 +800,8 @@
         overflow: hidden;
         /* The rail overlays this box on phones */
         position: relative;
+        /* The Study Rail sizes itself against this box, its pane */
+        container: reader-body / inline-size;
     }
 
     /* ─── Scripture Content ─────────────────────────── */

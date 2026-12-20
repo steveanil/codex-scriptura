@@ -71,7 +71,8 @@
         e.preventDefault();
         resizing = true;
         const startX = e.clientX;
-        const startWidth = width;
+        // From the width on screen, which the pane may hold under the saved one
+        const startWidth = (e.currentTarget as HTMLElement).parentElement?.getBoundingClientRect().width ?? width;
         function onMove(ev: PointerEvent) {
             // The handle is on the rail's left edge: dragging left grows it
             onResize(clampRailWidth(startWidth + (startX - ev.clientX)));
@@ -253,7 +254,9 @@
         display: flex;
         flex-direction: column;
         min-height: 0;
-        max-width: 60vw;
+        /* The pane keeps 23rem for the text: 20rem, about 40 characters of
+           Scripture at the default size, and the column's padding */
+        max-width: calc(100cqi - 23rem);
         overflow: hidden;
         background: var(--color-bg-elevated);
         border-left: 1px solid var(--color-border);
@@ -498,6 +501,22 @@
     }
     .rail-empty-item.static {
         cursor: default;
+    }
+
+    /* A pane too narrow for that text column beside the rail's 320px
+       minimum gets the rail laid over its text, edge to edge, rather than a
+       sliver of text. The saved width is untouched. The query repeats the
+       numbers above because a custom property cannot be used in it. */
+    @container reader-body (width < calc(320px + 23rem)) {
+        .study-rail {
+            position: absolute;
+            inset: 0;
+            width: auto !important;
+            max-width: none;
+            z-index: 25;
+            border-left: none;
+        }
+        .rail-resize-handle { display: none; }
     }
 
     /* The sheet handle and scrim exist only on phones */
