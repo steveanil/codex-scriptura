@@ -116,6 +116,11 @@ describe('nodeKind', () => {
         expect(one.map((n) => nodeKind(n).label)).toEqual(['OT verse', 'NT verse', 'Person', 'Place', 'Event']);
     });
 
+    it('names a node of a type the legend does not list by its own type, never as an OT verse', () => {
+        const book = { id: 'book:Gen', type: 'book', label: 'Genesis' } as GraphNode;
+        expect(nodeKind(book).label).toBe('book');
+    });
+
     it('names exactly the kinds the legend lists, with their colours and shapes', () => {
         expect(new Set(one.map((n) => nodeKind(n).label))).toEqual(new Set(NODE_KINDS.map((k) => k.label)));
         for (const n of one) {

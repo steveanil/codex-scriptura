@@ -109,12 +109,12 @@ export const NODE_KINDS = [
     { id: 'place', label: 'Place', color: PLACE_COLOR, shape: 'diamond' },
     { id: 'event', label: 'Event', color: EVENT_COLOR, shape: 'diamond' },
 ] as const;
-export type NodeKind = (typeof NODE_KINDS)[number];
+export type NodeKind = { id: string; label: string; color: string; shape: 'circle' | 'diamond' };
 
-/** Which of NODE_KINDS a node is. */
+/** Which of NODE_KINDS a node is; a type the legend does not list is named by its own type word. */
 export function nodeKind(node: GraphNode): NodeKind {
     const id = node.type !== 'verse' ? node.type : nodeFill(node) === VERSE_NT_COLOR ? 'nt' : 'ot';
-    return NODE_KINDS.find((k) => k.id === id) ?? NODE_KINDS[0];
+    return NODE_KINDS.find((k) => k.id === id) ?? { id, label: node.type, color: nodeFill(node), shape: nodeShape(node) };
 }
 
 /** A square stood on its corner, centred on (x, y). */
