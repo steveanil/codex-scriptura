@@ -3,6 +3,8 @@
     import Button from '$lib/components/ui/Button.svelte';
     import {
         layoutNeighborhood,
+        nodeShape,
+        diamondPath,
         NEIGHBORHOOD_VIEW,
         VERSE_OT_COLOR,
         VERSE_NT_COLOR,
@@ -161,19 +163,23 @@
 
                 {#each layout.nodes as p (p.node.id)}
                     {@const dimmed = selectedId !== seed && selectedId !== p.node.id && !selectedNeighbors.has(p.node.id)}
-                    <circle
-                        class="node"
-                        cx={p.x} cy={p.y} r={p.r}
-                        fill={p.fill}
-                        opacity={dimmed ? 0.22 : 1}
-                        stroke={p.node.id === selectedId ? 'var(--color-text-primary)' : p.depth === 0 ? 'color-mix(in srgb, var(--color-text-primary) 55%, transparent)' : 'transparent'}
-                        stroke-width={p.node.id === selectedId ? 2.5 : p.depth === 0 ? 1.5 : 0}
-                        role="button"
-                        tabindex="0"
-                        aria-label="Inspect {p.node.label}"
-                        onclick={() => handleNodeClick(p)}
-                        onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleNodeClick(p); } }}
-                    />
+                    {@const nodeProps = {
+                        class: 'node',
+                        fill: p.fill,
+                        opacity: dimmed ? 0.22 : 1,
+                        stroke: p.node.id === selectedId ? 'var(--color-text-primary)' : p.depth === 0 ? 'color-mix(in srgb, var(--color-text-primary) 55%, transparent)' : 'transparent',
+                        'stroke-width': p.node.id === selectedId ? 2.5 : p.depth === 0 ? 1.5 : 0,
+                        role: 'button',
+                        tabindex: 0,
+                        'aria-label': `Inspect ${p.node.label}`,
+                        onclick: () => handleNodeClick(p),
+                        onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleNodeClick(p); } },
+                    }}
+                    {#if nodeShape(p.node) === 'circle'}
+                        <circle cx={p.x} cy={p.y} r={p.r} {...nodeProps} />
+                    {:else}
+                        <path d={diamondPath(p.x, p.y, p.r)} stroke-linejoin="round" {...nodeProps} />
+                    {/if}
                     {#if p.showLabel}
                         <text
                             class="node-label"
@@ -191,9 +197,9 @@
         <div class="legend">
             <span class="legend-item"><span class="dot" style="background:{VERSE_OT_COLOR}"></span>OT verse</span>
             <span class="legend-item"><span class="dot" style="background:{VERSE_NT_COLOR}"></span>NT verse</span>
-            <span class="legend-item"><span class="dot" style="background:{PERSON_COLOR}"></span>Person</span>
-            <span class="legend-item"><span class="dot" style="background:{PLACE_COLOR}"></span>Place</span>
-            <span class="legend-item"><span class="dot" style="background:{EVENT_COLOR}"></span>Event</span>
+            <span class="legend-item"><span class="dot diamond" style="background:{PERSON_COLOR}"></span>Person</span>
+            <span class="legend-item"><span class="dot diamond" style="background:{PLACE_COLOR}"></span>Place</span>
+            <span class="legend-item"><span class="dot diamond" style="background:{EVENT_COLOR}"></span>Event</span>
             <span class="legend-note">· dashed = mentioned in</span>
         </div>
     </div>
@@ -385,6 +391,14 @@
         width: 9px;
         height: 9px;
         border-radius: 50%;
+    }
+    /* Matches the graph's DIAMOND_SCALE: a 7.6px square turned 45deg spans 1.2 times the 9px dot. */
+    .legend .dot.diamond {
+        width: 7.6px;
+        height: 7.6px;
+        margin: 0 0.7px;
+        border-radius: 1px;
+        transform: rotate(45deg);
     }
     .legend-note {
         color: var(--color-text-muted);
