@@ -211,6 +211,10 @@ describe('word-aligned search (issue #27)', () => {
                 verse('Rom.5.5', 'the love of God', [[0, 8, 'G3588 G26'], [12, 15, 'G2316']]),
                 verse('Matt.10.2', 'the twelve apostles', [[0, 10, 'G3588 G1427 G1177'], [11, 19, 'G652']]),
                 // The KJV's own shape for John 1:1: article and noun on one span
+                // A possessive split over two spans, as the ASV aligns John 13:14
+                verse('John.13.14', 'wash one another’s feet', [[0, 4, 'G3538'], [9, 16, 'G3588'], [17, 18, 'G2962'], [19, 23, 'G4228']]),
+                // A mixed span over the comma alone
+                verse('Gal.5.22', 'love, joy', [[4, 5, 'G3588 G26']]),
                 verse('John.1.14', 'And the Word was made flesh', [[0, 3, 'G2532'], [4, 12, 'G3588 G3056'], [13, 21, 'G1096'], [22, 27, 'G4561']]),
             ]);
         });
@@ -285,6 +289,18 @@ describe('word-aligned search (issue #27)', () => {
         it('keeps the article out of a phrase whose words do not render it', async () => {
             const r = await search(['John.1.14'], 'Word was');
             expect(credits(r)).toEqual({ G3056: 1, G1096: 1 });
+        });
+
+        it('credits a word split over a rider-only span and a content span to the content number only', async () => {
+            const r = await search(['John.13.14'], 'another’s');
+            expect(credits(r)).toEqual({ G2962: 1 });
+            expect([r.totalHits, r.sharedHits]).toEqual([1, 0]);
+        });
+
+        it('sends a phrase whose only covering span touches it at a comma to the unaligned group', async () => {
+            const r = await search(['Gal.5.22'], 'love, joy');
+            expect(credits(r)).toEqual({ null: 1 });
+            expect([r.totalHits, r.totalVerses, r.sharedHits]).toEqual([1, 1, 0]);
         });
 
         it('group sums exceed totalHits by the extra credits of the shared occurrences', async () => {

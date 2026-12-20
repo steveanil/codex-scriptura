@@ -99,8 +99,9 @@ const WORD = /[\p{L}\p{N}]+(?:['’ʼ][\p{L}\p{N}]+)*/gu;
 /**
  * The IDs one occurrence (matched text starting at `start`) is credited to.
  * Each covering span is judged on the words of the occurrence inside it: a
- * span of riders only keeps them all; otherwise a rider counts when one of
- * those words renders it, and the span's other IDs count when one of those
+ * span of riders only keeps them all when one of those words is covered by
+ * rider-only spans alone; otherwise a rider counts when one of those words
+ * renders it, and the span's other IDs count when one of those
  * words is not a rendering of a rider on the span. Span order is kept.
  */
 function creditedIds(text: string, start: number, covering: AlignedSpan[]): string[] {
@@ -109,13 +110,17 @@ function creditedIds(text: string, start: number, covering: AlignedSpan[]): stri
         end: start + (w.index ?? 0) + w[0].length,
         word: w[0].toLowerCase(),
     }));
+    const overlaps = (w: { start: number; end: number }, s: AlignedSpan) => w.start < s.end && w.end > s.start;
+    const ridersOnly = (s: AlignedSpan) => s.strongs.every(sid => RIDER_RENDERINGS.has(sid));
     const ids = new Set<string>();
     for (const span of covering) {
-        if (span.strongs.every(sid => RIDER_RENDERINGS.has(sid))) {
-            for (const sid of span.strongs) ids.add(sid);
+        if (ridersOnly(span)) {
+            // Only for a word nothing else covers: "another’s" split as "another" (G3588) + "s" (G2962) is not the article
+            const alone = words.some(w => overlaps(w, span) && covering.every(s => !overlaps(w, s) || ridersOnly(s)));
+            if (alone) for (const sid of span.strongs) ids.add(sid);
             continue;
         }
-        const inSpan = words.filter(w => w.start < span.end && w.end > span.start).map(w => w.word);
+        const inSpan = words.filter(w => overlaps(w, span)).map(w => w.word);
         const renders = (sid: string) => inSpan.some(w => RIDER_RENDERINGS.get(sid)?.has(w));
         const riders = span.strongs.filter(sid => RIDER_RENDERINGS.has(sid));
         const content = inSpan.some(w => !riders.some(sid => RIDER_RENDERINGS.get(sid)?.has(w)));
