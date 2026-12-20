@@ -165,9 +165,12 @@ export function deferredOmissions<T extends { id: string; kind: string; detail: 
     return open.filter((f) => {
         if (!excepted.has(`${f.id}:${findingFingerprint(f)}`)) return false;
         const [entry, n] = f.id.split('#');
-        const leaves = index[entry]?.excerptLeaves ?? [];
-        const i = Math.min(Number(n) - 1, leaves.length - 1);
-        if (i < 0 || !asked.has(f.id)) return false;
+        const leaves = index[entry]?.excerptLeaves;
+        // An exception must name an excerpt the entry has: a number past its end would test some other excerpt's pages
+        if (!leaves) throw new Error(`[accept:catena] the gate exception for ${f.id} names ${entry}, which is not in the review index`);
+        const i = Number(n) - 1;
+        if (!Number.isInteger(i) || i < 0 || i >= leaves.length) throw new Error(`[accept:catena] the gate exception for ${f.id} names excerpt ${n} of ${entry}, which has ${leaves.length} excerpts`);
+        if (!asked.has(f.id)) return false;
         const last = leaves[i + 1] ?? leaves[i];
         for (let leaf = leaves[i]; leaf <= last; leaf++) if (held.has(`${f.item}#${leaf}`)) return true;
         return false;

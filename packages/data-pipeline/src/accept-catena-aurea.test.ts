@@ -99,3 +99,16 @@ describe('suspected omissions', () => {
         expect(deferredOmissions(open, index, new Set(['scan#177', 'scan#178']), [question, { status: 'open', finding: open[1].id }], [exception])).toEqual([open[0]]);
     });
 });
+
+describe('gate exceptions', () => {
+    it('refuse an excerpt number the entry does not have, naming the finding', async () => {
+        const { deferredOmissions } = await import('./accept-catena-aurea.js');
+        const index = { 'catena-matt-15-32-38': { excerptLeaves: [176, 176, 177, 177, 178, 178] } };
+        const held = new Set(['scan#177']);
+        const exceptionFor = (f: { id: string; kind: string; detail: string }) => ({ finding: f.id, findingFingerprint: findingFingerprint(f), item: 'scan', leaf: 177, reason: 'r', approvedBy: 'maintainer', approved: '2026-11-15' });
+        for (const id of ['catena-matt-15-32-38#9', 'catena-matt-15-32-38#0', 'catena-matt-15-32-38#oracle2', 'catena-matt-99-1#1']) {
+            const f = { id, kind: 'text', detail: 'd', item: 'scan' };
+            expect(() => deferredOmissions([f], index, held, [{ status: 'open', finding: id }], [exceptionFor(f)])).toThrow(id);
+        }
+    });
+});

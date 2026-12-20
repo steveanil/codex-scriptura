@@ -151,3 +151,25 @@ describe('difference shapes', () => {
         expect(shapes('a w x y z b', 'a b')).toEqual(['run-only-in-ours']);
     });
 });
+
+describe('findings on a verse range the edition prints as two blocks', () => {
+    it('name the entry each excerpt was read in, and its leaf', async () => {
+        const fs = await import('node:fs');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const { verify } = await import('./verify-catena-oracle.js');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catena-oracle-'));
+        fs.writeFileSync(path.join(dir, 'CAMatthew.htm'), `<span style="color:green">Gospel of Matthew, Chapter 1</span><p><span style="color:red">1. The book</span><hr><p><span style="color:blue">Aug</span>.: The first excerpt has these words.<p><span style="color:blue">Remig</span>.: The second excerpt has its own words.<p><span style="color:blue">Bede</span>.: The third excerpt speaks of the generation of Christ.`);
+        const entries = [
+            { id: 'catena-matt-1-1', startRef: 'Matt.1.1', endRef: 'Matt.1.1', content: '> The book\n\n**Augustine.** The first excerpt has these words.', source: { item: 'scan', leafStart: 10, leafEnd: 11 } },
+            { id: 'catena-matt-1-1_2', startRef: 'Matt.1.1', endRef: 'Matt.1.1', content: '> The book\n\n**Remigius.** The second excerpt has its own words.\n\n**Bede.** The third excerpt tells of the generation of Christ.', source: { item: 'scan', leafStart: 12, leafEnd: 13 } },
+        ];
+        const review = { 'catena-matt-1-1': { item: 'scan', excerptLeaves: [10] }, 'catena-matt-1-1_2': { item: 'scan', excerptLeaves: [12, 13] } };
+        try {
+            const { findings } = verify(entries, dir, review);
+            expect(findings.map((f) => ({ id: f.id, kind: f.kind, item: f.item, leaf: f.leaf }))).toEqual([{ id: 'catena-matt-1-1_2#2', kind: 'text', item: 'scan', leaf: 13 }]);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
