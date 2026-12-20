@@ -430,30 +430,9 @@ await tapVerse(pane1(), 3);
     check("split: the right toolbar's Clear empties only the right pane's selection", h.ok && await pane1().locator('.verse.selected').count() === 0 && await pane0().locator('.verse[data-verse="2"].selected').count() === 1, h.ok ? '' : `click reached ${h.got}`);
 }
 
-// ── A split at 1024 with the rail open in the left pane leaves its column about 126px: the swatches wrap inside the toolbar ──
-{
-    await clearSelection();
-    await page.setViewportSize({ width: 1024, height: 768 });
-    await settle();
-    await pane0().locator('.pane-header .rail-toggle-btn').click();
-    await page.waitForSelector('.study-rail');
-    await setRailWidth(360);
-    await tapVerse(pane0(), 2);
-    const tb = pane0().locator('.selection-toolbar');
-    const f = await fit(tb);
-    const col = await box(pane0().locator('.reader-column'));
-    const t = await box(tb);
-    check('narrow split column: every control is inside the toolbar and the column, and its centre reaches it', f.outside.length === 0 && f.missed.length === 0 && inside(t, col), `column ${Math.round(col.width)}px, toolbar ${fmt(t)}${f.outside.length ? `, outside: ${f.outside.join(', ')}` : ''}${f.missed.length ? `, missed: ${f.missed.join(', ')}` : ''}`);
-    const h = await realClick(tb.getByRole('button', { name: 'Highlight Yellow', exact: true }));
-    await settle(400);
-    check('narrow split column: a click on the first swatch highlights and clears the selection', h.ok && await pane0().locator('.verse.selected').count() === 0, h.ok ? '' : `click reached ${h.got}`);
-    await ensureSelected(pane0(), 2);
-    await tb.getByRole('button', { name: 'Remove highlight', exact: true }).click();
-    await settle(400);
-    // A two-digit count in the same column: the words wrap inside the border
-    await tapVerse(pane0(), 1);
-    // In a column this narrow a verse is many lines tall and the toolbar covers its lower part: take a point from its top lines
-    const p12 = await pane0().locator('.verse[data-verse="12"]').evaluate((el) => {
+// A point on verse n's own text from its top lines down: in a narrow column a verse is many lines tall and the toolbar covers its lower part
+async function tapVerseTop(scope, n, shift = false) {
+    const p = await scope.locator(`.verse[data-verse="${n}"]`).evaluate((el) => {
         el.scrollIntoView({ block: 'start' });
         const avoid = 'mark.entity, .dv, .verse-badges, .verse-num, .callout, button, a, sup';
         for (const r of el.getClientRects()) {
@@ -466,20 +445,114 @@ await tapVerse(pane1(), 3);
         }
         return null;
     });
-    if (!p12) throw new Error('no clickable point on verse 12');
-    await page.keyboard.down('Shift');
-    await page.mouse.click(p12.x, p12.y);
-    await page.keyboard.up('Shift');
+    if (!p) throw new Error(`no clickable point on verse ${n}`);
+    if (shift) await page.keyboard.down('Shift');
+    await page.mouse.click(p.x, p.y);
+    if (shift) await page.keyboard.up('Shift');
     await settle(300);
+}
+
+// Every control and the count inside the toolbar, each reaching its own hit test, and the toolbar inside the column
+async function narrowFit(where, words) {
+    const tb = pane0().locator('.selection-toolbar');
+    const f = await fit(tb);
     const count = tb.locator('.selection-count');
-    const words = (await count.textContent()).trim();
-    const cb = await box(count), tb12 = await box(tb);
+    const cb = await box(count), t = await box(tb), col = await box(pane0().locator('.reader-column'));
     const ch = await hitCentre(count);
-    const f12 = await fit(tb);
-    check('narrow split column, 12 verses: the count is inside the toolbar and takes its own hit test, and so does every control', words === `${(12).toLocaleString()} verses selected` && inside(cb, tb12) && ch.ok && f12.outside.length === 0 && f12.missed.length === 0, `"${words}" ${fmt(cb)} in toolbar ${fmt(tb12)}${ch.ok ? '' : `, its centre reaches ${ch.got}`}${f12.outside.length ? `, outside: ${f12.outside.join(', ')}` : ''}`);
+    const read = (await count.textContent()).trim();
+    check(`${where}: the count and every control are inside the toolbar, each takes its own hit test, and the toolbar is inside the column`, read === words && inside(cb, t) && ch.ok && f.outside.length === 0 && f.missed.length === 0 && inside(t, col), `column ${Math.round(col.width)}px, "${read}" ${fmt(cb)} in toolbar ${fmt(t)}${ch.ok ? '' : `, count reaches ${ch.got}`}${f.outside.length ? `, outside: ${f.outside.join(', ')}` : ''}${f.missed.length ? `, missed: ${f.missed.join(', ')}` : ''}`);
+    return tb;
+}
+
+async function highlightThenErase(where, tb) {
+    const h = await realClick(tb.getByRole('button', { name: 'Highlight Yellow', exact: true }));
+    await settle(400);
+    check(`${where}: a click on Yellow highlights and clears the selection`, h.ok && await pane0().locator('.verse.selected').count() === 0, h.ok ? '' : `click reached ${h.got}`);
+    await ensureSelected(pane0(), 2);
+    await pane0().locator('.selection-toolbar').getByRole('button', { name: 'Remove highlight', exact: true }).click();
+    await settle(400);
+}
+
+// ── The narrowest column a real layout gives: three panes, which keep 280px each however narrow the window ──
+{
     await clearSelection();
+    await page.click('#split-pane-btn');
+    await page.waitForFunction(() => document.querySelectorAll('.pane-wrapper .verse[data-verse="2"]').length === 3, null, { timeout: 30000 });
+    await page.setViewportSize({ width: 769, height: 768 });
+    await settle();
+    await tapVerse(pane0(), 2);
+    const tb = await narrowFit('three panes at 769', `${(1).toLocaleString()} verse selected`);
+    check('three panes at 769: the toolbar shows icons in two rows', await tb.evaluate((el) => getComputedStyle(el).flexDirection) === 'column');
+    await highlightThenErase('three panes at 769', tb);
+    await clearSelection();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await settle();
+    await page.locator('.pane-wrapper').nth(2).locator('.pane-close-btn').click();
+    await page.waitForFunction(() => document.querySelectorAll('.pane-wrapper').length === 2, null, { timeout: 10000 });
+}
+
+// ── The narrowest container mode: no real layout reaches it at the default text size since the rail is bounded by its pane, so the column is held at 126px ──
+{
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await settle();
+    await page.addStyleTag({ content: '.pane-wrapper:first-child .reader-column { flex: none !important; width: 126px !important; }' });
+    await settle();
+    await tapVerse(pane0(), 2);
+    let tb = await narrowFit('a 126px column', `${(1).toLocaleString()} verse selected`);
+    await highlightThenErase('a 126px column', tb);
+    await tapVerseTop(pane0(), 1);
+    await tapVerseTop(pane0(), 12, true);
+    tb = await narrowFit('a 126px column, 12 verses', `${(12).toLocaleString()} verses selected`);
+    await clearSelection();
+    await page.evaluate(() => document.querySelectorAll('style').forEach((st) => { if (st.textContent.includes('width: 126px !important')) st.remove(); }));
+    await settle();
+}
+
+// ── Two panes at 1024: the left pane is too narrow for the rail beside its text, so the rail lies over it and the toolbar with it ──
+{
+    await tapVerse(pane0(), 2);
     await pane0().locator('.pane-header .rail-toggle-btn').click();
-    await page.waitForSelector('.study-rail', { state: 'detached', timeout: 5000 }).catch(() => {});
+    await pane0().locator('.study-rail').waitFor();
+    await settle();
+    const yellow = pane0().locator('.selection-toolbar').getByRole('button', { name: 'Highlight Yellow', exact: true });
+    const under = await yellow.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return { rail: !!hit?.closest('.study-rail'), got: hit ? hit.className : 'nothing' };
+    });
+    check('overlay: the toolbar is under the rail (the hit test at Yellow reaches the rail)', under.rail, `reached ${under.got}`);
+    const close = pane0().locator('.study-rail .rail-header button[aria-label="Close study rail"]');
+    const c = await realClick(close);
+    await settle(400);
+    check('overlay: a click on the rail close button closes it and the selection is still there', c.ok && await pane0().locator('.study-rail').count() === 0 && await pane0().locator('.verse[data-verse="2"].selected').count() === 1, c.ok ? '' : `click reached ${c.got}`);
+    await highlightThenErase('overlay closed', pane0().locator('.selection-toolbar'));
+
+    // The commentary's Follow, the selection and the scroll survive the overlay going and coming back
+    await pane0().locator('.reader-content').evaluate((e) => { e.scrollTop = 400; });
+    await settle(300);
+    await ensureSelected(pane0(), 2);
+    const top = await pane0().locator('.reader-content').evaluate((e) => e.scrollTop);
+    await pane0().locator('.pane-header .rail-toggle-btn').click();
+    await pane0().locator('.study-rail .rail-empty-item', { hasText: 'Commentary' }).click();
+    await pane0().locator('.commentary-panel .follow-toggle').waitFor({ timeout: 20000 });
+    await pane0().locator('.commentary-panel .follow-toggle').click();
+    await settle(300);
+    const follow = await pane0().locator('.commentary-panel .follow-toggle').getAttribute('aria-pressed');
+    await pane0().locator('.pane-header .rail-toggle-btn').click();
+    await settle(300);
+    await pane0().locator('.pane-header .rail-toggle-btn').click();
+    await pane0().locator('.commentary-panel .follow-toggle').waitFor({ timeout: 20000 });
+    const again = await pane0().locator('.commentary-panel .follow-toggle').getAttribute('aria-pressed');
+    const sel = await pane0().locator('.verse[data-verse="2"].selected').count();
+    const now = await pane0().locator('.reader-content').evaluate((e) => e.scrollTop);
+    check('overlay hidden and shown again: Follow, the selection and the scroll are as they were', again === follow && sel === 1 && Math.abs(now - top) < 2, `Follow ${follow} then ${again}, selected ${sel}, scrollTop ${top} then ${now}`);
+    await pane0().locator('.commentary-panel .follow-toggle').click();
+    await settle(200);
+    await realClick(pane0().locator('.study-rail .rail-header button[aria-label^="Close"]').last());
+    await settle(300);
+    if (await pane0().locator('.study-rail').count()) await realClick(pane0().locator('.study-rail .rail-header button[aria-label="Close study rail"]'));
+    await settle(300);
+    await clearSelection();
     await page.setViewportSize({ width: 1440, height: 900 });
     await settle();
 }
