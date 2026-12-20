@@ -51,16 +51,52 @@ export async function launch() {
 }
 
 /**
- * Open Genesis 1 in a solo reader on KJV. The persistent profile restores
+ * Open Genesis 1 in a solo reader on KJV, with KJV saved as the reader's
+ * translation, or throw saying why not. The persistent profile restores
  * whatever a previous run left behind (a crashed suite never reaches its
  * own cleanup): a split in kv.splitPanes, whose solo header controls are
- * hidden while it is up (issue #261), or another translation: WEB or ASV
- * where suites assume KJV, or one without Genesis (OEB), which renders the
- * empty state instead of verses (issue #400). A switch to KJV is waited
- * out until it is saved, so a navigation straight afterwards still opens
- * KJV (issue #481).
+ * hidden while it is up (issue #261), another translation, one without
+ * Genesis (OEB, issue #400), a profile where KJV was removed, or a saved
+ * translation that is no longer installed, which the reader stands in for
+ * with KJV without saving KJV (issue #401). The preference is checked
+ * because it is written 500 ms after a switch and not on unload, and a
+ * navigation that overtakes it opens the old translation (issue #481).
  */
 export async function openReader(page) {
+    await showGenesis(page);
+    let offered = await readerTranslations(page);
+    if (!offered.installed.includes('KJV')) {
+        // Not ensureTranslationInstalled: that reopens the reader through this function
+        await installTranslation(page, 'KJV');
+        await showGenesis(page);
+        offered = await readerTranslations(page);
+        if (!offered.installed.includes('KJV')) {
+            throw new Error(`openReader: KJV was installed but the reader offers only ${offered.installed.join(', ') || 'nothing'}`);
+        }
+    }
+    // Nothing saved is a profile that never chose: it opens on KJV, the default
+    const opensOther = (saved) => !!saved && saved !== 'KJV';
+    if (offered.shown !== 'KJV') {
+        await page.selectOption('#translation-picker', 'KJV');
+    } else if (opensOther(await storedTranslation(page)) && offered.installed.length > 1) {
+        // The reader shows KJV as a stand-in and keeps the saved choice. Only a
+        // change in the picker saves one, so step to another translation and back.
+        const other = offered.installed.find((id) => id !== 'KJV');
+        await page.selectOption('#translation-picker', other);
+        await page.waitForSelector(`.verse[data-verse="1"][data-translation="${other}"], .reader-empty`, { timeout: 30000 });
+        await page.selectOption('#translation-picker', 'KJV');
+    }
+    await page.waitForSelector('.verse[data-verse="1"][data-translation="KJV"]', { timeout: 30000 }).catch(() => {
+        throw new Error('openReader: Genesis 1 did not show in KJV within 30 s');
+    });
+    const deadline = Date.now() + 5000;
+    for (let saved; opensOther(saved = await storedTranslation(page)); await page.waitForTimeout(100)) {
+        if (Date.now() > deadline) throw new Error(`openReader: the reader shows KJV but its saved translation is still ${saved} after 5 s`);
+    }
+}
+
+/** Load Genesis 1 and clear what a previous run may have left open: the What's New modal and a split. */
+async function showGenesis(page) {
     await page.goto(`${BASE}/read?book=Gen&chapter=1`);
     await page.waitForSelector('.reader-content', { timeout: 200000 });
     await page.waitForSelector('.verse[data-verse="1"], .reader-empty', { timeout: 60000 });
@@ -75,23 +111,30 @@ export async function openReader(page) {
         await page.waitForSelector('.pane-extra', { state: 'detached', timeout: 10000 });
     }
     await page.waitForSelector('#book-selector-toggle', { timeout: 10000 });
-    // With a single translation installed the picker is a badge, and that one is KJV
-    const picker = page.locator('#translation-picker');
-    if (await picker.count() > 0 && (await picker.inputValue()) !== 'KJV') {
-        await page.selectOption('#translation-picker', 'KJV');
-        await page.waitForSelector('.verse[data-verse="1"][data-translation="KJV"]', { timeout: 30000 });
-        // The preference is written 500 ms after the switch and not on unload
-        await waitForAsync(page, () => new Promise((resolve) => {
-            const req = indexedDB.open('codex-scriptura');
-            req.onsuccess = () => {
-                const db = req.result;
-                const get = db.transaction('settings').objectStore('settings').get('default');
-                get.onsuccess = () => { resolve(get.result?.activeTranslation === 'KJV'); db.close(); };
-                get.onerror = () => { resolve(false); db.close(); };
-            };
-            req.onerror = () => resolve(false);
-        }), { timeout: 5000, what: 'the stored preference to read KJV' });
-    }
+}
+
+/** The translation the solo reader shows and those it offers. With one installed the picker is a badge. */
+function readerTranslations(page) {
+    return page.evaluate(() => {
+        const picker = document.querySelector('#translation-picker');
+        if (picker) return { shown: picker.value, installed: [...picker.options].map((o) => o.value) };
+        const badge = document.querySelector('.reader-nav-right .translation-badge')?.textContent?.trim() || null;
+        return { shown: badge, installed: badge ? [badge] : [] };
+    });
+}
+
+/** The reader's saved translation (settings.activeTranslation), or undefined. */
+function storedTranslation(page) {
+    return page.evaluate(() => new Promise((resolve) => {
+        const req = indexedDB.open('codex-scriptura');
+        req.onsuccess = () => {
+            const db = req.result;
+            const get = db.transaction('settings').objectStore('settings').get('default');
+            get.onsuccess = () => { resolve(get.result?.activeTranslation); db.close(); };
+            get.onerror = () => { resolve(undefined); db.close(); };
+        };
+        req.onerror = () => resolve(undefined);
+    }));
 }
 
 /**
@@ -101,6 +144,12 @@ export async function openReader(page) {
  * Download button and then reopens the reader.
  */
 export async function ensureTranslationInstalled(page, id) {
+    await installTranslation(page, id);
+    await openReader(page);
+}
+
+/** Download a translation in the Translation Manager unless it is installed. Leaves the page on Settings. */
+async function installTranslation(page, id) {
     await page.goto(`${BASE}/settings#library`);
     const row = page.locator('.translation-row', { hasText: `${id} - ` });
     await row.waitFor({ timeout: 60000 });
@@ -120,7 +169,6 @@ export async function ensureTranslationInstalled(page, id) {
             }),
         ]);
     }
-    await openReader(page);
 }
 
 /**
@@ -141,18 +189,31 @@ export async function waitForAsync(page, check, { timeout = 10000, interval = 10
 /** Tiny check collector: `check(name, ok, detail)`, then `finish()` exits 0/1. */
 export function makeChecker() {
     const results = [];
+    let reported = false;
+    // A suite that stops without finish() or abort(), by a stray return or an exit of its own, has not checked everything
+    process.on('exit', (code) => {
+        if (reported || code !== 0) return;
+        console.log(`\nABORTED: the suite ended without reaching finish() (after ${results.length} checks)`);
+        process.exitCode = 1;
+    });
     return {
         check(name, ok, detail = '') {
             results.push({ name, ok });
             console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  [' + detail + ']' : ''}`);
         },
         finish() {
+            reported = true;
             const fails = results.filter((r) => !r.ok).length;
+            if (results.length === 0) {
+                console.log('\nABORTED: no checks ran');
+                process.exit(1);
+            }
             console.log(`\n${results.length - fails}/${results.length} checks passed${fails ? ' - FAILURES ABOVE' : ' - ALL PASS'}`);
             process.exit(fails ? 1 : 0);
         },
         /** Stop a suite that cannot go on. It has not checked everything, so it fails whatever passed so far. */
         abort(reason) {
+            reported = true;
             const fails = results.filter((r) => !r.ok).length;
             console.log(`\n${results.length - fails}/${results.length} checks passed before the suite stopped`);
             console.log(`ABORTED: ${reason} (after ${results.length} checks)`);
