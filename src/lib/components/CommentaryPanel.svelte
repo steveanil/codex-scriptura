@@ -1,11 +1,11 @@
 <script lang="ts">
     import { tick, untrack } from 'svelte';
-    import { bookDisplayName, commentaryLemma, parseCommentaryMarkdown, parseOsisId, sourceLocatorUrl, type CommentaryEntry, type ResourceDescriptor } from '@codex-scriptura/core';
+    import { bookDisplayName, commentaryLemma, parseCommentaryMarkdown, sourceLocatorUrl, type CommentaryEntry, type ResourceDescriptor } from '@codex-scriptura/core';
     import { getCommentaryForChapter, getInstalledCommentaries } from '@codex-scriptura/db';
     import { getDataManifest, commentaryCatalog } from '$lib/data-manifest';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import {
-        answerReader, choosePassage, chooseResource, joinReader, lemmaPreview, newPlace, passageNames, readerLine, resolvePassage, samePlace, selectedPassages, takeBack,
+        answerReader, choosePassage, chooseResource, joinReader, lemmaPreview, newPlace, passageNames, rangeLabel, readerLine, resolvePassage, samePlace, selectedPassages, takeBack,
         type CommentaryPlace, type LastChange, type ReaderPlace,
     } from '$lib/commentary-reading';
     import DatasetGate from './DatasetGate.svelte';
@@ -165,11 +165,7 @@
         return from ? [from] : all;
     });
 
-    function label(e: CommentaryEntry): string {
-        const a = parseOsisId(e.startRef)!, b = parseOsisId(e.endRef)!;
-        const end = a.chapter === b.chapter ? (a.verse === b.verse ? '' : `-${b.verse}`) : `-${b.chapter}:${b.verse}`;
-        return `${bookDisplayName(a.book)} ${a.chapter}:${a.verse}${end}`;
-    }
+    const label = (e: CommentaryEntry) => rangeLabel(e.startRef, e.endRef);
     const names = $derived(passageNames(entries, (e) => e.heading ?? label(e)));
     const nameOf = (e: CommentaryEntry) => names.get(e.id) ?? e.heading ?? label(e);
     const byId = (id: string) => entries.find((e) => e.id === id);

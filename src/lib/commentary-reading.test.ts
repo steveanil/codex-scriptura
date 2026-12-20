@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-    answerReader, choosePassage, chooseResource, joinReader, newPlace, lemmaPreview, passageNames, passageSpan, readerLine, samePlace, takeBack, resolvePassage, selectedPassages,
+    answerReader, choosePassage, chooseResource, joinReader, newPlace, lemmaPreview, passageNames, passageSpan, rangeLabel, readerLine, samePlace, takeBack, resolvePassage, selectedPassages,
     type CommentaryPlace, type Passage, type ReaderPlace,
 } from './commentary-reading';
 
@@ -322,6 +322,19 @@ describe('taking back the last change (the second click of a double-click)', () 
     it('matches the verses whatever their order', () => {
         const from = { ...left, answered: reader([3, 12]) };
         expect(takeBack(moved, reader([12, 3]), { left: from, verses: [3, 12] })?.passageId).toBe('m1-12-15');
+    });
+});
+
+describe('rangeLabel', () => {
+    it('names a verse, a range in a chapter, and a range over a chapter end as before', () => {
+        expect(rangeLabel('John.1.14', 'John.1.14')).toBe('John 1:14');
+        expect(rangeLabel('Matt.1.3', 'Matt.1.6')).toBe('Matthew 1:3-6');
+        expect(rangeLabel('Matt.15.39', 'Matt.16.4')).toBe('Matthew 15:39-16:4');
+    });
+
+    it('names the end book when a range runs into another book, even at the same chapter number', () => {
+        expect(rangeLabel('Gen.50.22', 'Exod.1.7')).toBe('Genesis 50:22-Exodus 1:7');
+        expect(rangeLabel('Gen.1.30', 'Exod.1.2')).toBe('Genesis 1:30-Exodus 1:2');
     });
 });
 

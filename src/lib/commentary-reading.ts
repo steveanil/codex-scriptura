@@ -7,7 +7,7 @@
  * copies it to the tab's payload; every function here is pure and returns
  * the same object when nothing changes.
  */
-import { parseOsisId } from '@codex-scriptura/core';
+import { bookDisplayName, parseOsisId } from '@codex-scriptura/core';
 
 export type CommentaryPlace = {
     /** The chosen commentary; null is the first in the catalogue. */
@@ -169,6 +169,15 @@ export function takeBack(place: CommentaryPlace, reader: ReaderPlace, last: Last
     const was = [...last.verses].sort((x, y) => x - y), now = [...reader.verses].sort((x, y) => x - y);
     if (was.length !== now.length || was.some((v, i) => v !== now[i])) return null;
     return { ...left, answered: reader };
+}
+
+/** A passage's range as a reader writes it: "Matthew 1:3-6", "Matthew 15:39-16:4", "Genesis 50:22-Exodus 1:7". */
+export function rangeLabel(startRef: string, endRef: string): string {
+    const a = parseOsisId(startRef)!, b = parseOsisId(endRef)!;
+    const end = a.book !== b.book ? `-${bookDisplayName(b.book)} ${b.chapter}:${b.verse}`
+        : a.chapter !== b.chapter ? `-${b.chapter}:${b.verse}`
+        : a.verse === b.verse ? '' : `-${b.verse}`;
+    return `${bookDisplayName(a.book)} ${a.chapter}:${a.verse}${end}`;
 }
 
 /**
