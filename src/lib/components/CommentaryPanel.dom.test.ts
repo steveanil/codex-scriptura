@@ -294,6 +294,75 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         expect(q(container, '.follow-toggle').getAttribute('aria-pressed')).toBe('true');
     });
 
+    it('with a selection whose lowest verse nothing covers, goes where the line says, and follows the covered verse', async () => {
+        // John 1 here has 1:1-2 and 1:4, so verse 3 is covered by nothing
+        await receipt(DATASET);
+        const { container, rerender } = mount();
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        await fireEvent.click(q(container, '.follow-toggle'));
+        await rerender({ selectedVerses: [3, 4] });
+        await vi.waitFor(() => expect(q(container, '.reader-line').textContent!.replace(/\s+/g, ' ').trim()).toBe('Selected: John 1:4. Go there'));
+        await fireEvent.click(q(container, '.go-there'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        expect(container.querySelector('.reader-line')).toBeNull();
+        expect(q(container, '.follow-toggle').getAttribute('aria-pressed')).toBe('false');
+        // Following: verses 3 and 4 added at once go to 1:4, with no notice about verse 3
+        await rerender({ selectedVerses: [1] });
+        await fireEvent.click(q(container, '.passage-prev'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        await fireEvent.click(q(container, '.follow-toggle'));
+        await rerender({ selectedVerses: [1, 3, 4] });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        expect(container.querySelector('.reader-line')).toBeNull();
+    });
+
+    it('drives a passage over a chapter end the same from both chapters (the shape #541 proposes)', async () => {
+        await db.commentaryEntries.clear();
+        await addEntry('fx-matt-15-32-38', 'Matt.15.32', 'Matt.15.38', '> I have compassion on the multitude.\n\n**Fixture Father.** On the loaves.');
+        await addEntry('fx-matt-15-39-16-4', 'Matt.15.39', 'Matt.16.4', '> And he sent away the multitude.\n\n**Fixture Father.** On Magdala.\n\n**Second Father.** On the sign.');
+        await addEntry('fx-matt-16-5-12', 'Matt.16.5', 'Matt.16.12', '> Beware of the leaven.\n\n**Fixture Father.** On the leaven.');
+        await receipt(DATASET);
+        const OVER = 'fx-matt-15-39-16-4';
+        const { container, rerender } = mount({ bookId: 'Matt', chapter: 15 });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['fx-matt-15-32-38']));
+        await fireEvent.click(q(container, '.passage-next'));
+        await vi.waitFor(() => expect(refs(container)).toEqual([OVER]));
+        expect(barText(container)).toBe('Matthew 15:39-16:4 2/2, passage 2 of 2');
+        expect(q(container, '.passage-next').getAttribute('aria-disabled')).toBe('true');
+        await openOutline(container);
+        expect(rows(container)).toEqual(['fx-matt-15-32-38', OVER]);
+        await fireEvent.click(q(container, '.outline-row[data-entry="fx-matt-15-32-38"]'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['fx-matt-15-32-38']));
+        // Following: verse 39 goes to it; then the reader's next chapter starts on it, once
+        await rerender({ selectedVerses: [39] });
+        await vi.waitFor(() => expect(refs(container)).toEqual([OVER]));
+        await rerender({ chapter: 16, selectedVerses: [] });
+        await vi.waitFor(() => expect(barText(container)).toBe('Matthew 15:39-16:4 1/2, passage 1 of 2'));
+        expect(container.querySelectorAll('.entry .commentary > p')).toHaveLength(2);
+        await rerender({ selectedVerses: [2] });
+        await new Promise((r) => setTimeout(r, 20));
+        expect(refs(container)).toEqual([OVER]);
+        await openOutline(container);
+        expect(rows(container)).toEqual([OVER, 'fx-matt-16-5-12']);
+        expect(container.querySelector(`.outline-row[data-entry="${OVER}"] .row-mark`)).not.toBeNull();
+        await fireEvent.click(q(container, '.passage-ref'));
+        await rerender({ selectedVerses: [2, 6] });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['fx-matt-16-5-12']));
+        await fireEvent.click(q(container, '.passage-prev'));
+        await vi.waitFor(() => expect(refs(container)).toEqual([OVER]));
+        // Not following: from chapter 16, a reader back in 15 at verse 39 is gone to and lands on the same entry
+        await fireEvent.click(q(container, '.follow-toggle'));
+        await rerender({ chapter: 15, selectedVerses: [33, 39] });
+        await vi.waitFor(() => expect(q(container, '.reader-line').textContent!.replace(/\s+/g, ' ').trim()).toBe('Reader is at Matthew 15. Go there'));
+        await fireEvent.click(q(container, '.go-there'));
+        await vi.waitFor(() => expect(barText(container)).toBe('Matthew 15:32-38 1/2, passage 1 of 2'));
+        await rerender({ selectedVerses: [39] });
+        await vi.waitFor(() => expect(q(container, '.reader-line').textContent!.replace(/\s+/g, ' ').trim()).toBe('Selected: Matthew 15:39-16:4. Go there'));
+        await fireEvent.click(q(container, '.go-there'));
+        await vi.waitFor(() => expect(refs(container)).toEqual([OVER]));
+        expect(q(container, '.follow-toggle').getAttribute('aria-pressed')).toBe('false');
+    });
+
     it('keeps its place in what it saves, and comes back to it from there', async () => {
         await receipt(DATASET);
         const onSave = vi.fn<(p: CommentaryPlace) => void>();
