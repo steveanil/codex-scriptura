@@ -520,6 +520,8 @@
 
 <!-- Main Body: verse text + entity panel -->
 <div class="reader-body">
+    <!-- The text column: .reader-content scrolls, this box does not, so the selection toolbar can sit on it -->
+    <div class="reader-column">
     <div class="reader-content" bind:this={scrollEl} onscroll={handleContentScroll}>
         {#if loading}
             <div class="reader-loading">
@@ -712,6 +714,16 @@
             </article>
         {/if}
     </div>
+    <SelectionToolbar
+        {pane}
+        {highlightColors}
+        {paneAnnotations}
+        {onSaveAnnotation}
+        {onDeleteAnnotations}
+        {onOpenAnnotationSidebar}
+        {onSendToScratchPad}
+    />
+    </div>
 
     <!-- Study Rail (issue #243): the one right-hand column this pane has -->
     {#if rail.open}
@@ -781,17 +793,6 @@
     {/if}
 </div>
 
-<!-- Floating Selection Toolbar -->
-<SelectionToolbar
-    {pane}
-    {highlightColors}
-    {paneAnnotations}
-    {onSaveAnnotation}
-    {onDeleteAnnotations}
-    {onOpenAnnotationSidebar}
-    {onSendToScratchPad}
-/>
-
 <style>
     /* ─── Reader Body (flex row) ─────────────────────── */
     .reader-body {
@@ -802,6 +803,13 @@
         position: relative;
         /* The Study Rail sizes itself against this box, its pane */
         container: reader-body / inline-size;
+    }
+
+    .reader-column {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        position: relative;
     }
 
     /* ─── Scripture Content ─────────────────────────── */
