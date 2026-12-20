@@ -958,6 +958,28 @@ describe('PaneState loading gate and enrichment', () => {
         await refresh;
         expect(pane.enrichment).not.toEqual(ents('ham'));
     });
+
+    it('refreshEnrichment called mid-move does not commit the old chapter over the new one', async () => {
+        const pane = await makePane({ book: 'Gen', chapter: 1 });
+        // A dataset lands while the move to chapter 2 is still reading
+        const chapter2 = deferred<VerseRecord[]>();
+        db.getChapter.mockImplementationOnce(() => chapter2.promise);
+        const move = pane.navigateToChapter(2);
+        const oldQuery = deferred<ReturnType<typeof ents>>();
+        db.getEntitiesForChapter.mockImplementationOnce(() => oldQuery.promise);
+        const refresh = pane.refreshEnrichment();
+        expect(db.getEntitiesForChapter).toHaveBeenLastCalledWith(['Gen.1.1']);
+
+        db.getEntitiesForChapter.mockResolvedValueOnce(ents('ham'));
+        chapter2.resolve([verse('KJV', 'Gen', 2)]);
+        await move;
+        await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('ham')));
+        expect(db.getEntitiesForChapter).toHaveBeenLastCalledWith(['Gen.2.1']);
+
+        oldQuery.resolve(ents('noah'));
+        await refresh;
+        expect(pane.enrichment).toEqual(ents('ham'));
+    });
 });
 
 describe('PaneState annotation subscription', () => {

@@ -274,13 +274,15 @@ export class PaneState {
      * called again by the reader when those datasets finish installing
      * behind a live reader (issue #244), so the marks and the
      * Who's here panel light up without a reload. A result that lands after
-     * a newer chapter load has started is dropped.
+     * a newer chapter load has started is dropped, and so is one for verses
+     * that are no longer on screen (called mid-move, it reads the old chapter).
      */
     async refreshEnrichment(): Promise<void> {
         const isCurrent = this.#chapterLoad.current();
-        if (this.verses.length === 0) return;
-        const ent = await getEntitiesForChapter(this.verses.map((v) => v.osisId));
-        if (!isCurrent()) return;
+        const verses = this.verses;
+        if (verses.length === 0) return;
+        const ent = await getEntitiesForChapter(verses.map((v) => v.osisId));
+        if (!isCurrent() || this.verses !== verses) return;
         this.enrichment = ent;
     }
 
