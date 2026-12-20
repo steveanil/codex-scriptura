@@ -28,7 +28,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir } from './core/paths.js';
-import { importCatena, loadProvenanceRecords, verseCountsFor } from './import-catena-aurea.js';
+import { CATENA_SCANS, importCatena, loadProvenanceRecords, verseCountsFor } from './import-catena-aurea.js';
 import type { Gospel } from './importers/catena-aurea.js';
 import { verify, findingFingerprint, STRUCTURAL_KINDS, IDENTITY_KINDS, type DifferenceShape } from './verify-catena-oracle.js';
 import { catenaOcrProblems, loadCatenaOcrManifest } from './core/catena-ocr-archive.js';
@@ -144,8 +144,28 @@ export type GateException = { finding: string; findingFingerprint: string; item:
 
 export const EXCEPTIONS_FILE = path.resolve(import.meta.dirname, '..', 'corrections', 'catena-aurea.gate-exceptions.json');
 
+/** Recorded fields of each exception that are missing or of the wrong type, one line per record. */
+export function gateExceptionProblems(exceptions: GateException[], items: string[] = CATENA_SCANS.map((s) => s.item)): string[] {
+    const problems: string[] = [];
+    exceptions.forEach((x, at) => {
+        const wrong: string[] = [];
+        if (typeof x.finding !== 'string' || !/^[^#]+#\d+$/.test(x.finding)) wrong.push('finding is not an entry id and excerpt number');
+        if (typeof x.findingFingerprint !== 'string' || !/^[0-9a-f]{16}$/.test(x.findingFingerprint)) wrong.push('findingFingerprint is not 16 hex digits');
+        if (!items.includes(x.item)) wrong.push(`item ${JSON.stringify(x.item)} is not a scan part`);
+        if (!Number.isInteger(x.leaf) || x.leaf < 0) wrong.push(`leaf ${JSON.stringify(x.leaf)} is not a leaf number`);
+        if (typeof x.reason !== 'string' || !x.reason.trim()) wrong.push('no reason');
+        if (typeof x.approvedBy !== 'string' || !x.approvedBy.trim()) wrong.push('no approvedBy');
+        if (typeof x.approved !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(x.approved)) wrong.push('approved is not a YYYY-MM-DD date');
+        if (wrong.length) problems.push(`gate exception ${at + 1} (${String(x.finding)}): ${wrong.join('; ')}`);
+    });
+    return problems;
+}
+
 export function loadGateExceptions(file: string = EXCEPTIONS_FILE): GateException[] {
-    return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf-8')) as GateException[]) : [];
+    const exceptions = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf-8')) as GateException[]) : [];
+    const problems = gateExceptionProblems(exceptions);
+    if (problems.length) throw new Error(`[accept:catena] ${file}:\n  ${problems.join('\n  ')}`);
+    return exceptions;
 }
 
 /** Benchmark pages kept untouched to measure the pipeline: no correction or review may be written from them. */
@@ -171,8 +191,11 @@ export function deferredOmissions<T extends { id: string; kind: string; detail: 
         if (!leaves) throw new Error(`[accept:catena] the gate exception for ${f.id} names ${entry}, which is not in the review index`);
         const i = Number(n) - 1;
         if (!Number.isInteger(i) || i < 0 || i >= leaves.length) throw new Error(`[accept:catena] the gate exception for ${f.id} names excerpt ${n} of ${entry}, which has ${leaves.length} excerpts`);
-        if (!asked.has(f.id)) return false;
         const last = leaves[i + 1] ?? leaves[i];
+        // The exception names the page it was approved for: it must be the finding's scan and a leaf the excerpt stands on
+        const x = exceptions.find((e) => e.finding === f.id && e.findingFingerprint === findingFingerprint(f))!;
+        if (x.item !== f.item || x.leaf < leaves[i] || x.leaf > last) throw new Error(`[accept:catena] the gate exception for ${f.id} names ${x.item} leaf ${x.leaf}, but the excerpt stands on ${f.item} leaves ${leaves[i]}-${last}`);
+        if (!asked.has(f.id)) return false;
         for (let leaf = leaves[i]; leaf <= last; leaf++) if (held.has(`${f.item}#${leaf}`)) return true;
         return false;
     });

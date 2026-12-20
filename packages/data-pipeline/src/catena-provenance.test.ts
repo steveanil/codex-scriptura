@@ -77,3 +77,16 @@ describe('Catena excerpt provenance (issue #85)', () => {
         expect(() => of({ questions: [{ ...q, entry: 'catena-gone' }] })).toThrow(/not an entry of the corpus/);
     });
 });
+
+describe('question records', () => {
+    it('are refused when issue or leaf is not a number, or the item is not a scan part', async () => {
+        const { questionRecordProblems } = await import('./catena-provenance.js');
+        const q = { kind: 'source fidelity', status: 'open', issue: 429, item: 'scan', leaf: 55, entry: 'catena-matt-1-12-15', question: 'q' };
+        expect(questionRecordProblems([q, { ...q, issue: undefined }], ['scan'])).toEqual([]);
+        const wrong = questionRecordProblems([{ ...q, issue: '429' as unknown as number, leaf: '55' as unknown as number }, { ...q, item: 'scna' }], ['scan']);
+        expect(wrong).toEqual([
+            'question 1 (catena-matt-1-12-15, leaf 55): leaf "55" is not a leaf number; issue "429" is not an issue number',
+            'question 2 (catena-matt-1-12-15, leaf 55): item "scna" is not a scan part',
+        ]);
+    });
+});

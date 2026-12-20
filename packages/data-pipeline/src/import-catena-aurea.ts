@@ -27,7 +27,7 @@ import { SOURCE_CHECKSUMS } from './core/source-checksums.js';
 import { parseCatenaPages, blockToEntry, allExcerpts, emptyReport, type Gospel, type CatenaParseReport, type ScanEnd } from './importers/catena-aurea.js';
 import { applyCorrections, loadCorrections, loadLineCorrections, type Correction, type LineCorrection } from './importers/catena-corrections.js';
 import { unicodeAnomalies, unicodeSummary } from './catena-unicode-report.js';
-import { excerptProvenance, type ProvenanceRecords } from './catena-provenance.js';
+import { excerptProvenance, questionRecordProblems, type ProvenanceRecords, type QuestionRecord } from './catena-provenance.js';
 
 /**
  * The 1841 scans, one per part, in reading order. `chapters` is the range
@@ -228,7 +228,10 @@ export function loadProvenanceRecords(): ProvenanceRecords {
         const file = path.resolve(import.meta.dirname, '..', 'corrections', name);
         return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf-8')) as T[]) : [];
     };
-    return { reviews: read('catena-aurea.page-reviews.json'), citationCorrections: read('catena-aurea.json'), questions: read('catena-aurea.questions.json') };
+    const questions = read<QuestionRecord>('catena-aurea.questions.json');
+    const wrong = questionRecordProblems(questions, CATENA_SCANS.map((s) => s.item));
+    if (wrong.length) throw new Error(`[catena] catena-aurea.questions.json:\n  ${wrong.join('\n  ')}`);
+    return { reviews: read('catena-aurea.page-reviews.json'), citationCorrections: read('catena-aurea.json'), questions };
 }
 
 export function importCatena(opts: ImportOptions = {}): { entries: RawCommentaryEntry[]; report: Record<string, CatenaParseReport>; review: ReviewIndex; transforms: Transform[]; retired: Transform[]; staleVerdicts: Transform[] } {

@@ -112,3 +112,40 @@ describe('gate exceptions', () => {
         }
     });
 });
+
+describe('recorded fields of gate exceptions and questions', () => {
+    const good = { finding: 'catena-matt-15-32-38#2', findingFingerprint: '6c6166177d979a5c', item: 'a6788682p201thomuoft', leaf: 177, reason: 'r', approvedBy: 'maintainer', approved: '2026-11-15' };
+
+    it('refuse an exception whose leaf, item or other field is not of its type', async () => {
+        const { gateExceptionProblems } = await import('./accept-catena-aurea.js');
+        expect(gateExceptionProblems([good])).toEqual([]);
+        expect(gateExceptionProblems([{ ...good, leaf: '177' as unknown as number }])[0]).toContain('leaf "177" is not a leaf number');
+        expect(gateExceptionProblems([{ ...good, item: 'a6788682p201thomouft' }])[0]).toContain('is not a scan part');
+        expect(gateExceptionProblems([{ ...good, approved: '15 Nov 2026', reason: '' }])[0]).toContain('no reason; approved is not a YYYY-MM-DD date');
+    });
+
+    it('refuse an exception whose item and leaf are not the page of the excerpt it covers', async () => {
+        const { deferredOmissions } = await import('./accept-catena-aurea.js');
+        const f = { id: 'catena-matt-15-32-38#2', kind: 'text', detail: 'd', item: 'scan' };
+        const index = { 'catena-matt-15-32-38': { excerptLeaves: [176, 176, 177, 177] } };
+        const exception = { ...good, findingFingerprint: findingFingerprint(f), item: 'scan', leaf: 177 };
+        const run = (x: typeof exception) => deferredOmissions([f], index, new Set(['scan#177']), [{ status: 'open', finding: f.id }], [x]);
+        expect(run(exception)).toEqual([f]);
+        expect(() => run({ ...exception, leaf: 178 })).toThrow('names scan leaf 178');
+        expect(() => run({ ...exception, item: 'other' })).toThrow('names other leaf 177');
+    });
+
+    it('hold for the real gate exceptions and questions', async () => {
+        const { gateExceptionProblems, loadGateExceptions } = await import('./accept-catena-aurea.js');
+        const { questionRecordProblems } = await import('./catena-provenance.js');
+        const { CATENA_SCANS } = await import('./import-catena-aurea.js');
+        const fs = await import('node:fs');
+        const path = await import('node:path');
+        const raw = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', 'corrections', 'catena-aurea.gate-exceptions.json'), 'utf-8'));
+        expect(gateExceptionProblems(raw)).toEqual([]);
+        expect(loadGateExceptions()).toEqual(raw);
+        const questions = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', 'corrections', 'catena-aurea.questions.json'), 'utf-8'));
+        expect(questions.length).toBeGreaterThan(0);
+        expect(questionRecordProblems(questions, CATENA_SCANS.map((s) => s.item))).toEqual([]);
+    });
+});
