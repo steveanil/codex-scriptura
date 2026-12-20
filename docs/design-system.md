@@ -307,7 +307,8 @@ have something to follow:
   chapter. At 430px and narrower the translation is a 48px control with
   just the code, centred and without an arrow ("OEB (partial)" ends in an
   ellipsis); it is the same native select with the same name and title.
-  A split pane's header follows the same rules.
+  A split pane's header follows the same rules. A translation download's
+  progress or failure is a line of its own under the bar, never in it.
 - **Study Rail as a bottom sheet**: the same primitive, above the tab bar,
   with two stops (peek at 45vh, full). The grip toggles on tap and follows
   a swipe; the scrim hides the rail and keeps its tabs. Header, tab strip
