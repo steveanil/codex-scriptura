@@ -75,3 +75,42 @@ describe.runIf(available)('golden word study - KJV', () => {
         expect(r.groups.find(g => g.strongsId === 'G3588')?.hitCount).toBe(718);
     });
 });
+
+describe.runIf(available)('golden word study - a phrase with the article', () => {
+    // The KJV puts "the Word" on one span (G3588 G3056); the DBY gives "the" a span of its own.
+    const phrase = /\bthe Word\b/gi;
+    const ids: Record<'KJV' | 'DBY', string[]> = { KJV: [], DBY: [] };
+
+    beforeAll(async () => {
+        type Raw = { book: string; chapter: number; verse: number; osisId: string; text: string; lemmas?: string; align?: string };
+        const records: VerseRecord[] = [];
+        for (const tid of ['KJV', 'DBY'] as const) {
+            const raw: Raw[] = JSON.parse(fs.readFileSync(filePath.replace('kjv-verses', `${tid.toLowerCase()}-verses`), 'utf-8'));
+            for (const v of raw) {
+                if (!new RegExp(phrase.source, phrase.flags).test(v.text)) continue;
+                const id = `${tid}.${v.osisId}`;
+                ids[tid].push(id);
+                records.push({ id, translationId: tid, book: v.book, chapter: v.chapter, verse: v.verse, osisId: v.osisId, text: v.text, lemmas: v.lemmas, align: v.align });
+            }
+            ids[tid].sort();
+        }
+        await db.verses.bulkPut(records);
+    });
+
+    it('John 1:1 credits each "the Word" to the article and the noun, whichever way the spans fall', async () => {
+        for (const tid of ['KJV', 'DBY'] as const) {
+            const r = await lemmaGroupSearch([`${tid}.John.1.1`], phrase);
+            const credits = Object.fromEntries(r.groups.map(g => [g.strongsId, g.hitCount]));
+            expect(credits, tid).toEqual({ G3588: 3, G3056: 3 });
+            expect([r.totalHits, r.sharedHits], tid).toEqual([3, 3]);
+        }
+    });
+
+    it('"the Word" keeps the article it renders across the KJV', async () => {
+        const r = await lemmaGroupSearch(ids.KJV, phrase);
+        expect(r.totalHits).toBe(486);
+        expect(r.groups.find(g => g.strongsId === 'G3588')?.hitCount).toBe(116);
+        expect(r.groups.find(g => g.strongsId === 'G3056')?.hitCount).toBe(130);
+        expect(r.sharedHits).toBe(116);
+    });
+});
