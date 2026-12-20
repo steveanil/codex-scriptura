@@ -319,6 +319,9 @@ const FIX = { resource: 'fixture-commentary', dataset: 'commentary:fixture', fil
 const entries = [
     { id: 'fx-john-3-16', startRef: 'John.3.16', endRef: 'John.3.17', content: '> For God so loved the world.\n\n**Fixture Father.** (*Fix. Hom. i.*) A second commentary speaks here, in its own words.' },
     { id: 'fx-matt-5-1', startRef: 'Matt.5.1', endRef: 'Matt.5.2', content: '**Fixture Father.** On the mount.' },
+    // Nothing covers Mark 2:4-5, so a selection can start on a verse with no passage whatever the Catena's gaps
+    { id: 'fx-mark-2-1-3', startRef: 'Mark.2.1', endRef: 'Mark.2.3', content: '> And again he entered into Capernaum.\n\n**Fixture Father.** On the house.' },
+    { id: 'fx-mark-2-6-8', startRef: 'Mark.2.6', endRef: 'Mark.2.8', content: '> But there were certain of the scribes.\n\n**Fixture Father.** On the scribes.' },
 ];
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-two-commentaries-'));
 ctx = await chromium.launchPersistentContext(profile, { executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome', headless: true, serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
@@ -378,6 +381,25 @@ check('a commentary with no excerpt records shows no OCR notice or status lines'
 await page.click('#next-chapter');
 await page.waitForFunction(() => /nothing on John 4/.test(document.querySelector('.commentary-panel')?.textContent ?? ''), null, { timeout: 10000 }).catch(() => {});
 check('the choice holds across a chapter change, with its own empty state', /This commentary has nothing on John 4/.test(await page.locator('.commentary-panel').innerText()) && (await pick.inputValue()) === FIX.resource);
+// A selection whose lowest verse has no passage: the line and "Go there" agree
+await page.click('#book-selector-toggle');
+await page.fill('.picker-input', 'Mark 2');
+await page.keyboard.press('Enter');
+await page.waitForFunction(() => document.querySelector('.chapter-heading')?.textContent?.trim() === 'Mark 2', null, { timeout: 20000 });
+await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry === 'fx-mark-2-1-3', null, { timeout: 10000 }).catch(() => {});
+await page.click('.commentary-panel .follow-toggle');
+await page.locator('.verse[data-verse="4"]').click();
+await page.locator('.verse[data-verse="6"]').click();
+const gapLine = (await page.locator('.commentary-panel .reader-line').innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+await page.click('.commentary-panel .go-there').catch(() => {});
+await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry === 'fx-mark-2-6-8', null, { timeout: 5000 }).catch(() => {});
+check('with verses 4 (no passage) and 6 selected and Follow off, the line names Mark 2:6-8 and "Go there" goes there', gapLine === 'Selected: Mark 2:6-8. Go there' && (await entryIds(page))[0] === 'fx-mark-2-6-8', `"${gapLine}", on ${(await entryIds(page))[0]}`);
+await page.click('.commentary-panel .follow-toggle');
+await page.getByRole('button', { name: 'Clear', exact: true }).click();
+await page.click('#book-selector-toggle');
+await page.fill('.picker-input', 'John 4');
+await page.keyboard.press('Enter');
+await page.waitForFunction(() => document.querySelector('.chapter-heading')?.textContent?.trim() === 'John 4', null, { timeout: 20000 });
 await pick.selectOption('catena-aurea');
 await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry?.startsWith('catena-john-4-'), null, { timeout: 10000 }).catch(() => {});
 check('switching back shows the Catena on the chapter now open', (await entryIds(page)).length > 0 && (await entryIds(page)).every((id) => id.startsWith('catena-john-4-')));
