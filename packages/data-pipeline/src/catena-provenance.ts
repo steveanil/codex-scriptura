@@ -12,6 +12,7 @@
 
 import { commentaryBlockKeys, type CommentaryExcerptMeta, type RawCommentaryEntry } from '@codex-scriptura/core';
 import type { PageReview } from './catena-review-queue.js';
+import { verseRef } from './core/verse-ref.js';
 
 export type CitationCorrectionRecord = { item: string; chapter: number; verseStart: number; verseEnd: number; occurrence?: number; excerpt: number; citation?: string; leaf?: number; note?: string; reviewer?: 'ai' | 'human' };
 /** `excerpt` is text found once in the excerpt the question is about; `concerns` says what of it is in doubt. */
@@ -57,7 +58,7 @@ export function excerptProvenance(entries: TracedEntry[], records: ProvenanceRec
         const range = `${e.item}|${e.startRef}|${e.endRef}`;
         const occurrence = (seenRange.get(range) ?? 0) + 1;
         seenRange.set(range, occurrence);
-        const [, chapter, verseStart] = e.startRef.split('.').map(Number), verseEnd = Number(e.endRef.split('.')[2]);
+        const { chapter, verse: verseStart } = verseRef(e.startRef), verseEnd = verseRef(e.endRef).verse;
         const keys = commentaryBlockKeys(e.content);
         const paragraphs = e.content.split(/\n[ \t]*\n+/).filter((p) => p.trim() !== '');
         if (paragraphs.length !== keys.length) throw new Error(`[catena] ${e.id}: the content does not divide into the blocks its keys were made for`);

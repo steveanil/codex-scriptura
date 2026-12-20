@@ -90,3 +90,15 @@ describe('question records', () => {
         ]);
     });
 });
+
+describe('references in the Catena gate and its records', () => {
+    const bad = { ...entry, startRef: 'John.1.1a' };
+
+    it('are read as strict OSIS verse ids, so a malformed one is an error rather than a wrong verse', async () => {
+        const { completenessProblems } = await import('./accept-catena-aurea.js');
+        const { verify } = await import('./verify-catena-oracle.js');
+        expect(() => excerptProvenance([bad], none)).toThrow('John.1.1a');
+        expect(() => completenessProblems([bad], [], () => ({ 1: 1 }))).toThrow('John.1.1a');
+        expect(() => verify([bad], '/nonexistent')).toThrow('John.1.1a');
+    });
+});

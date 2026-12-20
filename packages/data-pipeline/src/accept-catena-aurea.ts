@@ -34,6 +34,7 @@ import { verify, findingFingerprint, STRUCTURAL_KINDS, IDENTITY_KINDS, type Diff
 import { catenaOcrProblems, loadCatenaOcrManifest } from './core/catena-ocr-archive.js';
 import { catenaOracleProblems } from './core/catena-oracle-files.js';
 import { sha256String } from './core/checksums.js';
+import { verseRef } from './core/verse-ref.js';
 import type { RawCommentaryEntry } from '@codex-scriptura/core';
 
 export type ReviewedDiscrepancy = {
@@ -84,11 +85,11 @@ export function completenessProblems(entries: RawCommentaryEntry[], notes: Versi
     const problems: string[] = [];
     const covered = new Map<string, Set<number>>();
     for (const e of entries) {
-        const [book, ch, from] = e.startRef.split('.');
-        const to = Number(e.endRef.split('.')[2]);
-        const key = `${book}.${ch}`;
+        const { book, chapter, verse: from } = verseRef(e.startRef);
+        const to = verseRef(e.endRef).verse;
+        const key = `${book}.${chapter}`;
         if (!covered.has(key)) covered.set(key, new Set());
-        for (let v = Number(from); v <= to; v++) covered.get(key)!.add(v);
+        for (let v = from; v <= to; v++) covered.get(key)!.add(v);
     }
     const explained = new Set(notes.flatMap((n) => n.verses.map((v) => `${n.gospel}.${n.chapter}.${v}`)));
     for (const [gospel, count] of Object.entries(GOSPEL_CHAPTERS)) {

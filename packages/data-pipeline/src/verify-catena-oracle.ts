@@ -18,6 +18,7 @@ import type { RawCommentaryEntry } from '@codex-scriptura/core';
 import { sourceLocatorUrl } from '@codex-scriptura/core';
 import { dataDir } from './core/paths.js';
 import { sha256String } from './core/checksums.js';
+import { verseRef } from './core/verse-ref.js';
 import { WORD_VARIANTS } from './verify-catena-variants.js';
 import { resolveAuthor } from './importers/catena-aurea.js';
 
@@ -472,16 +473,16 @@ export function verify(entries: RawCommentaryEntry[], oracleDir: string, review:
         ...(e.source ? { item: e.source.item, leaf: excerpt !== undefined ? (review[e.id]?.excerptLeaves[excerpt] ?? e.source.leafStart) : e.source.leafStart } : {}),
     });
     const byGospel = new Map<string, RawCommentaryEntry[]>();
-    for (const e of entries) { const g = e.startRef.split('.')[0]; byGospel.set(g, [...(byGospel.get(g) ?? []), e]); }
+    for (const e of entries) { const g = verseRef(e.startRef).book; byGospel.set(g, [...(byGospel.get(g) ?? []), e]); }
     for (const [gospel, ours] of byGospel) {
         const html = fs.readFileSync(path.join(oracleDir, GOSPEL_FILE[gospel]), 'latin1');
-        const chapters = new Set(ours.map((e) => Number(e.startRef.split('.')[1])));
+        const chapters = new Set(ours.map((e) => verseRef(e.startRef).chapter));
         for (const ch of chapters) {
             const oracle = oracleBlocks(html, ch);
             // Where the edition numbers both halves of a split verse (John 1:14 twice), ours are two entries and the
             // transcription one block or two; both sides are compared as one range. Each excerpt keeps the entry it
             // was read in and its number there, so a finding names that entry and that excerpt's leaf
-            const raw = ours.filter((e) => Number(e.startRef.split('.')[1]) === ch);
+            const raw = ours.filter((e) => verseRef(e.startRef).chapter === ch);
             const mine: Array<{ e: RawCommentaryEntry; parts: Array<{ entry: RawCommentaryEntry; at: number }> }> = [];
             for (const e of raw) {
                 const parts = ourExcerpts(e).map((_, at) => ({ entry: e, at }));
@@ -490,7 +491,7 @@ export function verify(entries: RawCommentaryEntry[], oracleDir: string, review:
                 else mine.push({ e, parts });
             }
             const oracleRanges = oracle.map((b) => `${b.verseStart}-${b.verseEnd}`).filter((r, i, all) => i === 0 || all[i - 1] !== r);
-            const mineRanges = mine.map(({ e }) => `${e.startRef.split('.')[2]}-${e.endRef.split('.')[2]}`);
+            const mineRanges = mine.map(({ e }) => `${verseRef(e.startRef).verse}-${verseRef(e.endRef).verse}`);
             if (oracleRanges.join(' ') !== mineRanges.join(' ')) {
                 const first = mine[0]?.e;
                 findings.push({ id: `${gospel}.${ch}`, page: '', kind: 'block-boundaries', detail: `ours ${mineRanges.join(' ')} | oracle ${oracleRanges.join(' ')}`, ...(first ? where(first) : {}) });
@@ -506,7 +507,7 @@ export function verify(entries: RawCommentaryEntry[], oracleDir: string, review:
             const pending = new Map<string, OracleBlock[]>();
             for (const b of merged) { const k = `${b.verseStart}-${b.verseEnd}`; pending.set(k, [...(pending.get(k) ?? []), b]); }
             for (const { e, parts } of mine) {
-                const range = `${e.startRef.split('.')[2]}-${e.endRef.split('.')[2]}`;
+                const range = `${verseRef(e.startRef).verse}-${verseRef(e.endRef).verse}`;
                 const ob = pending.get(range)?.shift();
                 const page = e.source ? `${sourceLocatorUrl(e.source)} (p. ${e.source.pageStart ?? '?'}-${e.source.pageEnd ?? '?'})` : '';
                 if (!ob) { findings.push({ id: e.id, page, kind: 'no-oracle-block', detail: '', ...where(e) }); continue; }
