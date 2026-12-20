@@ -30,6 +30,9 @@ await ensureTranslationInstalled(page, 'WEB');
 await page.click('#book-selector-toggle');
 const chip = await page.locator('.passage-picker .reading-time').textContent();
 check('reading-time chip is minutes only', /^~\d+ min$/.test(chip.trim()), chip.trim());
+// The picker focuses its input a frame after opening and only hears Escape
+// from inside; pressed sooner it lands on the toggle and the picker stays (#379)
+await page.waitForFunction(() => document.activeElement?.closest('.passage-picker'), null, { timeout: 10000 });
 await page.keyboard.press('Escape');
 await page.waitForSelector('.passage-picker', { state: 'detached' });
 
