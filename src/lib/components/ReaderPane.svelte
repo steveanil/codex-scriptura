@@ -499,6 +499,40 @@
         lookupWord(word, selectedToken(e.currentTarget as Element, selection));
     }
 
+    // Set when the first click of a sequence opened a lineage. Opening the rail
+    // reflows the text, so the rest of that double-click would land on some
+    // other word or control; it is swallowed anywhere in the pane.
+    let lineageClick = false;
+
+    function swallowLineageClick(e: MouseEvent) {
+        if (e.detail <= 1) {
+            lineageClick = false;
+        } else if (lineageClick) {
+            e.stopPropagation();
+            e.preventDefault();
+        }
+    }
+
+    function swallowLineageDoubleClick(e: MouseEvent) {
+        if (!lineageClick) return;
+        e.stopPropagation();
+        e.preventDefault();
+        window.getSelection()?.removeAllRanges();
+    }
+
+    // On the pane root, which holds both the text and the rail, in the capture
+    // phase so they run before anything under the pointer
+    $effect(() => {
+        const root = scrollEl?.closest<HTMLElement>('.reader-body');
+        if (!root) return;
+        root.addEventListener('click', swallowLineageClick, true);
+        root.addEventListener('dblclick', swallowLineageDoubleClick, true);
+        return () => {
+            root.removeEventListener('click', swallowLineageClick, true);
+            root.removeEventListener('dblclick', swallowLineageDoubleClick, true);
+        };
+    });
+
     // The dash-joined word the selection sits in: a double-click on "Beth"
     // selects only that much of "Beth–el". Undefined when it cannot be measured.
     function selectedToken(verseEl: Element, selection: Selection): string | undefined {
@@ -570,6 +604,7 @@
                                 const mark = (e.target as Element).closest('mark.entity');
                                 // Lineage names are tappable even while plainly reading
                                 if (mark && mark.classList.contains('lineage')) {
+                                    lineageClick = true;
                                     openLineage(mark.getAttribute('data-entity-id') ?? '', verse.verse);
                                     return;
                                 }
