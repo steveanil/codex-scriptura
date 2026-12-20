@@ -97,7 +97,7 @@ describe('parseAlignment', () => {
 describe('word-aligned search (issue #27)', () => {
     // A miniature tagged translation. "loved" is agapao (G25) in John 3:16
     // and phileo (G5368) in John 11:3; Rom 12:9's "love" is deliberately
-    // untagged; Ps 11:7 is OT with a two-ID span (particle riding along).
+    // untagged; Ps 11:7 is OT with a two-ID span (the H853 particle riding along).
     beforeAll(async () => {
         await db.verses.bulkPut([
             {
@@ -145,12 +145,12 @@ describe('word-aligned search (issue #27)', () => {
             const { groups, totalHits, totalVerses } = await lemmaGroupSearch(ALL, LOVE_VARIANTS);
             expect(totalHits).toBe(4);
             expect(totalVerses).toBe(4);
-            // One hit each: G25, G5368, H157 (+H853), untagged bucket for Rom 12:9
+            // One hit each: G25, G5368, H157 (not the H853 riding with it), untagged bucket for Rom 12:9
             const ids = groups.map(g => g.strongsId);
             expect(ids).toContain('G25');
             expect(ids).toContain('G5368');
             expect(ids).toContain('H157');
-            expect(ids).toContain('H853');
+            expect(ids).not.toContain('H853');
             expect(ids[ids.length - 1]).toBeNull();
             const agapao = groups.find(g => g.strongsId === 'G25')!;
             expect(agapao.entry?.transliteration).toBe('agapao');
@@ -159,11 +159,11 @@ describe('word-aligned search (issue #27)', () => {
             expect(agapao.results.map(r => r.verse.osisId)).toEqual(['John.3.16']);
         });
 
-        it('counts a multi-ID span once in totalHits but in each ID group', async () => {
-            const { groups, totalHits } = await lemmaGroupSearch(ALL, LOVETH_EXACT);
+        it('credits a span of a rider and a content word to the content word only', async () => {
+            const { groups, totalHits, sharedHits } = await lemmaGroupSearch(ALL, LOVETH_EXACT);
             expect(totalHits).toBe(1);
-            expect(groups.find(g => g.strongsId === 'H157')?.hitCount).toBe(1);
-            expect(groups.find(g => g.strongsId === 'H853')?.hitCount).toBe(1);
+            expect(groups.map(g => [g.strongsId, g.hitCount])).toEqual([['H157', 1]]);
+            expect(sharedHits).toBe(0);
         });
 
         it('collects unaligned occurrences in the null group', async () => {
@@ -180,9 +180,89 @@ describe('word-aligned search (issue #27)', () => {
         });
 
         it('missing lexicon entries yield a group with entry null', async () => {
-            const { groups } = await lemmaGroupSearch(ALL, LOVE_VARIANTS);
-            const world = groups.find(g => g.strongsId === 'H853');
-            expect(world?.entry).toBeNull();
+            const { groups } = await lemmaGroupSearch(ALL, /\bGod\b/gi);
+            const god = groups.find(g => g.strongsId === 'G2316');
+            expect(god?.hitCount).toBe(1);
+            expect(god?.entry).toBeNull();
+        });
+    });
+
+    describe('lemmaGroupSearch riders and shared occurrences (issue #517)', () => {
+        // Each verse holds one occurrence of the word its test searches for.
+        beforeAll(async () => {
+            const verse = (osis: string, text: string, align: [number, number, string][]) => {
+                const [book, chapter, v] = osis.split('.');
+                return {
+                    id: `RDR.${osis}`, translationId: 'RDR', book, chapter: Number(chapter), verse: Number(v), osisId: osis, text,
+                    lemmas: [...new Set(align.flatMap(([, , ids]) => ids.split(' ')))].join(' '),
+                    align: JSON.stringify(align),
+                };
+            };
+            await db.verses.bulkPut([
+                verse('John.13.35', 'have love one to another', [[0, 4, 'G2192'], [5, 9, 'G3588 G26'], [10, 13, 'G240']]),
+                verse('John.1.1', 'In the beginning was the Word', [[3, 6, 'G3588'], [7, 16, 'G746'], [21, 24, 'G3588'], [25, 29, 'G3056']]),
+                // Two riders alone on one span: not in the real data, but the rule must hold
+                verse('Gen.3.1', 'and the serpent', [[4, 7, 'H853 G3588'], [8, 15, 'H5175']]),
+                verse('Exod.24.4', 'twelve pillars', [[0, 6, 'H8147 H6240'], [7, 14, 'H4676']]),
+                verse('Rom.9.14', 'God forbid', [[4, 10, 'G3588 G1096 G3361']]),
+                // "seventy" covered by two overlapping spans, one carrying a rider
+                verse('Exod.24.1', 'seventy elders', [[0, 4, 'H7657'], [3, 7, 'H853 H376'], [8, 14, 'H2205']]),
+                verse('Neh.7.17', 'threescore', [[0, 10, 'H7970 H8346 H3967']]),
+            ]);
+        });
+
+        const search = (ids: string[], word: string) => lemmaGroupSearch(ids.map(o => `RDR.${o}`), new RegExp(`\\b${word}\\b`, 'gi'));
+        const credits = (r: { groups: { strongsId: string | null; hitCount: number }[] }) =>
+            Object.fromEntries(r.groups.map(g => [g.strongsId, g.hitCount]));
+
+        it('credits a rider with a content word to the content word only', async () => {
+            const r = await search(['John.13.35'], 'love');
+            expect(credits(r)).toEqual({ G26: 1 });
+            expect([r.totalHits, r.sharedHits]).toEqual([1, 0]);
+        });
+
+        it('credits a rider standing alone to itself', async () => {
+            const r = await search(['John.1.1'], 'the');
+            expect(credits(r)).toEqual({ G3588: 2 });
+            expect([r.totalHits, r.sharedHits]).toEqual([2, 0]);
+        });
+
+        it('credits two riders standing alone to both and counts the occurrence as shared', async () => {
+            const r = await search(['Gen.3.1'], 'the');
+            expect(credits(r)).toEqual({ H853: 1, G3588: 1 });
+            expect([r.totalHits, r.sharedHits]).toEqual([1, 1]);
+        });
+
+        it('credits two content words to both and counts the occurrence as shared', async () => {
+            const r = await search(['Exod.24.4'], 'twelve');
+            expect(credits(r)).toEqual({ H8147: 1, H6240: 1 });
+            expect([r.totalHits, r.sharedHits]).toEqual([1, 1]);
+        });
+
+        it('drops the rider from a span of a rider and two content words', async () => {
+            const r = await search(['Rom.9.14'], 'forbid');
+            expect(credits(r)).toEqual({ G1096: 1, G3361: 1 });
+            expect([r.totalHits, r.sharedHits]).toEqual([1, 1]);
+        });
+
+        it('pools the numbers of every span covering an occurrence before dropping riders', async () => {
+            const r = await search(['Exod.24.1'], 'seventy');
+            expect(credits(r)).toEqual({ H7657: 1, H376: 1 });
+            expect([r.totalHits, r.sharedHits]).toEqual([1, 1]);
+        });
+
+        it('group sums exceed totalHits by the extra credits of the shared occurrences', async () => {
+            const all = ['John.13.35', 'John.1.1', 'Gen.3.1', 'Exod.24.4', 'Rom.9.14', 'Exod.24.1', 'Neh.7.17'];
+            const r = await search(all, '(?:love|the|twelve|forbid|seventy|threescore)');
+            // Occurrences: love 1, the 3, twelve 1, forbid 1, seventy 1, threescore 1.
+            // Credits beyond the first: Gen.3.1 "the" 1, twelve 1, forbid 1, seventy 1, threescore 2.
+            expect(r.totalHits).toBe(8);
+            expect(r.sharedHits).toBe(5);
+            const sum = r.groups.reduce((s, g) => s + g.hitCount, 0);
+            expect(sum - r.totalHits).toBe(1 + 1 + 1 + 1 + 2);
+            expect(credits(r)).toEqual({
+                G26: 1, G3588: 3, H853: 1, H8147: 1, H6240: 1, G1096: 1, G3361: 1, H7657: 1, H376: 1, H7970: 1, H8346: 1, H3967: 1,
+            });
         });
     });
     describe('strongsSearch with alignment', () => {

@@ -84,6 +84,12 @@ export async function strongsSearch(
 // ─── Word-Aligned Lemma Search (issue #27) ─────────────────
 
 /**
+ * Function words whose Strong's number rides on a content word's span (the Greek article, the Hebrew object marker).
+ * Add an entry only with a measurement of the alignment data behind it.
+ */
+export const RIDER_STRONGS: ReadonlySet<string> = new Set(['G3588', 'H853']);
+
+/**
  * Parse a VerseRecord.align JSON string into typed spans.
  * Returns an empty array for absent or malformed alignment.
  */
@@ -105,9 +111,18 @@ export function parseAlignment(align: string | undefined): AlignedSpan[] {
  * phileo (G5368), ahab (H157)…, each carrying its lexicon entry.
  *
  * Occurrences not covered by any span (translator-supplied words, untagged
- * stretches) collect in a trailing group with strongsId null. An occurrence
- * whose span carries several Strong's IDs (e.g. an H853 particle riding on
- * the noun) is attributed to each ID, but totalHits counts it once.
+ * stretches) collect in a trailing group with strongsId null. When the IDs
+ * covering an occurrence include a rider (RIDER_STRONGS) and at least one
+ * other ID, the occurrence goes to the other IDs only: "love" under
+ * G3588 G26 counts for G26, not for the article. Riders alone ("the" under
+ * G3588) count for themselves. A span does not say which English word
+ * answers to which ID, so a query for an English function word inside such
+ * a span ("the" in "the love") is credited to the content word.
+ *
+ * An occurrence still covered by several IDs (a real compound such as
+ * "twelve", H8147 H6240) is attributed to each of them. totalHits counts
+ * it once; sharedHits counts the occurrences attributed to more than one
+ * group.
  *
  * Like wordSearch this reads only the candidate verses the caller found.
  * Their order decides ties between equally large groups, so pass them
@@ -144,6 +159,7 @@ export async function lemmaGroupSearch(
 
     let totalHits = 0;
     let totalVerses = 0;
+    let sharedHits = 0;
 
     for (const verse of candidates) {
         if (!verse) continue;
@@ -163,7 +179,10 @@ export async function lemmaGroupSearch(
             } else {
                 const ids = new Set<string>();
                 for (const s of covering) for (const sid of s.strongs) ids.add(sid);
-                for (const sid of ids) bump(sid, verse, surface);
+                const content = [...ids].filter(sid => !RIDER_STRONGS.has(sid));
+                const credited = content.length > 0 ? content : [...ids];
+                if (credited.length > 1) sharedHits++;
+                for (const sid of credited) bump(sid, verse, surface);
             }
         }
         if (verseHit) totalVerses++;
@@ -195,7 +214,7 @@ export async function lemmaGroupSearch(
         b.hitCount - a.hitCount
     );
 
-    return { groups: result, totalHits, totalVerses };
+    return { groups: result, totalHits, totalVerses, sharedHits };
 }
 
 /**

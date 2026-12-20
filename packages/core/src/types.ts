@@ -651,6 +651,8 @@ export type LemmaSearchResult = {
     totalHits: number;
     /** Number of distinct verses containing the query word. */
     totalVerses: number;
+    /** Occurrences attributed to more than one group (spans rendering several original words together). */
+    sharedHits: number;
 };
 
 // ─── Theographic Entities ──────────────────────────────────
