@@ -27,6 +27,11 @@ beforeAll(async () => {
         entry('G203', 'ἀκροβυστία', 'akrobystía', 'uncircumcised (with G2192 (ἔχω))'),
         entry('G3056', 'λόγος', 'lógos', 'account, word'),
         entry('H7965', 'שָׁלוֹם', 'shalowm', 'safe, well'),
+        // Exact-match fixtures: the longer name sorts first in table order
+        entry('C1', 'בֵּית אֵל', "Beyth-'El", 'Bethel'),
+        entry('C2', 'בַּיִת', 'bayith', 'house'),
+        entry('D1', 'q', 'abel', 'y'),
+        entry('D2', 'q', 'ab', 'y'),
         // Rank fixtures: ids sort in the opposite order to the expected ranks
         entry('A1', 'zebra', 'x', 'y'),
         entry('A2', 'q', 'zebrakos', 'y'),
@@ -85,6 +90,15 @@ describe('searchLexicon', () => {
         expect(ids(await searchLexicon('λογοσ'))).toEqual(['G3056']);
         expect(ids(await searchLexicon('שלומ'))).toEqual(['H7965']);
         expect(ids(await searchLexicon('λόγος'))).toEqual(['G3056']);
+    });
+
+    it('puts a lemma equal to the query before lemmas that only start with it or hold it as one word', async () => {
+        expect(ids(await searchLexicon('בית'))).toEqual(['C2', 'C1']);
+        expect(ids(await searchLexicon('בֵּית אֵל'))).toEqual(['C1']);
+    });
+
+    it('puts a transliteration equal to the query before ones that only start with it', async () => {
+        expect(ids(await searchLexicon('ab'))).toEqual(['D2', 'D1']);
     });
 
     it("matches a Strong's number exactly", async () => {

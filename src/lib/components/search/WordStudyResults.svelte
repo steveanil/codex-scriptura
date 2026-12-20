@@ -178,9 +178,9 @@
                 if (combined.groups.length === 1) {
                     expandedGroups = new Set([groupKey(combined.groups[0])]);
                 }
-                // The retired Lexicon tab lives on here: gloss/transliteration
-                // matches (agape, elohim, "mercy") whose lemma didn't already
-                // appear as a group above.
+                // The retired Lexicon tab lives on here: gloss, transliteration
+                // and lemma matches ("mercy", agape, nephesh, λόγος) whose
+                // lemma didn't already appear as a group above.
                 const covered = new Set(combined.groups.map((g) => g.strongsId));
                 const glossPattern = buildWordPattern(q, includeVariants);
                 const lexResults = await searchLexicon(q, glossPattern ? { gloss: glossPattern } : undefined);

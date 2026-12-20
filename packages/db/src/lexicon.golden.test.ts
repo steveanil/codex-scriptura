@@ -67,4 +67,21 @@ describe.runIf(available)('golden lexicon lookups', () => {
         expect(await ids('θεοσ')).toContain('G2316');
         expect(await ids('שלומ')).toContain('H7965');
     });
+
+    it('a lemma equal to the query is shown before longer lemmas starting with it', async () => {
+        // Each of these fell past the eight Word Study shows while the order was table order
+        for (const [query, id] of [['εἰ', 'G1499'], ['μὴ', 'G3378'], ['מֶלֶך', 'H5419']]) {
+            expect((await ids(query)).slice(0, 8), query).toContain(id);
+        }
+        expect((await ids('בית'))[0]).toBe('H1004');
+        expect((await ids('ab')).slice(0, 8)).toContain('H1');
+    });
+
+    it('a whole name typed out comes first', async () => {
+        for (const id of ['H358', 'H1016', 'H1177', 'H1485', 'H4810', 'H64', 'H1135']) {
+            const lemma = (await db.lexicon.get(id))!.lemma;
+            expect((await ids(lemma)).slice(0, 8), `${id} ${lemma}`).toContain(id);
+        }
+    });
 });
+

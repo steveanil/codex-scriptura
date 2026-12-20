@@ -37,7 +37,8 @@ export interface LexiconSearchOptions {
  * whatever `opts.gloss` accepts. Then, only when no gloss matches, entries
  * whose transliteration has a word starting with the query ("agap" finds
  * agápē). Last, entries with a lemma form starting with it ("αγαπ" finds
- * ἀγάπη), whether or not a gloss matched. Query and fields are folded first:
+ * ἀγάπη), whether or not a gloss matched; in both, exact matches lead
+ * (see closeness below). Query and fields are folded first:
  * lower case, accents, breathings and vowel points dropped, final letters
  * written as usual.
  *
@@ -58,15 +59,30 @@ export async function searchLexicon(query: string, opts: LexiconSearchOptions = 
         : (gloss: string) => wholeWord.test(foldDiacritics(gloss));
     const wordStart = new RegExp(`(?<![\\p{L}\\p{N}])${word}`, 'u');
 
-    const ranked: LexiconEntry[][] = [[], [], [], []];
+    // In the transliteration and lemma tiers the whole field equal to the
+    // query comes first (or every form of it, as in אָהַב אָהֵב), then one of
+    // its words, then a word starting with it: "בית" lists בַּיִת (house)
+    // before the fifty names beginning Beth-.
+    const closeness = (field: string, words: string[]) =>
+        field === q || (words.length > 0 && words.every(w => w === q)) ? 0 : words.includes(q) ? 1 : 2;
+    const strongs: LexiconEntry[] = [];
+    const glosses: LexiconEntry[] = [];
+    const translits: LexiconEntry[][] = [[], [], []];
+    const lemmas: LexiconEntry[][] = [[], [], []];
     await db.lexicon.each(entry => {
-        if (entry.strongsNumber.toLowerCase() === q) ranked[0].push(entry);
-        else if (glossMatches(entry.gloss)) ranked[1].push(entry);
-        else if (wordStart.test(foldDiacritics(entry.transliteration))) ranked[2].push(entry);
-        else if (foldDiacritics(entry.lemma).split(/\s+/).some(form => form.startsWith(q))) ranked[3].push(entry);
+        if (entry.strongsNumber.toLowerCase() === q) { strongs.push(entry); return; }
+        if (glossMatches(entry.gloss)) { glosses.push(entry); return; }
+        const translit = foldDiacritics(entry.transliteration).trim();
+        if (wordStart.test(translit)) {
+            translits[closeness(translit, translit.split(/[^\p{L}\p{N}]+/u).filter(Boolean))].push(entry);
+            return;
+        }
+        const forms = foldDiacritics(entry.lemma).split(/\s+/).filter(Boolean);
+        const whole = forms.join(' ');
+        if (whole.startsWith(q) || forms.some(form => form.startsWith(q))) lemmas[closeness(whole, forms)].push(entry);
     });
     // An English word should not also offer mustard for "sin" (sinapi). A
     // lemma match stays: a few glosses cite a Greek or Hebrew word
     // ("with G2192 (ἔχω)"), and typing that word must still find its entry.
-    return [...ranked[0], ...ranked[1], ...(ranked[1].length > 0 ? [] : ranked[2]), ...ranked[3]];
+    return [...strongs, ...glosses, ...(glosses.length > 0 ? [] : translits.flat()), ...lemmas.flat()];
 }
