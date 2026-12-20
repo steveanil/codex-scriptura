@@ -80,8 +80,29 @@ describe.runIf(available)('golden lexicon lookups', () => {
     it('a whole name typed out comes first', async () => {
         for (const id of ['H358', 'H1016', 'H1177', 'H1485', 'H4810', 'H64', 'H1135']) {
             const lemma = (await db.lexicon.get(id))!.lemma;
-            expect((await ids(lemma)).slice(0, 8), `${id} ${lemma}`).toContain(id);
+            expect((await ids(lemma))[0], `${id} ${lemma}`).toBe(id);
         }
+    });
+
+    it('a lemma is split into words at any mark, not only at spaces', async () => {
+        // εἰ δὲ μή(γε): "γε" sat inside the form "μή(γε)"
+        expect(await ids('γε')).toContain('G1490');
+        // Stored as בֵּיתּ ־ דָּגוֹן, typed with a bare maqqef
+        expect((await ids('בית־דגון'))[0]).toBe('H1016');
+    });
+
+    // Word Study (WordStudyResults.svelte) passes buildWordPattern(q, includeVariants);
+    // in exact mode that is this ASCII \b...\b regex, which never matches Greek or Hebrew.
+    const app = async (q: string) => (await searchLexicon(q, { gloss: new RegExp(`\\b${q}\\b`, 'gi') })).map((e) => e.id);
+
+    it('called the way Word Study calls it: an English word gives what the default rule gives', async () => {
+        expect(await app('love')).toEqual(await ids('love'));
+        expect(await app('love')).toHaveLength(22);
+    });
+
+    it('called the way Word Study calls it: a Greek and a Hebrew word lead with their own entry', async () => {
+        expect((await app('ἔχω'))[0]).toBe('G2192');
+        expect((await app('אָהַב')).slice(0, 2)).toEqual(['H157', 'H158']);
     });
 });
 

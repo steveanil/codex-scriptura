@@ -32,6 +32,8 @@ beforeAll(async () => {
         entry('C2', 'בַּיִת', 'bayith', 'house'),
         entry('D1', 'q', 'abel', 'y'),
         entry('D2', 'q', 'ab', 'y'),
+        entry('E1', 'אֲבִי־עַלבּוֹן', 'x', 'y'),
+        entry('F1', 'q', 'x', 'godly (-ly)'),
         // Rank fixtures: ids sort in the opposite order to the expected ranks
         entry('A1', 'zebra', 'x', 'y'),
         entry('A2', 'q', 'zebrakos', 'y'),
@@ -99,6 +101,39 @@ describe('searchLexicon', () => {
 
     it('puts a transliteration equal to the query before ones that only start with it', async () => {
         expect(ids(await searchLexicon('ab'))).toEqual(['D2', 'D1']);
+    });
+
+    it('reaches the parts of a lemma joined by a maqqef, and the whole of it however its words are joined', async () => {
+        expect(ids(await searchLexicon('עלבון'))).toEqual(['E1']);
+        expect(ids(await searchLexicon('אבי עלבון'))).toEqual(['E1']);
+        expect(ids(await searchLexicon('אבי־עלבון'))).toEqual(['E1']);
+    });
+
+    it('treats repeated spaces in the query as one', async () => {
+        expect(ids(await searchLexicon('בית  אל'))).toEqual(['C1']);
+    });
+
+    it('finds nothing for punctuation alone', async () => {
+        expect(await searchLexicon('(')).toEqual([]);
+        expect(await searchLexicon(' - ')).toEqual([]);
+    });
+
+    // Word Study (WordStudyResults.svelte) always passes buildWordPattern(q, includeVariants);
+    // in exact mode that is this ASCII \b...\b regex, which never matches Greek or Hebrew.
+    describe('called the way Word Study calls it', () => {
+        const app = (q: string) => searchLexicon(q, { gloss: new RegExp(`\\b${q}\\b`, 'gi') });
+
+        it('an English word finds the glosses that hold it', async () => {
+            expect(ids(await app('love'))).toEqual(['G25', 'G26', 'H157']);
+        });
+
+        it('a Greek word finds its lemma, not the gloss that cites it', async () => {
+            expect(ids(await app('ἔχω'))).toEqual(['G2192']);
+        });
+
+        it('a Hebrew word finds its lemma', async () => {
+            expect(ids(await app('שָׁלוֹם'))).toEqual(['H7965']);
+        });
     });
 
     it("matches a Strong's number exactly", async () => {

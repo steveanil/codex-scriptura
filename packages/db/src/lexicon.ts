@@ -46,8 +46,12 @@ export interface LexiconSearchOptions {
  * debouncing but not for high-frequency programmatic use.
  */
 export async function searchLexicon(query: string, opts: LexiconSearchOptions = {}): Promise<LexiconEntry[]> {
-    const q = foldDiacritics(query.trim());
-    if (!q) return [];
+    const q = foldDiacritics(query.trim()).replace(/\s+/g, ' ');
+    // Punctuation alone ("(") is not a word to look for
+    if (!/[\p{L}\p{N}]/u.test(q)) return [];
+    // Lemmas are compared word by word, whatever joins the words: "בית־אל", "בית אל"
+    const nonWord = /[^\p{L}\p{N}]+/u;
+    const qLemma = q.split(nonWord).filter(Boolean).join(' ');
 
     const word = escapeRegex(q);
     // A copy without the g/y flags: test() on a global regex resumes from
@@ -63,8 +67,8 @@ export async function searchLexicon(query: string, opts: LexiconSearchOptions = 
     // query comes first (or every form of it, as in אָהַב אָהֵב), then one of
     // its words, then a word starting with it: "בית" lists בַּיִת (house)
     // before the fifty names beginning Beth-.
-    const closeness = (field: string, words: string[]) =>
-        field === q || (words.length > 0 && words.every(w => w === q)) ? 0 : words.includes(q) ? 1 : 2;
+    const closeness = (field: string, words: string[], target: string) =>
+        field === target || (words.length > 0 && words.every(w => w === target)) ? 0 : words.includes(target) ? 1 : 2;
     const strongs: LexiconEntry[] = [];
     const glosses: LexiconEntry[] = [];
     const translits: LexiconEntry[][] = [[], [], []];
@@ -74,12 +78,12 @@ export async function searchLexicon(query: string, opts: LexiconSearchOptions = 
         if (glossMatches(entry.gloss)) { glosses.push(entry); return; }
         const translit = foldDiacritics(entry.transliteration).trim();
         if (wordStart.test(translit)) {
-            translits[closeness(translit, translit.split(/[^\p{L}\p{N}]+/u).filter(Boolean))].push(entry);
+            translits[closeness(translit, translit.split(nonWord).filter(Boolean), q)].push(entry);
             return;
         }
-        const forms = foldDiacritics(entry.lemma).split(/\s+/).filter(Boolean);
+        const forms = foldDiacritics(entry.lemma).split(nonWord).filter(Boolean);
         const whole = forms.join(' ');
-        if (whole.startsWith(q) || forms.some(form => form.startsWith(q))) lemmas[closeness(whole, forms)].push(entry);
+        if (whole.startsWith(qLemma) || forms.some(form => form.startsWith(qLemma))) lemmas[closeness(whole, forms, qLemma)].push(entry);
     });
     // An English word should not also offer mustard for "sin" (sinapi). A
     // lemma match stays: a few glosses cite a Greek or Hebrew word
