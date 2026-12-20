@@ -202,6 +202,17 @@ try {
     expectAt('browser Back', s, 'Genesis 2', 'Gen 2');
     check('browser Back adds no trail entry', JSON.stringify(s.trail) === JSON.stringify(trailAfterJump), `${trailAfterJump.join(', ')} -> ${s.trail.join(', ')}`);
 
+    // ── #520: the route announcer names the passage a palette jump goes to ──
+    await freshAtGenesis1();
+    await next('Genesis 2');
+    await paletteJump('Ps 23:4');
+    await page.waitForTimeout(200);
+    const announced = await page.evaluate(() => document.querySelector('#svelte-announcer')?.textContent?.trim());
+    check('palette jump: the announcer names Psalms 23 at once', announced === 'Psalms 23 - Codex Scriptura', announced);
+    await waitForHeading('Psalms 23');
+    const announcedAfter = await page.evaluate(() => document.querySelector('#svelte-announcer')?.textContent?.trim());
+    check('palette jump: the announcer still names Psalms 23 once it lands', announcedAfter === 'Psalms 23 - Codex Scriptura', announcedAfter);
+
     // ── #530: a verse anchor does not follow the reader to the next chapter ──
     await freshAtGenesis1();
     await page.goto(`${new URL(page.url()).origin}/read?book=John&chapter=3#verse-16`);
