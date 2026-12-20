@@ -94,6 +94,13 @@ describe('SelectionToolbar', () => {
         await waitFor(() => expect(document.querySelector('.theme-popover')).toBeNull());
     });
 
+    it('is a toolbar named for what it acts on, following the count', async () => {
+        const { pane } = setup([2]);
+        expect(screen.getByRole('toolbar', { name: `Actions for ${(1).toLocaleString()} selected verse` })).toBe(toolbar());
+        pane.selectedVerses = [1, 2, 4];
+        await waitFor(() => expect(screen.getByRole('toolbar', { name: `Actions for ${(3).toLocaleString()} selected verses` })).toBe(toolbar()));
+    });
+
     // Where the column is narrow the words are hidden visually (issue #544); jsdom has no layout, so this checks what that relies on
     it('every action keeps its word as its name and has a tooltip, so it can show its icon alone', () => {
         setup([2], { onSendToScratchPad: vi.fn() });

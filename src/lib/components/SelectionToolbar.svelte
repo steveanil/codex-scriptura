@@ -185,7 +185,7 @@
             </div>
         {/if}
 
-        <div class="selection-toolbar" class:with-edit={selectionNotes.length > 0}>
+        <div class="selection-toolbar" class:with-edit={selectionNotes.length > 0} role="toolbar" aria-label="Actions for {plural(pane.selectedVerses.length, 'selected verse')}">
             <div class="toolbar-group">
                 <span class="selection-count">{plural(pane.selectedVerses.length, 'verse')} selected</span>
 
