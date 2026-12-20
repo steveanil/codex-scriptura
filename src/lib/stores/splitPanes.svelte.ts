@@ -249,6 +249,10 @@ export class PaneState {
         // Landed. Only now does the chapter become what the pane shows (and
         // what a later failure goes back to): a move overtaken before this
         // point leaves the verses and the snapshot as they were.
+        // People and places belong to the chapter they were read for, so
+        // another chapter shows none until its own arrive, even if that read
+        // fails. The same chapter read again keeps them: nothing flickers.
+        if (this.#shown?.book !== this.book || this.#shown?.chapter !== this.chapter) this.enrichment = null;
         this.verses = loaded;
         this.#shown = {
             translation: this.translation,

@@ -914,7 +914,7 @@ describe('PaneState loading gate and enrichment', () => {
         expect(pane.loading).toBe(false);
     });
 
-    it('enrichment keeps its previous value until the new chapter\'s arrives', async () => {
+    it('a new chapter shows none of the old chapter\'s people while its own are read', async () => {
         db.getEntitiesForChapter.mockResolvedValueOnce(ents('adam'));
         const pane = await makePane({ book: 'Gen', chapter: 1 });
         await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('adam')));
@@ -924,7 +924,7 @@ describe('PaneState loading gate and enrichment', () => {
         await pane.navigateToChapter(2);
         await vi.waitFor(() => expect(db.getEntitiesForChapter).toHaveBeenCalledTimes(2));
         expect(pane.loading).toBe(false);
-        expect(pane.enrichment).toEqual(ents('adam'));
+        expect(pane.enrichment).toBeNull();
         next.resolve(ents('cain'));
         await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('cain')));
     });
@@ -979,6 +979,70 @@ describe('PaneState loading gate and enrichment', () => {
         oldQuery.resolve(ents('noah'));
         await refresh;
         expect(pane.enrichment).toEqual(ents('ham'));
+    });
+
+    // Each chapter's people are named after its first verse
+    const perChapter = () => db.getEntitiesForChapter.mockImplementation(async (ids: string[]) => ents(ids[0]));
+
+    it('when the new chapter\'s people cannot be read, the old chapter\'s are not shown under it', async () => {
+        perChapter();
+        const pane = await makePane({ book: 'Gen', chapter: 1 });
+        await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('Gen.1.1')));
+
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        db.getEntitiesForChapter.mockRejectedValueOnce(new Error('disk'));
+        await pane.navigateTo('Exod', 1);
+        expectShowing(pane, 'KJV:Exod.1');
+        await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+        warn.mockRestore();
+        expect(pane.enrichment).toBeNull();
+    });
+
+    it('an empty chapter shows none of the previous chapter\'s people', async () => {
+        perChapter();
+        const pane = await makePane({ book: 'Gen', chapter: 1 });
+        await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('Gen.1.1')));
+
+        await pane.goTo({ book: 'Deut', chapter: 7 }, { silent: true });
+        expect(pane.verses).toEqual([]);
+        expect(pane.enrichment).toBeNull();
+    });
+
+    it('a move that fails keeps the chapter on screen and its people', async () => {
+        perChapter();
+        const pane = await makePane({ book: 'Gen', chapter: 1 });
+        await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('Gen.1.1')));
+
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        db.getChapter.mockRejectedValueOnce(new Error('disk'));
+        await pane.navigateTo('Exod', 1);
+        error.mockRestore();
+        expectShowing(pane, 'KJV:Gen.1');
+        expect(pane.loadError).toBe(true);
+        expect(pane.enrichment).toEqual(ents('Gen.1.1'));
+        await flush();
+        expect(pane.enrichment).toEqual(ents('Gen.1.1'));
+    });
+
+    it('the same chapter read again keeps its people until the new read lands', async () => {
+        perChapter();
+        const pane = await makePane({ book: 'Exod', chapter: 1 });
+        await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('Exod.1.1')));
+
+        const reread = deferred<ReturnType<typeof ents>>();
+        db.getEntitiesForChapter.mockImplementationOnce(() => reread.promise);
+        await pane.goTo({ book: 'Exod', chapter: 1 });
+        expect(pane.enrichment).toEqual(ents('Exod.1.1'));
+        reread.resolve(ents('again'));
+        await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('again')));
+
+        const other = deferred<ReturnType<typeof ents>>();
+        db.getEntitiesForChapter.mockImplementationOnce(() => other.promise);
+        await pane.switchTranslation('OEB');
+        expectShowing(pane, 'OEB:Exod.1');
+        expect(pane.enrichment).toEqual(ents('again'));
+        other.resolve(ents('oeb'));
+        await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('oeb')));
     });
 });
 
