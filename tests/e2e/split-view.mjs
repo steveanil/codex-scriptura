@@ -156,13 +156,22 @@ await pane0().locator('.verse[data-verse="3"]').click();
 await page.waitForSelector('.selection-toolbar', { timeout: 5000 });
 await page.locator('.color-picker .color-btn').first().click();
 await page.waitForFunction(() => !!document.querySelector('.pane-wrapper .verse[data-verse="3"]')?.style.backgroundColor, null, { timeout: 5000 }).catch(() => {});
+// Each pane reads the book's annotations through its own live query, so pane 1
+// can render after pane 0. Pane 1 tinting a highlight of its own, made after
+// pane 0's, shows it has re-read the table with pane 0's highlight in it.
+await page.locator('.pane-extra .verse[data-verse="4"]').click();
+await page.waitForSelector('.selection-toolbar', { timeout: 5000 });
+await page.locator('.color-picker .color-btn').first().click();
+await page.waitForFunction(() => !!document.querySelector('.pane-extra .verse[data-verse="4"]')?.style.backgroundColor, null, { timeout: 5000 }).catch(() => {});
 const bg0 = await pane0().locator('.verse[data-verse="3"]').evaluate((el) => el.style.backgroundColor);
 const bg1 = await page.locator('.pane-extra .verse[data-verse="3"]').evaluate((el) => el.style.backgroundColor);
 check('highlight tints only its own translation', !!bg0 && !bg1, `pane0=${bg0} pane1=${bg1 || 'clear'}`);
-await pane0().locator('.verse[data-verse="3"]').click();
-await page.waitForSelector('.selection-toolbar', { timeout: 5000 });
-await page.locator('.eraser-btn').click();
-await page.waitForFunction(() => !document.querySelector('.pane-wrapper .verse[data-verse="3"]')?.style.backgroundColor, null, { timeout: 5000 }).catch(() => {});
+for (const [verse, scope] of [[3, '.pane-wrapper'], [4, '.pane-extra']]) {
+    await page.locator(`${scope} .verse[data-verse="${verse}"]`).first().click();
+    await page.waitForSelector('.selection-toolbar', { timeout: 5000 });
+    await page.locator('.eraser-btn').click();
+    await page.waitForFunction(([s, v]) => !document.querySelector(`${s} .verse[data-verse="${v}"]`)?.style.backgroundColor, [scope, verse], { timeout: 5000 }).catch(() => {});
+}
 
 // ── Verse-anchored sync scroll ──
 await page.click('#sync-scroll-toggle');
