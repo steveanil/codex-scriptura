@@ -5,7 +5,8 @@
  * persistent profile in .e2e/chrome-profile so IndexedDB seeding (1-2 min
  * on first run) is paid once, not per run. The dev service worker serves
  * stale modules, so it is always blocked. Starts the dev server on :5199
- * itself if nothing is listening.
+ * itself if nothing is listening. E2E_PROFILE=/abs/dir runs on another
+ * profile instead: an empty directory is a fresh one.
  */
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +15,7 @@ import { chromium } from 'playwright-core';
 const PORT = 5199;
 export const BASE = `http://localhost:${PORT}`;
 
-const PROFILE_DIR = fileURLToPath(new URL('../../.e2e/chrome-profile', import.meta.url));
+const PROFILE_DIR = process.env.E2E_PROFILE || fileURLToPath(new URL('../../.e2e/chrome-profile', import.meta.url));
 
 async function serverUp() {
     try {
@@ -53,8 +54,11 @@ export async function launch() {
  * Open Genesis 1 in a solo reader on KJV. The persistent profile restores
  * whatever a previous run left behind (a crashed suite never reaches its
  * own cleanup): a split in kv.splitPanes, whose solo header controls are
- * hidden while it is up (issue #261), or a translation without Genesis
- * (OEB), which renders the empty state instead of verses (issue #400).
+ * hidden while it is up (issue #261), or another translation: WEB or ASV
+ * where suites assume KJV, or one without Genesis (OEB), which renders the
+ * empty state instead of verses (issue #400). A switch to KJV is waited
+ * out until it is saved, so a navigation straight afterwards still opens
+ * KJV (issue #481).
  */
 export async function openReader(page) {
     await page.goto(`${BASE}/read?book=Gen&chapter=1`);
@@ -71,9 +75,22 @@ export async function openReader(page) {
         await page.waitForSelector('.pane-extra', { state: 'detached', timeout: 10000 });
     }
     await page.waitForSelector('#book-selector-toggle', { timeout: 10000 });
-    if (await page.locator('.reader-empty').count() > 0) {
+    // With a single translation installed the picker is a badge, and that one is KJV
+    const picker = page.locator('#translation-picker');
+    if (await picker.count() > 0 && (await picker.inputValue()) !== 'KJV') {
         await page.selectOption('#translation-picker', 'KJV');
-        await page.waitForSelector('.verse[data-verse="1"]', { timeout: 30000 });
+        await page.waitForSelector('.verse[data-verse="1"][data-translation="KJV"]', { timeout: 30000 });
+        // The preference is written 500 ms after the switch and not on unload
+        await waitForAsync(page, () => new Promise((resolve) => {
+            const req = indexedDB.open('codex-scriptura');
+            req.onsuccess = () => {
+                const db = req.result;
+                const get = db.transaction('settings').objectStore('settings').get('default');
+                get.onsuccess = () => { resolve(get.result?.activeTranslation === 'KJV'); db.close(); };
+                get.onerror = () => { resolve(false); db.close(); };
+            };
+            req.onerror = () => resolve(false);
+        }), { timeout: 5000, what: 'the stored preference to read KJV' });
     }
 }
 
@@ -133,6 +150,13 @@ export function makeChecker() {
             const fails = results.filter((r) => !r.ok).length;
             console.log(`\n${results.length - fails}/${results.length} checks passed${fails ? ' - FAILURES ABOVE' : ' - ALL PASS'}`);
             process.exit(fails ? 1 : 0);
+        },
+        /** Stop a suite that cannot go on. It has not checked everything, so it fails whatever passed so far. */
+        abort(reason) {
+            const fails = results.filter((r) => !r.ok).length;
+            console.log(`\n${results.length - fails}/${results.length} checks passed before the suite stopped`);
+            console.log(`ABORTED: ${reason} (after ${results.length} checks)`);
+            process.exit(1);
         },
     };
 }

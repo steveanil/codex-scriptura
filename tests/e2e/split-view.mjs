@@ -12,7 +12,7 @@
 import { ensureServer, ensureTranslationInstalled, launch, makeChecker, openReader } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish } = makeChecker();
+const { check, finish, abort } = makeChecker();
 
 const ctx = await launch();
 const page = await ctx.newPage();
@@ -65,7 +65,7 @@ if (t0 === t1) {
     // Nothing below can pass without two translations; bail before the divergence wait hangs
     await ctx.close();
     if (server) server.kill();
-    finish();
+    abort(`both panes show ${t0}, so there is nothing to compare`);
 }
 
 // ── Comparison status (toolbar) ──
@@ -140,9 +140,9 @@ await page.waitForSelector('.dv-popover', { timeout: 5000 });
 check('clicking a shaded word opens the popover', await page.locator('.dv-popover').count() === 1);
 check('popover shows every compared rendering', await page.locator('.dv-popover .dv-render').count() >= 2);
 check('clicking a shaded word does not select the verse', await page.locator('.selection-toolbar').count() === 0);
-const wsHref = await page.locator('.dv-word-study-link').count()
-    ? await page.locator('.dv-word-study-link').getAttribute('href')
-    : '';
+// The lexicon row is looked up after the popover opens, so the link lands a moment later (issue #481)
+const wsLink = page.locator('.dv-word-study-link');
+const wsHref = await wsLink.waitFor({ timeout: 10000 }).then(() => wsLink.getAttribute('href')).catch(() => '');
 check("Word Study link carries the Strong's number", /\/search\?q=[GH]\d+.*mode=concordance/.test(wsHref), wsHref || 'no lexicon row');
 await page.keyboard.press('Escape');
 await page.waitForTimeout(200);
