@@ -22,8 +22,8 @@ const available = fs.existsSync(filePath);
 it.runIf(!!process.env.GOLDEN_REQUIRE_DATA)('kjv-verses.json was written by the pipeline', () => expect(available, filePath).toBe(true));
 
 describe.runIf(available)('golden word study - KJV', () => {
-    const words = { love: /\blove\b/gi, twelve: /\btwelve\b/gi };
-    const ids: Record<keyof typeof words, string[]> = { love: [], twelve: [] };
+    const words = { love: /\blove\b/gi, twelve: /\btwelve\b/gi, the: /\bthe\b/gi };
+    const ids: Record<keyof typeof words, string[]> = { love: [], twelve: [], the: [] };
 
     beforeAll(async () => {
         type Raw = { book: string; chapter: number; verse: number; osisId: string; text: string; lemmas?: string; align?: string };
@@ -33,6 +33,8 @@ describe.runIf(available)('golden word study - KJV', () => {
             const id = `KJV.${v.osisId}`;
             let wanted = false;
             for (const [word, re] of Object.entries(words) as [keyof typeof words, RegExp][]) {
+                // "the" only over John, to keep the load small
+                if (word === 'the' && v.book !== 'John') continue;
                 if (new RegExp(re.source, re.flags).test(v.text)) {
                     ids[word].push(id);
                     wanted = true;
@@ -43,6 +45,7 @@ describe.runIf(available)('golden word study - KJV', () => {
         await db.verses.bulkPut(records);
         ids.love.sort();
         ids.twelve.sort();
+        ids.the.sort();
     });
 
     it('"love" is credited to its content words only, never to the article', async () => {
@@ -61,5 +64,14 @@ describe.runIf(available)('golden word study - KJV', () => {
         expect(r.groups.reduce((s, g) => s + g.hitCount, 0)).toBe(r.totalHits + r.sharedHits);
         expect(r.groups.find(g => g.strongsId === 'H8147')?.hitCount).toBe(106);
         expect(r.groups.find(g => g.strongsId === 'H6240')?.hitCount).toBe(106);
+    });
+
+    it('"the" in John goes to the article where it renders it, alongside a content word or alone', async () => {
+        const r = await lemmaGroupSearch(ids.the, words.the);
+        expect(r.totalHits).toBe(1039);
+        // No occurrence of "the" in John is shared, so there are no extra credits.
+        expect(r.groups.reduce((s, g) => s + g.hitCount, 0) - r.totalHits).toBe(0);
+        expect(r.sharedHits).toBe(0);
+        expect(r.groups.find(g => g.strongsId === 'G3588')?.hitCount).toBe(718);
     });
 });

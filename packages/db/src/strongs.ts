@@ -86,8 +86,13 @@ export async function strongsSearch(
 /**
  * Function words whose Strong's number rides on a content word's span (the Greek article, the Hebrew object marker).
  * Add an entry only with a measurement of the alignment data behind it.
+ * Each maps to the English words that render it, so a query for one of those words inside such a span goes to the rider.
  */
-export const RIDER_STRONGS: ReadonlySet<string> = new Set(['G3588', 'H853']);
+export const RIDER_RENDERINGS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+    ['G3588', new Set(['the'])],
+    // The object marker is not translated
+    ['H853', new Set<string>()],
+]);
 
 /**
  * Parse a VerseRecord.align JSON string into typed spans.
@@ -111,13 +116,16 @@ export function parseAlignment(align: string | undefined): AlignedSpan[] {
  * phileo (G5368), ahab (H157)…, each carrying its lexicon entry.
  *
  * Occurrences not covered by any span (translator-supplied words, untagged
- * stretches) collect in a trailing group with strongsId null. When the IDs
- * covering an occurrence include a rider (RIDER_STRONGS) and at least one
- * other ID, the occurrence goes to the other IDs only: "love" under
- * G3588 G26 counts for G26, not for the article. Riders alone ("the" under
- * G3588) count for themselves. A span does not say which English word
- * answers to which ID, so a query for an English function word inside such
- * a span ("the" in "the love") is credited to the content word.
+ * stretches) collect in a trailing group with strongsId null. The IDs of
+ * every span covering an occurrence are pooled, and riders
+ * (RIDER_RENDERINGS) are handled in three cases:
+ *   1. Only riders cover it ("the" under G3588): it counts for them.
+ *   2. The matched word renders a rider present ("the" under G3588 G26):
+ *      it counts for that rider only.
+ *   3. Otherwise ("love" under G3588 G26): it counts for the other IDs only.
+ * Any other English word of such a span (a preposition, say) goes to the
+ * content word, because a span does not say which English word answers to
+ * which ID.
  *
  * An occurrence still covered by several IDs (a real compound such as
  * "twelve", H8147 H6240) is attributed to each of them. totalHits counts
@@ -179,8 +187,10 @@ export async function lemmaGroupSearch(
             } else {
                 const ids = new Set<string>();
                 for (const s of covering) for (const sid of s.strongs) ids.add(sid);
-                const content = [...ids].filter(sid => !RIDER_STRONGS.has(sid));
-                const credited = content.length > 0 ? content : [...ids];
+                const all = [...ids];
+                const content = all.filter(sid => !RIDER_RENDERINGS.has(sid));
+                const rendered = all.filter(sid => RIDER_RENDERINGS.get(sid)?.has(surface));
+                const credited = content.length === 0 ? all : rendered.length > 0 ? rendered : content;
                 if (credited.length > 1) sharedHits++;
                 for (const sid of credited) bump(sid, verse, surface);
             }

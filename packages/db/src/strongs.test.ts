@@ -208,6 +208,8 @@ describe('word-aligned search (issue #27)', () => {
                 // "seventy" covered by two overlapping spans, one carrying a rider
                 verse('Exod.24.1', 'seventy elders', [[0, 4, 'H7657'], [3, 7, 'H853 H376'], [8, 14, 'H2205']]),
                 verse('Neh.7.17', 'threescore', [[0, 10, 'H7970 H8346 H3967']]),
+                verse('Rom.5.5', 'the love of God', [[0, 8, 'G3588 G26'], [12, 15, 'G2316']]),
+                verse('Matt.10.2', 'the twelve apostles', [[0, 10, 'G3588 G1427 G1177'], [11, 19, 'G652']]),
             ]);
         });
 
@@ -218,6 +220,21 @@ describe('word-aligned search (issue #27)', () => {
         it('credits a rider with a content word to the content word only', async () => {
             const r = await search(['John.13.35'], 'love');
             expect(credits(r)).toEqual({ G26: 1 });
+            expect([r.totalHits, r.sharedHits]).toEqual([1, 0]);
+        });
+
+        it('credits a rendering of the rider to the rider only when it shares a span with a content word', async () => {
+            const the = await search(['Rom.5.5'], 'the');
+            expect(credits(the)).toEqual({ G3588: 1 });
+            expect([the.totalHits, the.sharedHits]).toEqual([1, 0]);
+            const love = await search(['Rom.5.5'], 'love');
+            expect(credits(love)).toEqual({ G26: 1 });
+            expect([love.totalHits, love.sharedHits]).toEqual([1, 0]);
+        });
+
+        it('credits a rendering of the rider to the rider only beside two content words', async () => {
+            const r = await search(['Matt.10.2'], 'the');
+            expect(credits(r)).toEqual({ G3588: 1 });
             expect([r.totalHits, r.sharedHits]).toEqual([1, 0]);
         });
 
