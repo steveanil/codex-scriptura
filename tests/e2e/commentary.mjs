@@ -172,9 +172,14 @@ await openCommentary();
 await page.waitForSelector('.commentary-panel .entry', { timeout: 20000 });
 await ctx.setOffline(true);
 await page.click('#next-chapter');
-await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry?.startsWith('catena-matt-16-'), null, { timeout: 20000 }).catch(() => {});
+// Keyed to what the panel shows, not to ids, so a passage running from 15 into 16 (#541) counts as Matthew 16's
+const onMatt16 = () => {
+    const name = document.querySelector('.commentary-panel .entry') ? document.querySelector('.commentary-panel .ref-name')?.textContent ?? '' : '';
+    return document.querySelector('.commentary-panel .passage-ref')?.getAttribute('title') === 'Passages in Matthew 16' && /^Matthew (16:\d|\d+:\d+-16:\d)/.test(name);
+};
+await page.waitForFunction(onMatt16, null, { timeout: 20000 }).catch(() => {});
 ids = await entryIds();
-check('with the network off, the next chapter and its commentary still load', ids.length > 0 && ids.every((id) => id.startsWith('catena-matt-16-')), ids[0]);
+check('with the network off, the next chapter and its commentary still load', ids.length === 1 && await page.evaluate(onMatt16), `${ids[0]}: ${await page.locator('.commentary-panel .ref-name').innerText().catch(() => '')}`);
 await ctx.setOffline(false);
 
 // ── Emphasis that ends on an escaped asterisk (#500) ──
