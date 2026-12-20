@@ -974,6 +974,14 @@ describe('toLocation is the passage that landed (issue #534)', () => {
         expect(saved).toEqual(at('Gen', 2));
         expect(structuredClone(pane.toLocation())).toEqual(at('Exod', 1));
     });
+
+    it('after a move that landed on a book the translation does not have', async () => {
+        const pane = await makePane({ book: 'Gen', chapter: 2 });
+        await pane.goTo({ book: 'Xyz', chapter: 1 });
+        expect(pane.loading).toBe(false);
+        expect(pane.verses).toEqual([]);
+        expect(pane.toLocation()).toEqual(at('Gen', 2));
+    });
 });
 
 describe('PaneState loading gate and enrichment', () => {

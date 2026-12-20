@@ -720,4 +720,16 @@ describe('the split layout saves the passage each pane landed on (issue #534)', 
             }
         });
     }
+
+    it('a save after pane 0 lands on a book its translation does not have keeps the passage it had shown', async () => {
+        kv.set('splitPanes', { count: 2, locations: [genesis1, psalm1] });
+        await boot(['KJV:Gen.1', 'WEB:Ps.1']);
+        window.history.pushState(null, '', '/read?book=Matt&chapter=5');
+        await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Matt&chapter=5') }, type: 'link' });
+        await settle();
+        expect(locations()).toEqual(['KJV:Matt.5', 'WEB:Ps.1']);
+        await fireEvent.click(syncScrollToggle());
+        expect(lastSave().syncScroll).toBe(true);
+        expect(lastSave().locations).toEqual([genesis1, psalm1]);
+    });
 });
