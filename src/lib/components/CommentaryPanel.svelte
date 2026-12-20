@@ -156,6 +156,14 @@
     // on arrival it waits for the entries, as it always has
     const outlineShown = $derived(place.outline ? (settled ? !settled.error : loaded !== null) : !!settled?.rows && entries.length === 0);
     const hasProvenance = $derived(entries.some((e) => e.excerpts?.length));
+    // The source the passage being read was printed in: the record whose url its own page link starts with,
+    // else every source of the commentary, so a work read from several volumes never names just one
+    const sources = $derived.by(() => {
+        const all = current?.resource.provenance ?? [];
+        const page = entry?.source ? sourceLocatorUrl(entry.source) : null;
+        const from = page ? all.find((p) => page === p.url || page.startsWith(p.url.endsWith('/') ? p.url : `${p.url}/`)) : undefined;
+        return from ? [from] : all;
+    });
 
     function label(e: CommentaryEntry): string {
         const a = parseOsisId(e.startRef)!, b = parseOsisId(e.endRef)!;
@@ -376,7 +384,7 @@
                                 <p class="byline">{[current.resource.author, current.resource.publisher].filter(Boolean).join(', ')}</p>
                                 <!-- The separator is an expression: Svelte trims plain spaces at the edge of a block -->
                                 <p class="byline">
-                                    {current.resource.license.name}{#each current.resource.provenance.slice(0, 1) as p (p.sourceId)}{' · source: '}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.name}</a>{/each}
+                                    {current.resource.license.name}{#if sources.length}{sources.length === 1 ? ' · source: ' : ' · sources: '}{/if}{#each sources as p, i (p.sourceId)}{i ? ', ' : ''}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.name}</a>{/each}
                                 </p>
                                 {#if hasProvenance}
                                     <p class="note provenance-note">

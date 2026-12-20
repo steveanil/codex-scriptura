@@ -434,6 +434,44 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         expect(q(container, '.entry .commentary > p').textContent).toBe('Fixture Father. On the witness.');
     });
 
+    describe('About this text names the volume the passage being read came from', () => {
+        const vol = (sourceId: string, name: string, item: string) => ({ sourceId, name, url: `https://archive.org/details/${item}`, license: 'public-domain' });
+        const volumes = [
+            // A url that is a prefix of another item's name must not match it
+            vol('decoy', 'Decoy volume', 'catenaaureacomme0'),
+            vol('matt', 'Volume on St. Matthew', 'catenaaureacomme00thomuoft'),
+            vol('john', 'Volume on St. John', 'catenaaureacomme04thomuoft'),
+        ];
+        const sourceLine = (c: HTMLElement) => [...c.querySelectorAll('.resource .byline')][1].textContent!.replace(/\s+/g, ' ').trim();
+        const links = (c: HTMLElement) => [...c.querySelectorAll('.resource .byline a')].map((a) => a.getAttribute('href'));
+        beforeEach(() => {
+            manifest = asManifest([[DATASET, RESOURCE, 'Catena Aurea']]);
+            (manifest.resources[0] as { provenance: unknown }).provenance = volumes;
+        });
+
+        it('shows the one volume whose page the passage links to', async () => {
+            await receipt(DATASET);
+            const { container } = mount();
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            await openOutline(container);
+            expect(sourceLine(container)).toBe('Public domain · source: Volume on St. John');
+            expect(links(container)).toEqual(['https://archive.org/details/catenaaureacomme04thomuoft']);
+        });
+
+        it('lists every volume when the chapter has no passage, or the passage has no source', async () => {
+            await receipt(DATASET);
+            const { container, rerender } = mount({ chapter: 2 });
+            await vi.waitFor(() => expect(container.textContent).toContain('This commentary has nothing on John 2.'));
+            expect(sourceLine(container)).toBe('Public domain · sources: Decoy volume, Volume on St. Matthew, Volume on St. John');
+            expect(links(container)).toHaveLength(3);
+            await addEntry('fx-john-3-1', 'John.3.1', 'John.3.1', '> There was a man.\n\n**Fixture Father.** No source here.');
+            await rerender({ chapter: 3 });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['fx-john-3-1']));
+            await openOutline(container);
+            expect(sourceLine(container)).toBe('Public domain · sources: Decoy volume, Volume on St. Matthew, Volume on St. John');
+        });
+    });
+
     it('tells apart two passages that hold the same range, on the bar, in the outline and at the foot', async () => {
         await addEntry('catena-john-1-4_2', 'John.1.4', 'John.1.4', '> In him was life.\n\n**Fixture Father.** The second block on this verse.');
         await receipt(DATASET);
