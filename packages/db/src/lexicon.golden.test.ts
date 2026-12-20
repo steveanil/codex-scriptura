@@ -55,4 +55,16 @@ describe.runIf(available)('golden lexicon lookups', () => {
         expect(await ids('αγαπ')).toEqual(['G25', 'G26', 'G27']);
         expect(await ids('אהב')).toEqual(['H157', 'H158', 'H160']);
     });
+
+    it('a lemma typed in its own script is found even where a gloss cites it', async () => {
+        expect(await ids('ἔχω')).toContain('G2192');
+        expect(await ids('ἄρχω')).toContain('G757');
+        expect(await ids('עוף')).toContain('H5776');
+    });
+
+    it('final letters typed in their usual form', async () => {
+        expect(await ids('λογοσ')).toEqual(['G3056']);
+        expect(await ids('θεοσ')).toContain('G2316');
+        expect(await ids('שלומ')).toContain('H7965');
+    });
 });

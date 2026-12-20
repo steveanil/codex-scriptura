@@ -23,6 +23,10 @@ beforeAll(async () => {
         entry('G3475', 'Μωσῆς Μωϋσῆς', 'Mōsēs', 'Moses'),
         entry('H157', 'אָהַב אָהֵב', "'âhab", 'have affection, love'),
         entry('H158', 'אַהַב', "'ahab", 'amours, loves'),
+        entry('G2192', 'ἔχω', 'échō', 'be, have'),
+        entry('G203', 'ἀκροβυστία', 'akrobystía', 'uncircumcised (with G2192 (ἔχω))'),
+        entry('G3056', 'λόγος', 'lógos', 'account, word'),
+        entry('H7965', 'שָׁלוֹם', 'shalowm', 'safe, well'),
         // Rank fixtures: ids sort in the opposite order to the expected ranks
         entry('A1', 'zebra', 'x', 'y'),
         entry('A2', 'q', 'zebrakos', 'y'),
@@ -73,13 +77,23 @@ describe('searchLexicon', () => {
         expect(ids(await searchLexicon('μωυ'))).toEqual(['G3475']);
     });
 
+    it('finds a lemma typed in its own script even when a gloss cites it', async () => {
+        expect(ids(await searchLexicon('ἔχω'))).toEqual(['G203', 'G2192']);
+    });
+
+    it('takes a final letter typed in its usual form as the same letter', async () => {
+        expect(ids(await searchLexicon('λογοσ'))).toEqual(['G3056']);
+        expect(ids(await searchLexicon('שלומ'))).toEqual(['H7965']);
+        expect(ids(await searchLexicon('λόγος'))).toEqual(['G3056']);
+    });
+
     it("matches a Strong's number exactly", async () => {
         expect(ids(await searchLexicon('g26'))).toEqual(['G26']);
         expect(ids(await searchLexicon('G2'))).toEqual([]);
     });
 
-    it("gives Strong's number then gloss, and drops transliteration and lemma hits when a gloss matches", async () => {
-        expect(ids(await searchLexicon('zebra'))).toEqual(['A4', 'A3']);
+    it("gives Strong's number, gloss, then lemma, and drops transliteration hits when a gloss matches", async () => {
+        expect(ids(await searchLexicon('zebra'))).toEqual(['A4', 'A3', 'A1']);
     });
 
     it("gives Strong's number, then transliteration, then lemma when no gloss matches", async () => {
