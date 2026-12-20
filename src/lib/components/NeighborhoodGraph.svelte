@@ -5,10 +5,9 @@
         layoutNeighborhood,
         nodeShape,
         nodeKind,
+        NODE_KINDS,
         diamondPath,
         NEIGHBORHOOD_VIEW,
-        VERSE_OT_COLOR,
-        VERSE_NT_COLOR,
         PERSON_COLOR,
         PLACE_COLOR,
         EVENT_COLOR,
@@ -172,7 +171,7 @@
                         'stroke-width': p.node.id === selectedId ? 2.5 : p.depth === 0 ? 1.5 : 0,
                         role: 'button',
                         tabindex: 0,
-                        'aria-label': `Inspect ${p.node.label}, ${nodeKind(p.node)}`,
+                        'aria-label': `Inspect ${p.node.label}, ${nodeKind(p.node).label}`,
                         onclick: () => handleNodeClick(p),
                         onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleNodeClick(p); } },
                     }}
@@ -196,11 +195,9 @@
         </svg>
 
         <div class="legend">
-            <span class="legend-item"><span class="dot" style="background:{VERSE_OT_COLOR}"></span>OT verse</span>
-            <span class="legend-item"><span class="dot" style="background:{VERSE_NT_COLOR}"></span>NT verse</span>
-            <span class="legend-item"><span class="dot diamond" style="background:{PERSON_COLOR}"></span>Person</span>
-            <span class="legend-item"><span class="dot diamond" style="background:{PLACE_COLOR}"></span>Place</span>
-            <span class="legend-item"><span class="dot diamond" style="background:{EVENT_COLOR}"></span>Event</span>
+            {#each NODE_KINDS as kind (kind.id)}
+                <span class="legend-item"><span class="dot" class:diamond={kind.shape === 'diamond'} style="background:{kind.color}"></span>{kind.label}</span>
+            {/each}
             <span class="legend-note">· dashed = mentioned in</span>
         </div>
     </div>

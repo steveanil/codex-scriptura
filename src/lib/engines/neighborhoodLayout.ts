@@ -101,10 +101,20 @@ export function nodeShape(node: GraphNode): 'circle' | 'diamond' {
  */
 export const DIAMOND_SCALE = 1.2;
 
-/** What a node is, in the legend's words, for its accessible name. */
-export function nodeKind(node: GraphNode): string {
-    if (node.type !== 'verse') return node.type;
-    return nodeFill(node) === VERSE_NT_COLOR ? 'NT verse' : 'OT verse';
+/** The kinds of node, in legend order: the legend and each node's accessible name both read from here. */
+export const NODE_KINDS = [
+    { id: 'ot', label: 'OT verse', color: VERSE_OT_COLOR, shape: 'circle' },
+    { id: 'nt', label: 'NT verse', color: VERSE_NT_COLOR, shape: 'circle' },
+    { id: 'person', label: 'Person', color: PERSON_COLOR, shape: 'diamond' },
+    { id: 'place', label: 'Place', color: PLACE_COLOR, shape: 'diamond' },
+    { id: 'event', label: 'Event', color: EVENT_COLOR, shape: 'diamond' },
+] as const;
+export type NodeKind = (typeof NODE_KINDS)[number];
+
+/** Which of NODE_KINDS a node is. */
+export function nodeKind(node: GraphNode): NodeKind {
+    const id = node.type !== 'verse' ? node.type : nodeFill(node) === VERSE_NT_COLOR ? 'nt' : 'ot';
+    return NODE_KINDS.find((k) => k.id === id) ?? NODE_KINDS[0];
 }
 
 /** A square stood on its corner, centred on (x, y). */

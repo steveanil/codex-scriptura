@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { layoutNeighborhood, bfsDepths, nodeFill, nodeShape, nodeKind, diamondPath, DIAMOND_SCALE, NEIGHBORHOOD_VIEW, VERSE_OT_COLOR, VERSE_NT_COLOR, PERSON_COLOR } from './neighborhoodLayout';
+import { layoutNeighborhood, bfsDepths, nodeFill, nodeShape, nodeKind, NODE_KINDS, diamondPath, DIAMOND_SCALE, NEIGHBORHOOD_VIEW, VERSE_OT_COLOR, VERSE_NT_COLOR, PERSON_COLOR } from './neighborhoodLayout';
 import type { GraphNode, GraphEdge } from '@codex-scriptura/core';
 
 function verse(osis: string): GraphNode {
@@ -110,11 +110,17 @@ describe('nodeShape', () => {
 });
 
 describe('nodeKind', () => {
-    it("gives the legend's word for each kind of node", () => {
-        expect(nodeKind(verse('Gen.7.11'))).toBe('OT verse');
-        expect(nodeKind(verse('John.1.1'))).toBe('NT verse');
-        expect(nodeKind(person('moses_1', 'Moses'))).toBe('person');
-        expect(nodeKind({ id: 'place:egypt_1', type: 'place', label: 'Egypt' })).toBe('place');
-        expect(nodeKind({ id: 'event:the_flood', type: 'event', label: 'The Flood' })).toBe('event');
+    const one = [verse('Gen.7.11'), verse('John.1.1'), person('moses_1', 'Moses'), { id: 'place:egypt_1', type: 'place', label: 'Egypt' } as GraphNode, { id: 'event:the_flood', type: 'event', label: 'The Flood' } as GraphNode];
+
+    it("gives the legend's label for each kind of node", () => {
+        expect(one.map((n) => nodeKind(n).label)).toEqual(['OT verse', 'NT verse', 'Person', 'Place', 'Event']);
+    });
+
+    it('names exactly the kinds the legend lists, with their colours and shapes', () => {
+        expect(new Set(one.map((n) => nodeKind(n).label))).toEqual(new Set(NODE_KINDS.map((k) => k.label)));
+        for (const n of one) {
+            expect(nodeKind(n).color).toBe(nodeFill(n));
+            expect(nodeKind(n).shape).toBe(nodeShape(n));
+        }
     });
 });

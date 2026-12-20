@@ -30,7 +30,7 @@ async function mount() {
         onOpenVerse: vi.fn(),
         onBack: vi.fn(),
     });
-    await waitFor(() => expect(result.getByRole('button', { name: 'Inspect The Flood, event' })).toBeTruthy());
+    await waitFor(() => expect(result.getByRole('button', { name: 'Inspect The Flood, Event' })).toBeTruthy());
     return { ...result, onRecenter };
 }
 
@@ -38,13 +38,13 @@ describe('NeighborhoodGraph node shapes', () => {
     it("names each node's kind in words, so neither colour nor shape is the only cue", async () => {
         const { container } = await mount();
         const names = [...container.querySelectorAll('svg .node')].map((n) => n.getAttribute('aria-label')).sort();
-        expect(names).toEqual(['Inspect Gen 7:11, OT verse', 'Inspect Gen 8:13, OT verse', 'Inspect The Flood, event']);
+        expect(names).toEqual(['Inspect Gen 7:11, OT verse', 'Inspect Gen 8:13, OT verse', 'Inspect The Flood, Event']);
     });
 
     it('draws an OT verse as a circle and an event as a diamond path', async () => {
         const { getByRole } = await mount();
         const verse = getByRole('button', { name: 'Inspect Gen 8:13, OT verse' });
-        const event = getByRole('button', { name: 'Inspect The Flood, event' });
+        const event = getByRole('button', { name: 'Inspect The Flood, Event' });
         expect(verse.tagName).toBe('circle');
         expect(verse.classList.contains('node')).toBe(true);
         expect(event.tagName).toBe('path');
@@ -60,14 +60,14 @@ describe('NeighborhoodGraph node shapes', () => {
         const name = () => container.querySelector('.node-name')?.textContent;
         const sub = () => container.querySelector('.node-sub')?.textContent ?? '';
 
-        await fireEvent.click(getByRole('button', { name: 'Inspect The Flood, event' }));
+        await fireEvent.click(getByRole('button', { name: 'Inspect The Flood, Event' }));
         expect(name()).toBe('The Flood');
         expect(sub()).toContain('Event');
 
         await fireEvent.click(getByRole('button', { name: 'Inspect Gen 8:13, OT verse' }));
         expect(name()).toBe('Gen 8:13');
 
-        await fireEvent.keyDown(getByRole('button', { name: 'Inspect The Flood, event' }), { key: 'Enter' });
+        await fireEvent.keyDown(getByRole('button', { name: 'Inspect The Flood, Event' }), { key: 'Enter' });
         expect(name()).toBe('The Flood');
 
         await fireEvent.keyDown(getByRole('button', { name: 'Inspect Gen 8:13, OT verse' }), { key: 'Enter' });
@@ -78,13 +78,21 @@ describe('NeighborhoodGraph node shapes', () => {
         const { getByRole, container } = await mount();
         const panelDot = () => container.querySelector('.side-panel .node-dot')!;
 
-        await fireEvent.click(getByRole('button', { name: 'Inspect The Flood, event' }));
+        await fireEvent.click(getByRole('button', { name: 'Inspect The Flood, Event' }));
         expect(container.querySelector('.node-name')?.textContent).toBe('The Flood');
         expect(panelDot().classList.contains('diamond')).toBe(true);
 
         await fireEvent.click(getByRole('button', { name: 'Inspect Gen 8:13, OT verse' }));
         expect(container.querySelector('.node-name')?.textContent).toBe('Gen 8:13');
         expect(panelDot().classList.contains('diamond')).toBe(false);
+    });
+
+    it("names each node with a word the legend shows", async () => {
+        const { container } = await mount();
+        const legend = [...container.querySelectorAll('.legend-item')].map((i) => i.textContent?.trim());
+        const kinds = [...container.querySelectorAll('svg .node')].map((n) => n.getAttribute('aria-label')!.split(', ').at(-1));
+        expect(kinds.length).toBeGreaterThan(0);
+        for (const k of kinds) expect(legend).toContain(k);
     });
 
     it('shows round legend swatches for verses and diamond ones for entities', async () => {
