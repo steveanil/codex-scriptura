@@ -25,15 +25,14 @@ export interface LexiconSearchOptions {
 }
 
 /**
- * Search the lexicon, Hebrew and Greek together. An entry matches, and is
- * ranked in this order, when the query is:
- *   1. its Strong's number (exact);
- *   2. a whole word or phrase of its gloss ("sin" does not match "sincerely"),
- *      or whatever `opts.gloss` accepts;
- *   3. the start of a word of its transliteration ("agap" finds agápē);
- *   4. the start of one of its lemma's forms ("αγαπ" finds ἀγάπη).
- * Query and fields are folded first: lower case, accents, breathings and
- * vowel points dropped.
+ * Search the lexicon, Hebrew and Greek together. An entry whose Strong's
+ * number is the query comes first. Then the entries whose gloss holds the
+ * query as a whole word or phrase ("sin" does not match "sincerely"), or
+ * whatever `opts.gloss` accepts. Only when no gloss matches is the query
+ * taken as an original word: entries whose transliteration has a word
+ * starting with it ("agap" finds agápē), then entries with a lemma form
+ * starting with it ("αγαπ" finds ἀγάπη). Query and fields are folded first:
+ * lower case, accents, breathings and vowel points dropped.
  *
  * This is a full table scan (~14K rows) - suitable for interactive search with
  * debouncing but not for high-frequency programmatic use.
@@ -59,5 +58,6 @@ export async function searchLexicon(query: string, opts: LexiconSearchOptions = 
         else if (wordStart.test(foldDiacritics(entry.transliteration))) ranked[2].push(entry);
         else if (foldDiacritics(entry.lemma).split(/\s+/).some(form => form.startsWith(q))) ranked[3].push(entry);
     });
-    return ranked.flat();
+    // An English word should not also offer mustard for "sin" (sinapi)
+    return ranked[1].length > 0 ? [...ranked[0], ...ranked[1]] : ranked.flat();
 }

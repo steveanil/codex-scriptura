@@ -28,6 +28,9 @@ beforeAll(async () => {
         entry('A2', 'q', 'zebrakos', 'y'),
         entry('A3', 'q', 'x', 'a zebra'),
         entry('A4', 'q', 'x', 'y', 'Zebra'),
+        entry('B1', 'okapi', 'x', 'y'),
+        entry('B2', 'q', 'okapis', 'y'),
+        entry('B3', 'q', 'x', 'y', 'Okapi'),
     ]);
 });
 
@@ -36,7 +39,7 @@ const ids = (hits: LexiconEntry[]) => hits.map((e) => e.id);
 describe('searchLexicon', () => {
     it('matches a gloss on whole words only', async () => {
         expect(ids(await searchLexicon('love'))).toEqual(['G25', 'G26', 'H157']);
-        expect(ids(await searchLexicon('sin'))).toEqual(['G266', 'G4616']);
+        expect(ids(await searchLexicon('sin'))).toEqual(['G266']);
     });
 
     it('matches a multi-word query as a phrase', async () => {
@@ -75,8 +78,12 @@ describe('searchLexicon', () => {
         expect(ids(await searchLexicon('G2'))).toEqual([]);
     });
 
-    it("ranks Strong's number, then gloss, then transliteration, then lemma", async () => {
-        expect(ids(await searchLexicon('zebra'))).toEqual(['A4', 'A3', 'A2', 'A1']);
+    it("gives Strong's number then gloss, and drops transliteration and lemma hits when a gloss matches", async () => {
+        expect(ids(await searchLexicon('zebra'))).toEqual(['A4', 'A3']);
+    });
+
+    it("gives Strong's number, then transliteration, then lemma when no gloss matches", async () => {
+        expect(ids(await searchLexicon('okapi'))).toEqual(['B3', 'B2', 'B1']);
     });
 
     it('returns nothing for an empty or blank query', async () => {
