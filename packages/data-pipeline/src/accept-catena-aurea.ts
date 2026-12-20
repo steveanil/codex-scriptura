@@ -35,6 +35,7 @@ import { catenaOcrProblems, loadCatenaOcrManifest } from './core/catena-ocr-arch
 import { catenaOracleProblems } from './core/catena-oracle-files.js';
 import { sha256String } from './core/checksums.js';
 import { verseRef } from './core/verse-ref.js';
+import { excerptSpan, findingQuestionProblem, type QuestionRecord } from './catena-provenance.js';
 import type { RawCommentaryEntry } from '@codex-scriptura/core';
 
 export type ReviewedDiscrepancy = {
@@ -178,11 +179,12 @@ export function heldOutLeaves(file: string = path.resolve(import.meta.dirname, '
 /**
  * Open omissions that cannot be read because their excerpt runs over a
  * held-out benchmark page. Such a finding is neither cleared nor waived: it
- * is deferred only while an open question names it, so the reader shows the
- * excerpt as questioned, and the gate lists it by id every time it runs.
+ * is deferred only while one open question stands for it and the corpus as
+ * built (`generated`, by entry id) marks that very excerpt as possibly
+ * incomplete with that question, and the gate lists it by id every time it
+ * runs. A question bound to any other excerpt, or to none, fails the gate.
  */
-export function deferredOmissions<T extends { id: string; kind: string; detail: string; item?: string }>(open: T[], index: Record<string, { excerptLeaves: number[] }>, held: Set<string>, questions: Array<{ status: string; finding?: string }>, exceptions: GateException[]): T[] {
-    const asked = new Set(questions.filter((q) => q.status === 'open' && q.finding).map((q) => q.finding));
+export function deferredOmissions<T extends { id: string; kind: string; detail: string; item?: string }>(open: T[], index: Record<string, { excerptLeaves: number[] }>, held: Set<string>, questions: QuestionRecord[], exceptions: GateException[], generated: Map<string, Pick<RawCommentaryEntry, 'content' | 'excerpts'>>): T[] {
     const excepted = new Set(exceptions.map((x) => `${x.finding}:${x.findingFingerprint}`));
     return open.filter((f) => {
         if (!excepted.has(`${f.id}:${findingFingerprint(f)}`)) return false;
@@ -192,12 +194,22 @@ export function deferredOmissions<T extends { id: string; kind: string; detail: 
         if (!leaves) throw new Error(`[accept:catena] the gate exception for ${f.id} names ${entry}, which is not in the review index`);
         const i = Number(n) - 1;
         if (!Number.isInteger(i) || i < 0 || i >= leaves.length) throw new Error(`[accept:catena] the gate exception for ${f.id} names excerpt ${n} of ${entry}, which has ${leaves.length} excerpts`);
-        const last = leaves[i + 1] ?? leaves[i];
+        const [first, last] = excerptSpan(leaves, i);
         // The exception names the page it was approved for: it must be the finding's scan and a leaf the excerpt stands on
         const x = exceptions.find((e) => e.finding === f.id && e.findingFingerprint === findingFingerprint(f))!;
-        if (x.item !== f.item || x.leaf < leaves[i] || x.leaf > last) throw new Error(`[accept:catena] the gate exception for ${f.id} names ${x.item} leaf ${x.leaf}, but the excerpt stands on ${f.item} leaves ${leaves[i]}-${last}`);
-        if (!asked.has(f.id)) return false;
-        for (let leaf = leaves[i]; leaf <= last; leaf++) if (held.has(`${f.item}#${leaf}`)) return true;
+        if (x.item !== f.item || x.leaf < first || x.leaf > last) throw new Error(`[accept:catena] the gate exception for ${f.id} names ${x.item} leaf ${x.leaf}, but the excerpt stands on ${f.item} leaves ${first}-${last}`);
+        const standing = questions.filter((q) => q.status === 'open' && q.finding === f.id);
+        if (!standing.length) return false;
+        if (standing.length > 1) throw new Error(`[accept:catena] finding ${f.id} has ${standing.length} open questions standing for it; one question marks one excerpt`);
+        const q = standing[0];
+        const built = generated.get(entry);
+        if (!built) throw new Error(`[accept:catena] finding ${f.id}: the corpus as built has no entry ${entry}`);
+        // The same check the import placed the warning by, then what the import actually wrote
+        const misplaced = findingQuestionProblem(q, { id: entry, content: built.content, item: f.item ?? '', excerptLeaves: leaves });
+        if (misplaced) throw new Error(`[accept:catena] ${misplaced}`);
+        const meta = built.excerpts?.[i];
+        if (meta?.text !== 'possibly-incomplete' || meta.question !== q.question) throw new Error(`[accept:catena] finding ${f.id}: the corpus as built does not mark excerpt ${n} of ${entry} as possibly incomplete with its question`);
+        for (let leaf = first; leaf <= last; leaf++) if (held.has(`${f.item}#${leaf}`)) return true;
         return false;
     });
 }
@@ -275,7 +287,7 @@ if (process.argv[1] && process.argv[1].endsWith('accept-catena-aurea.ts')) {
     const open = unresolved(findings, reviewed);
     const unread = openOmissions(findings, reviewed);
     const exceptions = loadGateExceptions();
-    const deferred = deferredOmissions(unread, review, heldOutLeaves(), loadProvenanceRecords().questions, exceptions);
+    const deferred = deferredOmissions(unread, review, heldOutLeaves(), loadProvenanceRecords().questions, exceptions, new Map(entries.map((e) => [e.id, e])));
     const unused = exceptions.filter((x) => !deferred.some((f) => f.id === x.finding));
     if (unused.length) {
         for (const x of unused) console.log(`  ${x.finding} (approved ${x.approved})`);

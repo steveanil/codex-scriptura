@@ -36,6 +36,42 @@ export function questionRecordProblems(questions: QuestionRecord[], items: strin
 }
 
 const unescape = (s: string) => s.replace(/\\(.)/g, '$1');
+const paragraphsOf = (content: string) => content.split(/\n[ \t]*\n+/).filter((p) => p.trim() !== '');
+
+/** The excerpts of an entry whose text holds `text`, by their index among its excerpts. */
+export function excerptsHolding(content: string, text: string): number[] {
+    return paragraphsOf(content).filter((p) => p.startsWith('**')).flatMap((p, i) => (unescape(p).includes(text) ? [i] : []));
+}
+
+/** The leaves an excerpt stands on: its own, through the one the next excerpt begins on. */
+export function excerptSpan(excerptLeaves: number[], i: number): [number, number] {
+    return [excerptLeaves[i], excerptLeaves[i + 1] ?? excerptLeaves[i]];
+}
+
+/**
+ * Why an open question that stands for a gate finding does not mark the
+ * excerpt that finding names, or null. The import places the reader's
+ * warning only where this allows, and the gate defers the finding only
+ * where this allows, so the two cannot settle on different excerpts.
+ */
+export function findingQuestionProblem(q: QuestionRecord, entry: { id: string; content: string; item: string; excerptLeaves: number[] }): string | null {
+    const named = /^([^#]+)#(\d+)$/.exec(q.finding ?? '');
+    const at = `finding ${q.finding}: its open question`;
+    if (!named) return `${at} does not name an entry and excerpt number`;
+    const [, id, n] = named;
+    const i = Number(n) - 1;
+    if (q.entry !== id) return `${at} is asked of ${q.entry}, not ${id}`;
+    if (entry.id !== id) return `${at} was checked against ${entry.id}, not ${id}`;
+    if (q.item !== entry.item) return `${at} names scan ${q.item}, but ${id} was read in ${entry.item}`;
+    if (i < 0 || i >= entry.excerptLeaves.length) return `${at} names excerpt ${n}, but ${id} has ${entry.excerptLeaves.length}`;
+    if (!q.excerpt) return `${at} quotes no text of the excerpt, so the reader would mark none`;
+    const hits = excerptsHolding(entry.content, q.excerpt);
+    if (hits.length !== 1) return `${at} quotes "${q.excerpt}", which is in ${hits.length} excerpts of ${id}`;
+    if (hits[0] !== i) return `${at} quotes "${q.excerpt}", which is in excerpt ${hits[0] + 1} of ${id}, not excerpt ${n}`;
+    const [from, to] = excerptSpan(entry.excerptLeaves, i);
+    if (q.leaf < from || q.leaf > to) return `${at} is recorded on leaf ${q.leaf}, but excerpt ${n} stands on leaves ${from}-${to}`;
+    return null;
+}
 // A reading counts as a person's only when its record says so; the reviewer's name is never taken as evidence
 const reviewerKind = (r: PageReview): 'ai' | 'human' => (r.reviewerKind === 'human' ? 'human' : 'ai');
 
@@ -49,7 +85,8 @@ export function excerptProvenance(entries: TracedEntry[], records: ProvenanceRec
         if (!was || r.reviewed > was.reviewed) margin.set(key, { reviewed: r.reviewed, reviewer: reviewerKind(r) });
     }
     const corrected = new Map(records.citationCorrections.filter((c) => c.citation !== undefined).map((c) => [`${c.item}|${c.chapter}|${c.verseStart}|${c.verseEnd}|${c.occurrence ?? 1}|${c.excerpt}`, c]));
-    const open = records.questions.filter((q) => q.status === 'open' && q.excerpt);
+    // A question that stands for a gate finding is kept even without a quotation, so that it is refused rather than marking nothing
+    const open = records.questions.filter((q) => q.status === 'open' && (q.excerpt || q.finding));
     const ids = new Set(entries.map((e) => e.id));
     for (const q of open) if (!ids.has(q.entry) && !opts.partial) throw new Error(`[catena] an open question names an excerpt of ${q.entry}, which is not an entry of the corpus`);
     const seenRange = new Map<string, number>();
@@ -67,7 +104,9 @@ export function excerptProvenance(entries: TracedEntry[], records: ProvenanceRec
         const questions = open.filter((q) => q.entry === e.id);
         const asked = new Map<number, QuestionRecord>();
         for (const q of questions) {
-            const hits = excerpts.map((x, i) => (unescape(x.text).includes(q.excerpt!) ? i : -1)).filter((i) => i >= 0);
+            const misplaced = q.finding ? findingQuestionProblem(q, e) : null;
+            if (misplaced) throw new Error(`[catena] ${misplaced}`);
+            const hits = excerptsHolding(e.content, q.excerpt!);
             if (hits.length !== 1) throw new Error(`[catena] the open question on leaf ${q.leaf} of ${q.item} names an excerpt of ${e.id} by "${q.excerpt}", which is in ${hits.length} excerpts`);
             asked.set(hits[0], q);
         }
@@ -80,7 +119,7 @@ export function excerptProvenance(entries: TracedEntry[], records: ProvenanceRec
             // A question that stands for a gate finding asks whether words are missing: the reader is told, and given every page
             if (q?.finding) {
                 meta.text = 'possibly-incomplete';
-                const end = e.excerptLeaves[i + 1] ?? leaf;
+                const end = excerptSpan(e.excerptLeaves, i)[1];
                 if (end > leaf) meta.leafEnd = end;
             }
             if (!cited) return meta;

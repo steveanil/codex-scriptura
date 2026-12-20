@@ -1,6 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { unresolved, staleDiscrepancies, completenessProblems } from './accept-catena-aurea.js';
+import { unresolved, staleDiscrepancies, completenessProblems, deferredOmissions, gateExceptionProblems } from './accept-catena-aurea.js';
 import { findingFingerprint } from './verify-catena-oracle.js';
+import { excerptProvenance, type QuestionRecord, type TracedEntry } from './catena-provenance.js';
+
+// An entry whose k-th excerpt reads "Excerpt k of the entry.", and the corpus the import builds from it with these questions
+const traced = (id: string, leaves: number[], startRef = 'Matt.15.32'): TracedEntry => ({ id, startRef, endRef: startRef, item: 'scan', excerptLeaves: leaves, source: { item: 'scan', leafStart: leaves[0], leafEnd: leaves[leaves.length - 1] }, content: ['> And Jesus called his disciples.', ...leaves.map((_, k) => `**Chrysostom.** Excerpt ${k + 1} of the entry.`)].join('\n\n') });
+const build = (entries: TracedEntry[], questions: QuestionRecord[]) => {
+    const meta = excerptProvenance(entries, { reviews: [], citationCorrections: [], questions });
+    return new Map(entries.map((e) => [e.id, { content: e.content, excerpts: meta.get(e.id) }]));
+};
+const ask = (finding: string, leaf: number): QuestionRecord => ({ kind: 'source fidelity', status: 'open', item: 'scan', leaf, entry: finding.split('#')[0], question: `Is a line of ${finding} missing?`, excerpt: `Excerpt ${finding.split('#')[1]} of`, concerns: 'text', finding });
 
 describe('Catena acceptance gate (issue #85)', () => {
     const text = { id: 'catena-matt-3-5-6#3', kind: 'text', detail: 'Jerome vs Jerome: similarity 0.9; extra [a] missing [b]' };
@@ -82,21 +91,23 @@ describe('suspected omissions', () => {
     it('leaves open, by an approved exception, only an omission on a held-out page that an open question marks', async () => {
         const { deferredOmissions } = await import('./accept-catena-aurea.js');
         const open = [{ id: 'catena-matt-15-32-38#2', kind: 'text', detail: 'd', item: 'scan' }, { id: 'catena-matt-15-32-38#5', kind: 'text', detail: 'd', item: 'scan' }];
+        const entry = traced('catena-matt-15-32-38', [176, 176, 177, 177, 178, 178]);
         const index = { 'catena-matt-15-32-38': { excerptLeaves: [176, 176, 177, 177, 178, 178] } };
-        const question = { status: 'open', finding: 'catena-matt-15-32-38#2' };
+        const question = ask('catena-matt-15-32-38#2', 176);
+        const built = build([entry], [question]), plain = build([entry], []);
         const exception = { finding: open[0].id, findingFingerprint: findingFingerprint(open[0]), item: 'scan', leaf: 177, reason: 'r', approvedBy: 'maintainer', approved: '2026-11-15' };
         const held = new Set(['scan#177']);
         // Excerpt 2 runs from leaf 176 on to 177, which is held out; excerpt 5 does not touch it
-        expect(deferredOmissions(open, index, held, [question], [exception])).toEqual([open[0]]);
+        expect(deferredOmissions(open, index, held, [question], [exception], built)).toEqual([open[0]]);
         // Each condition is needed: the exception, the question, and the held-out page
-        expect(deferredOmissions(open, index, held, [question], [])).toEqual([]);
-        expect(deferredOmissions(open, index, held, [], [exception])).toEqual([]);
-        expect(deferredOmissions(open, index, held, [{ ...question, status: 'answered' }], [exception])).toEqual([]);
-        expect(deferredOmissions(open, index, new Set(['other#177']), [question], [exception])).toEqual([]);
+        expect(deferredOmissions(open, index, held, [question], [], built)).toEqual([]);
+        expect(deferredOmissions(open, index, held, [], [exception], plain)).toEqual([]);
+        expect(deferredOmissions(open, index, held, [{ ...question, status: 'answered' }], [exception], plain)).toEqual([]);
+        expect(deferredOmissions(open, index, new Set(['other#177']), [question], [exception], built)).toEqual([]);
         // An exception approved for the finding as it was does not cover it once it has changed
-        expect(deferredOmissions([{ ...open[0], detail: 'changed' }], index, held, [question], [exception])).toEqual([]);
+        expect(deferredOmissions([{ ...open[0], detail: 'changed' }], index, held, [question], [exception], built)).toEqual([]);
         // An exception for one finding never covers another on the same page
-        expect(deferredOmissions(open, index, new Set(['scan#177', 'scan#178']), [question, { status: 'open', finding: open[1].id }], [exception])).toEqual([open[0]]);
+        expect(deferredOmissions(open, index, new Set(['scan#177', 'scan#178']), [question, ask(open[1].id, 178)], [exception], build([entry], [question, ask(open[1].id, 178)]))).toEqual([open[0]]);
     });
 });
 
@@ -108,7 +119,7 @@ describe('gate exceptions', () => {
         const exceptionFor = (f: { id: string; kind: string; detail: string }) => ({ finding: f.id, findingFingerprint: findingFingerprint(f), item: 'scan', leaf: 177, reason: 'r', approvedBy: 'maintainer', approved: '2026-11-15' });
         for (const id of ['catena-matt-15-32-38#9', 'catena-matt-15-32-38#0', 'catena-matt-15-32-38#oracle2', 'catena-matt-99-1#1']) {
             const f = { id, kind: 'text', detail: 'd', item: 'scan' };
-            expect(() => deferredOmissions([f], index, held, [{ status: 'open', finding: id }], [exceptionFor(f)])).toThrow(id);
+            expect(() => deferredOmissions([f], index, held, [ask(id, 177)], [exceptionFor(f)], new Map())).toThrow(id);
         }
     });
 });
@@ -129,7 +140,8 @@ describe('recorded fields of gate exceptions and questions', () => {
         const f = { id: 'catena-matt-15-32-38#2', kind: 'text', detail: 'd', item: 'scan' };
         const index = { 'catena-matt-15-32-38': { excerptLeaves: [176, 176, 177, 177] } };
         const exception = { ...good, findingFingerprint: findingFingerprint(f), item: 'scan', leaf: 177 };
-        const run = (x: typeof exception) => deferredOmissions([f], index, new Set(['scan#177']), [{ status: 'open', finding: f.id }], [x]);
+        const question = ask(f.id, 176);
+        const run = (x: typeof exception) => deferredOmissions([f], index, new Set(['scan#177']), [question], [x], build([traced('catena-matt-15-32-38', [176, 176, 177, 177])], [question]));
         expect(run(exception)).toEqual([f]);
         expect(() => run({ ...exception, leaf: 178 })).toThrow('names scan leaf 178');
         expect(() => run({ ...exception, item: 'other' })).toThrow('names other leaf 177');
@@ -147,5 +159,79 @@ describe('recorded fields of gate exceptions and questions', () => {
         const questions = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', 'corrections', 'catena-aurea.questions.json'), 'utf-8'));
         expect(questions.length).toBeGreaterThan(0);
         expect(questionRecordProblems(questions, CATENA_SCANS.map((s) => s.item))).toEqual([]);
+    });
+});
+
+describe('a deferred omission and the excerpt the reader warns', () => {
+    // Excerpt 2 of A runs from leaf 176 on to 177, which is held out
+    const A = traced('catena-matt-15-32-38', [176, 176, 177, 177]);
+    const B = traced('catena-matt-15-39', [180, 181], 'Matt.15.39');
+    const f = { id: `${A.id}#2`, kind: 'text', detail: 'd', item: 'scan' };
+    const exception = { finding: f.id, findingFingerprint: findingFingerprint(f), item: 'scan', leaf: 177, reason: 'r', approvedBy: 'maintainer', approved: '2026-11-15' };
+    const good = ask(f.id, 176);
+    const index = { [A.id]: { excerptLeaves: A.excerptLeaves }, [B.id]: { excerptLeaves: B.excerptLeaves } };
+    const held = new Set(['scan#177']);
+    // What the import marks, as "entry#excerpt", or the error it stops with
+    const imported = (questions: QuestionRecord[]): string[] | string => {
+        try {
+            return [...build([A, B], questions)].flatMap(([id, e]) => e.excerpts!.flatMap((x, i) => (x.text ? [`${id}#${i + 1}`] : [])));
+        } catch (e) { return (e as Error).message; }
+    };
+    // What the gate defers, judged against the corpus built from the correct question, so that it refuses a bad record by itself
+    const gate = (questions: QuestionRecord[], exceptions = [exception], open = [f], generated = build([A, B], [good])): string[] | string => {
+        try {
+            return deferredOmissions(open, index, held, questions, exceptions, generated).map((x) => x.id);
+        } catch (e) { return (e as Error).message; }
+    };
+    it('defers only when the open question resolves to the very excerpt the finding names, which the import marks', () => {
+        const row = (q: QuestionRecord) => ({ imported: imported([q]), gate: gate([q]) });
+
+        expect(row(good)).toEqual({ imported: [f.id], gate: [f.id] });
+
+        const refused = (q: QuestionRecord, why: string) => {
+            const got = row(q);
+            expect(got.imported).toContain(why);
+            expect(got.gate).toContain(why);
+            expect(got.gate).toContain(`finding ${q.finding}`);
+        };
+        // Missing, wrong, another paragraph's, another excerpt's and ambiguous quotations
+        refused({ ...good, excerpt: undefined }, 'quotes no text of the excerpt');
+        refused({ ...good, excerpt: 'not in the text' }, 'which is in 0 excerpts');
+        refused({ ...good, excerpt: 'And Jesus called' }, 'which is in 0 excerpts');
+        refused({ ...good, excerpt: 'Excerpt 3 of' }, 'which is in excerpt 3 of catena-matt-15-32-38, not excerpt 2');
+        refused({ ...good, excerpt: 'of the entry' }, 'which is in 4 excerpts');
+        // The question asked of another entry, or recorded on another scan or a leaf the excerpt does not stand on
+        refused({ ...good, entry: B.id }, `is asked of ${B.id}, not ${A.id}`);
+        refused({ ...good, item: 'other' }, 'names scan other, but catena-matt-15-32-38 was read in scan');
+        refused({ ...good, leaf: 179 }, 'is recorded on leaf 179, but excerpt 2 stands on leaves 176-177');
+    });
+
+    it('fails, naming the finding, for a wrong ordinal, an out-of-range excerpt, two questions, or a corpus that does not carry the warning', () => {
+        // The question names excerpt 3 while quoting excerpt 2: the import refuses it, and no question stands for finding #2
+        const wrongOrdinal = { ...good, finding: `${A.id}#3` };
+        expect(imported([wrongOrdinal])).toContain('which is in excerpt 2 of catena-matt-15-32-38, not excerpt 3');
+        expect(gate([wrongOrdinal])).toEqual([]);
+        // An excerpt the entry does not have
+        const past = { ...f, id: `${A.id}#9` };
+        expect(imported([ask(past.id, 177)])).toContain('names excerpt 9, but catena-matt-15-32-38 has 4');
+        expect(gate([ask(past.id, 177)], [{ ...exception, finding: past.id, findingFingerprint: findingFingerprint(past) }], [past])).toContain(`${A.id}#9 names excerpt 9`);
+        expect(gate([good, { ...good, question: 'Another?' }])).toContain(`finding ${f.id} has 2 open questions`);
+        expect(gate([good], [exception], [f], build([A, B], []))).toContain(`finding ${f.id}: the corpus as built does not mark excerpt 2`);
+        expect(gate([good], [exception], [f], build([A, B], [{ ...good, question: 'Another?' }]))).toContain('does not mark excerpt 2');
+    });
+
+    it('is not deferred without an open question or a valid exception, which leaves the omission blocking and the exception unused', () => {
+        // A closed question marks nothing and defers nothing
+        expect(imported([{ ...good, status: 'answered' }])).toEqual([]);
+        expect(gate([{ ...good, status: 'answered' }])).toEqual([]);
+        // Without an exception the question still warns the reader, and the omission is not deferred
+        expect(imported([good])).toEqual([f.id]);
+        expect(gate([good], [])).toEqual([]);
+        // An exception for the finding as it was before it changed covers nothing; one with a malformed field is refused on load
+        expect(gate([good], [{ ...exception, findingFingerprint: '0123456789abcdef' }])).toEqual([]);
+        expect(gateExceptionProblems([{ ...exception, findingFingerprint: 'not hex', item: 'a6788682p201thomuoft' }])[0]).toContain('findingFingerprint is not 16 hex digits');
+        // An exception on the wrong scan or a leaf the excerpt does not stand on stops the gate
+        expect(gate([good], [{ ...exception, item: 'other' }])).toContain('names other leaf 177');
+        expect(gate([good], [{ ...exception, leaf: 178 }])).toContain('names scan leaf 178');
     });
 });
