@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-    answerReader, choosePassage, chooseResource, joinReader, newPlace, lemmaPreview, passageSpan, readerLine, samePlace, takeBack, resolvePassage, selectedPassages,
+    answerReader, choosePassage, chooseResource, joinReader, newPlace, lemmaPreview, passageNames, passageSpan, readerLine, samePlace, takeBack, resolvePassage, selectedPassages,
     type CommentaryPlace, type Passage, type ReaderPlace,
 } from './commentary-reading';
 
@@ -322,6 +322,27 @@ describe('taking back the last change (the second click of a double-click)', () 
     it('matches the verses whatever their order', () => {
         const from = { ...left, answered: reader([3, 12]) };
         expect(takeBack(moved, reader([12, 3]), { left: from, verses: [3, 12] })?.passageId).toBe('m1-12-15');
+    });
+});
+
+describe('passage names', () => {
+    const base = (p: Passage) => `${p.startRef}-${p.endRef}`;
+    it('names each entry of a range held more than once by its place among them, in stored order', () => {
+        const list = [P('a', 'John.1.13'), P('x', 'John.1.14'), P('y', 'John.1.14'), P('b', 'John.1.14', 'John.1.15'), P('z', 'John.1.14'), P('c', 'John.1.16')];
+        const names = passageNames(list, base);
+        expect([...names.entries()]).toEqual([
+            ['a', 'John.1.13-John.1.13'],
+            ['x', 'John.1.14-John.1.14 (1 of 3)'],
+            ['y', 'John.1.14-John.1.14 (2 of 3)'],
+            ['b', 'John.1.14-John.1.15'],
+            ['z', 'John.1.14-John.1.14 (3 of 3)'],
+            ['c', 'John.1.16-John.1.16'],
+        ]);
+    });
+
+    it('goes by the range, not the ids or the base name', () => {
+        const names = passageNames([P('same', 'Mark.2.1'), P('same_2', 'Mark.2.2'), P('q', 'Mark.2.3'), P('r', 'Mark.2.3')], () => 'Mark 2');
+        expect([...names.values()]).toEqual(['Mark 2', 'Mark 2', 'Mark 2 (1 of 2)', 'Mark 2 (2 of 2)']);
     });
 });
 

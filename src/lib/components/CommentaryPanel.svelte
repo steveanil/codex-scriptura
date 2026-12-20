@@ -5,7 +5,7 @@
     import { getDataManifest, commentaryCatalog } from '$lib/data-manifest';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import {
-        answerReader, choosePassage, chooseResource, joinReader, lemmaPreview, newPlace, readerLine, resolvePassage, samePlace, selectedPassages, takeBack,
+        answerReader, choosePassage, chooseResource, joinReader, lemmaPreview, newPlace, passageNames, readerLine, resolvePassage, samePlace, selectedPassages, takeBack,
         type CommentaryPlace, type LastChange, type ReaderPlace,
     } from '$lib/commentary-reading';
     import DatasetGate from './DatasetGate.svelte';
@@ -162,7 +162,8 @@
         const end = a.chapter === b.chapter ? (a.verse === b.verse ? '' : `-${b.verse}`) : `-${b.chapter}:${b.verse}`;
         return `${bookDisplayName(a.book)} ${a.chapter}:${a.verse}${end}`;
     }
-    const nameOf = (e: CommentaryEntry) => e.heading ?? label(e);
+    const names = $derived(passageNames(entries, (e) => e.heading ?? label(e)));
+    const nameOf = (e: CommentaryEntry) => names.get(e.id) ?? e.heading ?? label(e);
     const byId = (id: string) => entries.find((e) => e.id === id);
     const pages = (s: NonNullable<CommentaryEntry['source']>) => (s.pageStart ? `p. ${s.pageStart}${s.pageEnd && s.pageEnd !== s.pageStart ? `-${s.pageEnd}` : ''}` : 'Scan');
 

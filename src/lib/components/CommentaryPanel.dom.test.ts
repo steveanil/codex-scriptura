@@ -434,6 +434,28 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         expect(q(container, '.entry .commentary > p').textContent).toBe('Fixture Father. On the witness.');
     });
 
+    it('tells apart two passages that hold the same range, on the bar, in the outline and at the foot', async () => {
+        await addEntry('catena-john-1-4_2', 'John.1.4', 'John.1.4', '> In him was life.\n\n**Fixture Father.** The second block on this verse.');
+        await receipt(DATASET);
+        const { container, rerender } = mount();
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        expect(container.querySelector('.passage-foot')!.textContent).toContain('Next: John 1:4 (1 of 2)');
+        await fireEvent.click(q(container, '.passage-next'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        expect(barText(container)).toBe('John 1:4 (1 of 2) 2/3, passage 2 of 3');
+        expect(q(container, '.entry').getAttribute('aria-label')).toBe('John 1:4 (1 of 2)');
+        expect(container.querySelector('.passage-foot')!.textContent).toContain('Next: John 1:4 (2 of 2)');
+        await rerender({ selectedVerses: [4] });
+        await new Promise((r) => setTimeout(r, 20));
+        expect(container.querySelector('.passage-foot')!.textContent).toContain('Also selected: John 1:4 (2 of 2)');
+        await openOutline(container);
+        expect([...container.querySelectorAll('.row-ref')].map((s) => s.textContent)).toEqual(['John 1:1-2', 'John 1:4 (1 of 2)', 'John 1:4 (2 of 2)']);
+        await fireEvent.click(q(container, '.outline-row[data-entry="catena-john-1-4_2"]'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4_2']));
+        expect(barText(container)).toBe('John 1:4 (2 of 2) 3/3, passage 3 of 3');
+        expect(q(container, '.passage-scroll').parentElement!.querySelector('[aria-live]')!.textContent).toBe('John 1:4 (2 of 2), passage 3 of 3');
+    });
+
     it('lists a passage over a chapter end under both chapters', async () => {
         await addEntry('fx-john-1-51-2-2', 'John.1.51', 'John.2.2', '> Hereafter ye shall see heaven open.\n\n**Fixture Father.** Over the end of the chapter.');
         await receipt(DATASET);

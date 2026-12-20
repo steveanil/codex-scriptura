@@ -171,6 +171,27 @@ export function takeBack(place: CommentaryPlace, reader: ReaderPlace, last: Last
     return { ...left, answered: reader };
 }
 
+/**
+ * The name of every passage in a chapter's list, by id: its base name, and
+ * when several entries hold the same range, also its place among them in
+ * stored order ("John 1:14 (1 of 2)"). Every place the panel names a
+ * passage reads it from here. Worked out from the list as loaded, never
+ * stored, like the numbers of excerpts.
+ */
+export function passageNames<T extends Passage>(passages: T[], base: (p: T) => string): Map<string, string> {
+    const range = (p: Passage) => `${p.startRef}|${p.endRef}`;
+    const total = new Map<string, number>();
+    for (const p of passages) total.set(range(p), (total.get(range(p)) ?? 0) + 1);
+    const seen = new Map<string, number>();
+    return new Map(passages.map((p) => {
+        const n = total.get(range(p))!;
+        if (n === 1) return [p.id, base(p)];
+        const i = (seen.get(range(p)) ?? 0) + 1;
+        seen.set(range(p), i);
+        return [p.id, `${base(p)} (${i} of ${n})`];
+    }));
+}
+
 /** The start of a lemma for an outline row: whole when short, else cut on a word with an ellipsis. */
 export function lemmaPreview(lemma: string, limit = 110): string {
     if (lemma.length <= limit) return lemma;
