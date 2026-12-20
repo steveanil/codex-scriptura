@@ -499,22 +499,23 @@
         lookupWord(word, selectedToken(e.currentTarget as Element, selection));
     }
 
-    // Set when the first click of a sequence opened a lineage. Opening the rail
-    // reflows the text, so the rest of that double-click would land on some
-    // other word or control; it is swallowed anywhere in the pane.
-    let lineageClick = false;
+    // Set when the first click of a sequence was on a name that opens a rail tab
+    // (a lineage, or an entity while that layer is on). The rail reflows the
+    // text, so the rest of that double-click would land on some other word or
+    // control; it is swallowed anywhere in the pane.
+    let railNameClick = false;
 
-    function swallowLineageClick(e: MouseEvent) {
+    function swallowRestOfNameClick(e: MouseEvent) {
         if (e.detail <= 1) {
-            lineageClick = false;
-        } else if (lineageClick) {
+            railNameClick = false;
+        } else if (railNameClick) {
             e.stopPropagation();
             e.preventDefault();
         }
     }
 
-    function swallowLineageDoubleClick(e: MouseEvent) {
-        if (!lineageClick) return;
+    function swallowRestOfNameDoubleClick(e: MouseEvent) {
+        if (!railNameClick) return;
         e.stopPropagation();
         e.preventDefault();
         window.getSelection()?.removeAllRanges();
@@ -525,11 +526,11 @@
     $effect(() => {
         const root = scrollEl?.closest<HTMLElement>('.reader-body');
         if (!root) return;
-        root.addEventListener('click', swallowLineageClick, true);
-        root.addEventListener('dblclick', swallowLineageDoubleClick, true);
+        root.addEventListener('click', swallowRestOfNameClick, true);
+        root.addEventListener('dblclick', swallowRestOfNameDoubleClick, true);
         return () => {
-            root.removeEventListener('click', swallowLineageClick, true);
-            root.removeEventListener('dblclick', swallowLineageDoubleClick, true);
+            root.removeEventListener('click', swallowRestOfNameClick, true);
+            root.removeEventListener('dblclick', swallowRestOfNameDoubleClick, true);
         };
     });
 
@@ -604,11 +605,12 @@
                                 const mark = (e.target as Element).closest('mark.entity');
                                 // Lineage names are tappable even while plainly reading
                                 if (mark && mark.classList.contains('lineage')) {
-                                    lineageClick = true;
+                                    railNameClick = true;
                                     openLineage(mark.getAttribute('data-entity-id') ?? '', verse.verse);
                                     return;
                                 }
                                 if (mark && showEntities) {
+                                    railNameClick = true;
                                     handleEntityMarkClick(
                                         mark.getAttribute('data-entity-id') ?? '',
                                         mark.getAttribute('data-entity-type') as 'person' | 'place' | 'event',
