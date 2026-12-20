@@ -705,7 +705,9 @@
             // so it becomes the last location once it lands (issue #531). Only
             // the location: the split layout has not been restored yet, and a
             // start overtaken by a newer move leaves the save to that move.
-            if (addressNamedPassage && !destroyed && !pane0.loadError && !pane0.loading) {
+            // A passage with no verses (a book the translation lacks) is
+            // never saved: a bare /read would reopen on nothing.
+            if (addressNamedPassage && !destroyed && !pane0.loadError && !pane0.loading && pane0.verses.length > 0) {
                 preferences.update({ lastBook: pane0.book, lastChapter: pane0.chapter });
             }
             await navHistory.load();
