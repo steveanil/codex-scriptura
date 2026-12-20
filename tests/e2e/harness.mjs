@@ -71,28 +71,53 @@ export async function openReader(page) {
         await showGenesis(page);
         offered = await readerTranslations(page);
         if (!offered.installed.includes('KJV')) {
-            throw new Error(`openReader: KJV was installed but the reader offers only ${offered.installed.join(', ') || 'nothing'}`);
+            throw new Error(`openReader: the reader does not offer KJV after an attempt to install it in the Translation Manager (it offers ${offered.installed.join(', ') || 'nothing'})`);
         }
     }
     // Nothing saved is a profile that never chose: it opens on KJV, the default
     const opensOther = (saved) => !!saved && saved !== 'KJV';
+    let stepped = false;
     if (offered.shown !== 'KJV') {
         await page.selectOption('#translation-picker', 'KJV');
-    } else if (opensOther(await storedTranslation(page)) && offered.installed.length > 1) {
-        // The reader shows KJV as a stand-in and keeps the saved choice. Only a
-        // change in the picker saves one, so step to another translation and back.
-        const other = offered.installed.find((id) => id !== 'KJV');
-        await page.selectOption('#translation-picker', other);
-        await page.waitForSelector(`.verse[data-verse="1"][data-translation="${other}"], .reader-empty`, { timeout: 30000 });
-        await page.selectOption('#translation-picker', 'KJV');
+        stepped = true;
+    } else {
+        const saved = await storedTranslation(page);
+        if (opensOther(saved)) {
+            // The reader shows KJV as a stand-in and keeps the saved choice. Only a
+            // change in the picker saves one, so step to another translation and back.
+            const others = offered.installed.filter((id) => id !== 'KJV');
+            if (others.length === 0) {
+                throw new Error(`openReader: the saved translation is ${saved}, which is not installed, and with KJV the only translation the picker cannot save KJV`);
+            }
+            // One with Genesis keeps the pane where it is; a partial one moves it to its first book
+            const other = others.find((id) => !offered.partial.includes(id)) ?? others[0];
+            await page.selectOption('#translation-picker', other);
+            await page.waitForSelector(`.verse[data-verse="1"][data-translation="${other}"], .reader-empty`, { timeout: 30000 });
+            await page.selectOption('#translation-picker', 'KJV');
+            stepped = true;
+        }
     }
-    await page.waitForSelector('.verse[data-verse="1"][data-translation="KJV"]', { timeout: 30000 }).catch(() => {
-        throw new Error('openReader: Genesis 1 did not show in KJV within 30 s');
+    if (stepped) {
+        await page.waitForSelector('.verse[data-verse="1"][data-translation="KJV"]', { timeout: 30000 }).catch(() => {
+            throw new Error('openReader: the reader did not show KJV within 30 s of choosing it');
+        });
+        const deadline = Date.now() + 5000;
+        for (let saved; opensOther(saved = await storedTranslation(page)); await page.waitForTimeout(100)) {
+            if (Date.now() > deadline) throw new Error(`openReader: the reader shows KJV but its saved translation is still ${saved} after 5 s`);
+        }
+        // A step can move the pane to another book, so come back to Genesis 1
+        await showGenesis(page);
+    }
+    const state = await page.evaluate(() => {
+        const first = document.querySelector('.reader-content .verse[data-verse]');
+        return { first: first ? `${first.dataset.osis} ${first.dataset.translation}` : 'no verse', extraPanes: document.querySelectorAll('.pane-extra').length };
     });
-    const deadline = Date.now() + 5000;
-    for (let saved; opensOther(saved = await storedTranslation(page)); await page.waitForTimeout(100)) {
-        if (Date.now() > deadline) throw new Error(`openReader: the reader shows KJV but its saved translation is still ${saved} after 5 s`);
-    }
+    const saved = await storedTranslation(page);
+    const wrong = [];
+    if (state.first !== 'Gen.1.1 KJV') wrong.push(`the first verse on screen is ${state.first}, not Gen.1.1 KJV`);
+    if (state.extraPanes > 0) wrong.push(`${state.extraPanes + 1} panes are open`);
+    if (opensOther(saved)) wrong.push(`the saved translation is ${saved}`);
+    if (wrong.length) throw new Error(`openReader: ${wrong.join('; ')}`);
 }
 
 /** Load Genesis 1 and clear what a previous run may have left open: the What's New modal and a split. */
@@ -117,9 +142,13 @@ async function showGenesis(page) {
 function readerTranslations(page) {
     return page.evaluate(() => {
         const picker = document.querySelector('#translation-picker');
-        if (picker) return { shown: picker.value, installed: [...picker.options].map((o) => o.value) };
+        if (picker) {
+            const options = [...picker.options];
+            // The picker labels a translation that lacks books "(partial)"
+            return { shown: picker.value, installed: options.map((o) => o.value), partial: options.filter((o) => o.textContent.includes('(partial)')).map((o) => o.value) };
+        }
         const badge = document.querySelector('.reader-nav-right .translation-badge')?.textContent?.trim() || null;
-        return { shown: badge, installed: badge ? [badge] : [] };
+        return { shown: badge, installed: badge ? [badge] : [], partial: [] };
     });
 }
 
