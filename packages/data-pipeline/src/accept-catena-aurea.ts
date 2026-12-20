@@ -32,6 +32,7 @@ import { importCatena, loadProvenanceRecords, verseCountsFor } from './import-ca
 import type { Gospel } from './importers/catena-aurea.js';
 import { verify, findingFingerprint, STRUCTURAL_KINDS, IDENTITY_KINDS, type DifferenceShape } from './verify-catena-oracle.js';
 import { catenaOcrProblems, loadCatenaOcrManifest } from './core/catena-ocr-archive.js';
+import { catenaOracleProblems } from './core/catena-oracle-files.js';
 import { sha256String } from './core/checksums.js';
 import type { RawCommentaryEntry } from '@codex-scriptura/core';
 
@@ -234,7 +235,13 @@ if (process.argv[1] && process.argv[1].endsWith('accept-catena-aurea.ts')) {
         for (const p of incomplete) console.log(`  ${p}`);
         fail('the scans do not account for every Gospel chapter and verse.');
     }
-    const { findings, summary } = verify(entries, path.join(dataDir, 'texts', 'catena', 'oracle'), review);
+    const oracleDir = path.join(dataDir, 'texts', 'catena', 'oracle');
+    const unpinned = catenaOracleProblems(oracleDir);
+    if (unpinned.length) {
+        for (const p of unpinned) console.log(`  ${p}`);
+        fail('the comparison transcription is not the pinned one the reviews were made against; run fetch:catena-oracle.');
+    }
+    const { findings, summary } = verify(entries, oracleDir, review);
     const reviewed = loadDiscrepancies();
     const stale = staleDiscrepancies(findings, reviewed);
     if (stale.length) {
