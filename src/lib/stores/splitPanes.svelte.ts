@@ -251,8 +251,9 @@ export class PaneState {
         // point leaves the verses and the snapshot as they were.
         // People and places belong to the chapter they were read for, so
         // another chapter shows none until its own arrive, even if that read
-        // fails. The same chapter read again keeps them: nothing flickers.
-        if (this.#shown?.book !== this.book || this.#shown?.chapter !== this.chapter) this.enrichment = null;
+        // fails, and an empty chapter has none. The same chapter read again
+        // with its verses keeps them: nothing flickers.
+        if (loaded.length === 0 || this.#shown?.book !== this.book || this.#shown?.chapter !== this.chapter) this.enrichment = null;
         this.verses = loaded;
         this.#shown = {
             translation: this.translation,

@@ -1044,6 +1044,18 @@ describe('PaneState loading gate and enrichment', () => {
         other.resolve(ents('oeb'));
         await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('oeb')));
     });
+
+    it('the same chapter read again with no verses keeps none of its people', async () => {
+        perChapter();
+        const pane = await makePane({ book: 'Gen', chapter: 1 });
+        await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('Gen.1.1')));
+
+        // YLT has no verses on the device: the switch lands on Gen 1, empty
+        await pane.switchTranslation('YLT');
+        expect([pane.translation, pane.book, pane.chapter]).toEqual(['YLT', 'Gen', 1]);
+        expect(pane.verses).toEqual([]);
+        expect(pane.enrichment).toBeNull();
+    });
 });
 
 describe('PaneState annotation subscription', () => {
