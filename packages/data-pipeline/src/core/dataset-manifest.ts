@@ -58,6 +58,30 @@ export function missingDatasets(srcDir: string, datasets: DatasetDefinition[] = 
     return datasets.filter((def) => !fs.existsSync(path.join(srcDir, def.file)));
 }
 
+// The package script that builds each resource's processed files (packages/data-pipeline/package.json)
+const BUILT_BY: Record<string, string> = {
+    theographic: 'setup:theographic, then setup:enrichment',
+    eastons: 'setup:theographic',
+    'cross-references': 'setup:crossrefs',
+    genealogy: 'import:genealogy',
+    'strongs-hebrew': 'setup:lexicon',
+    'strongs-greek': 'setup:lexicon',
+    naves: 'setup:naves',
+    'catena-aurea': 'setup:catena',
+};
+
+/** The command that builds a dataset's processed file; translations and their Strong's postings come from setup:texts. */
+export function buildCommand(def: DatasetDefinition): string {
+    return BUILT_BY[def.resource] ?? (def.translation || def.derivedFrom?.startsWith('translation:') ? 'setup:texts' : 'setup');
+}
+
+/** Why copy refuses to publish: each missing dataset with its file and the command that builds it. */
+export function missingDatasetsMessage(absent: DatasetDefinition[], srcDir: string, total: number = DATASETS.length): string {
+    return `[copy] Refusing to publish: ${absent.length} of ${total} registered datasets have no processed file:\n` +
+        absent.map((d) => `  ${d.id}  (${path.join(srcDir, d.file)}): run pnpm run ${buildCommand(d)} in packages/data-pipeline`).join('\n') +
+        '\n  Nothing was written or removed.';
+}
+
 function splitRecords(records: unknown[], partBudget: number): unknown[][] {
     const parts: unknown[][] = [];
     let current: unknown[] = [];

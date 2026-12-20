@@ -269,3 +269,25 @@ describe('resource descriptors (issue #51)', () => {
         expect(problems).toContain('resource "ghost" owns no dataset');
     });
 });
+
+describe('the message when datasets are missing', () => {
+    it('names each missing dataset and the command that builds it', async () => {
+        const { missingDatasetsMessage } = await import('./dataset-manifest.js');
+        const byId = (id: string) => DATASETS.find((d) => d.id === id)!;
+        const message = missingDatasetsMessage([byId('commentary:catena-aurea'), byId('strongs-index:kjv'), byId('persons')], '/data/processed');
+        expect(message).toContain(`3 of ${DATASETS.length} registered datasets`);
+        expect(message).toContain('commentary:catena-aurea  (/data/processed/commentary-catena-aurea.json): run pnpm run setup:catena in packages/data-pipeline');
+        expect(message).toContain('strongs-index:kjv  (/data/processed/strongs-index-kjv.json): run pnpm run setup:texts');
+        expect(message).toContain('persons  (/data/processed/persons.json): run pnpm run setup:theographic, then setup:enrichment');
+    });
+
+    it('has a specific command for every registered dataset', async () => {
+        const { buildCommand } = await import('./dataset-manifest.js');
+        const pkg = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'package.json'), 'utf-8')) as { scripts: Record<string, string> };
+        for (const d of DATASETS) {
+            const command = buildCommand(d);
+            expect(command, d.id).not.toBe('setup');
+            for (const script of command.split(', then ')) expect(pkg.scripts[script], `${d.id}: ${script}`).toBeDefined();
+        }
+    });
+});

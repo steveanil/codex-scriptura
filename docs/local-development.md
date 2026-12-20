@@ -48,9 +48,14 @@ pnpm run setup:lexicon
 # Nave's topical index
 pnpm run setup:naves
 
+# Catena Aurea commentary (the accepted build, from the pinned OCR archive)
+pnpm run setup:catena
+
 # Copy processed JSON to static/ and write the manifest
 pnpm run copy
 ```
+
+`copy` publishes only when every registered dataset has its processed file. If one is missing (for example a `data/` built before a new dataset was added), it stops without writing anything and names each missing dataset with the command that builds it, such as `setup:catena` for the Catena Aurea.
 
 ## What the Pipeline Does
 
