@@ -208,7 +208,7 @@
 <aside class="side-panel">
     {#if selected}
         <div class="node-head">
-            <span class="node-dot" style="background:{selected.fill}"></span>
+            <span class="node-dot" class:diamond={nodeShape(selected.node) === 'diamond'} style="background:{selected.fill}"></span>
             <span class="node-name">{selected.node.label}</span>
         </div>
         <div class="node-sub">
@@ -388,15 +388,18 @@
         gap: 6px;
     }
     .legend .dot {
-        width: 9px;
-        height: 9px;
+        --dot: 9px;
+        width: var(--dot);
+        height: var(--dot);
         border-radius: 50%;
     }
-    /* Matches the graph's DIAMOND_SCALE: a 7.6px square turned 45deg spans 1.2 times the 9px dot. */
-    .legend .dot.diamond {
-        width: 7.6px;
-        height: 7.6px;
-        margin: 0 0.7px;
+    /* Matches the graph's DIAMOND_SCALE: the square turned 45deg spans 1.2 times
+       the round dot's --dot (side 1.2 / sqrt 2), and the margins keep its slot. */
+    .legend .dot.diamond,
+    .node-dot.diamond {
+        width: calc(var(--dot) * 0.8485);
+        height: calc(var(--dot) * 0.8485);
+        margin: 0 calc(var(--dot) * 0.0757);
         border-radius: 1px;
         transform: rotate(45deg);
     }
@@ -421,8 +424,9 @@
         margin-bottom: 4px;
     }
     .node-dot {
-        width: 12px;
-        height: 12px;
+        --dot: 12px;
+        width: var(--dot);
+        height: var(--dot);
         border-radius: 50%;
         flex: none;
     }

@@ -68,6 +68,19 @@ describe('NeighborhoodGraph node shapes', () => {
         expect(name()).toBe('Gen 8:13');
     });
 
+    it('marks the inspected node in the side panel with the same shape as in the graph', async () => {
+        const { getByRole, container } = await mount();
+        const panelDot = () => container.querySelector('.side-panel .node-dot')!;
+
+        await fireEvent.click(getByRole('button', { name: 'Inspect The Flood' }));
+        expect(container.querySelector('.node-name')?.textContent).toBe('The Flood');
+        expect(panelDot().classList.contains('diamond')).toBe(true);
+
+        await fireEvent.click(getByRole('button', { name: 'Inspect Gen 8:13' }));
+        expect(container.querySelector('.node-name')?.textContent).toBe('Gen 8:13');
+        expect(panelDot().classList.contains('diamond')).toBe(false);
+    });
+
     it('shows round legend swatches for verses and diamond ones for entities', async () => {
         const { container } = await mount();
         const items = [...container.querySelectorAll('.legend-item')];
