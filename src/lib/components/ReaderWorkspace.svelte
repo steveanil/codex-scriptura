@@ -241,10 +241,11 @@
     function persistSettings() {
         // A move that finishes after the reader is gone must not write onto the page now showing
         if (destroyed) return;
+        // A chapter with no verses is never the last location: a bare /read
+        // would reopen on nothing.
         preferences.update({
             ...(translationFellBack ? {} : { activeTranslation: pane0.translation }),
-            lastBook: pane0.book,
-            lastChapter: pane0.chapter
+            ...(pane0.verses.length > 0 ? { lastBook: pane0.book, lastChapter: pane0.chapter } : {}),
         });
         syncAddress();
         persistSplitLayout();

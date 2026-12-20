@@ -705,6 +705,16 @@ describe('ReaderWorkspace saves a passage the address names as the last location
         expect(db.getChapter).toHaveBeenCalledWith('KJV', 'Matt', 5);
         expect(prefs.update).not.toHaveBeenCalled();
     });
+
+    it('a link followed inside the reader to a book the translation does not have keeps the saved location', async () => {
+        await mount('/read', ['KJV:Gen.2']);
+        window.history.pushState(null, '', '/read?book=Matt&chapter=5');
+        await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Matt&chapter=5') }, type: 'link' });
+        await settle();
+        expect(locations()).toEqual(['KJV:Matt.5']);
+        expect(prefs.update).toHaveBeenCalled();
+        for (const [partial] of prefs.update.mock.calls) expect(partial).not.toHaveProperty('lastBook');
+    });
 });
 
 describe('ReaderWorkspace restores a saved scroll only on its own chapter (issue #511)', () => {
