@@ -430,6 +430,32 @@ await tapVerse(pane1(), 3);
     check("split: the right toolbar's Clear empties only the right pane's selection", h.ok && await pane1().locator('.verse.selected').count() === 0 && await pane0().locator('.verse[data-verse="2"].selected').count() === 1, h.ok ? '' : `click reached ${h.got}`);
 }
 
+// ── A split at 1024 with the rail open in the left pane leaves its column about 126px: the swatches wrap inside the toolbar ──
+{
+    await clearSelection();
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await settle();
+    await pane0().locator('.pane-header .rail-toggle-btn').click();
+    await page.waitForSelector('.study-rail');
+    await setRailWidth(360);
+    await tapVerse(pane0(), 2);
+    const tb = pane0().locator('.selection-toolbar');
+    const f = await fit(tb);
+    const col = await box(pane0().locator('.reader-column'));
+    const t = await box(tb);
+    check('narrow split column: every control is inside the toolbar and the column, and its centre reaches it', f.outside.length === 0 && f.missed.length === 0 && inside(t, col), `column ${Math.round(col.width)}px, toolbar ${fmt(t)}${f.outside.length ? `, outside: ${f.outside.join(', ')}` : ''}${f.missed.length ? `, missed: ${f.missed.join(', ')}` : ''}`);
+    const h = await realClick(tb.getByRole('button', { name: 'Highlight Yellow', exact: true }));
+    await settle(400);
+    check('narrow split column: a click on the first swatch highlights and clears the selection', h.ok && await pane0().locator('.verse.selected').count() === 0, h.ok ? '' : `click reached ${h.got}`);
+    await ensureSelected(pane0(), 2);
+    await tb.getByRole('button', { name: 'Remove highlight', exact: true }).click();
+    await settle(400);
+    await pane0().locator('.pane-header .rail-toggle-btn').click();
+    await page.waitForSelector('.study-rail', { state: 'detached', timeout: 5000 }).catch(() => {});
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await settle();
+}
+
 // ── Leave the profile as it was found ──
 for (const scope of [pane1(), pane0()]) {
     if (await scope.count() && await scope.locator('.selection-toolbar').count()) await scope.locator('.selection-toolbar').getByRole('button', { name: 'Clear', exact: true }).click({ force: true });

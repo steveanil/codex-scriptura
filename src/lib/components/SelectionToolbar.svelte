@@ -483,6 +483,11 @@
         .between-groups {
             display: none;
         }
+        /* A column narrower than the five swatches: they wrap rather than spill past the border */
+        .color-picker {
+            flex-wrap: wrap;
+            justify-content: center;
+        }
     }
     @container selection-dock (width < 40.5rem) {
         .selection-toolbar.with-edit {
@@ -500,6 +505,10 @@
         }
         .with-edit .between-groups {
             display: none;
+        }
+        .with-edit .color-picker {
+            flex-wrap: wrap;
+            justify-content: center;
         }
     }
 
