@@ -8,10 +8,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 const graph = vi.hoisted(() => ({ getBookCrossReferenceMatrix: vi.fn() }));
 vi.mock('$lib/engines/graph', () => graph);
 
-const status = vi.hoisted(() => ({ xref: 'installed' as string }));
-vi.mock('$lib/stores/datasetStatus.svelte', () => ({
-    datasetStatus: { state: () => status.xref, isInstalled: () => status.xref === 'installed', failed: {} },
-}));
+vi.mock('$lib/stores/datasetStatus.svelte', () => import('../../../tests/stubs/datasetStatus.svelte'));
 vi.mock('$lib/seed', () => ({ retryDataset: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn(), replaceState: vi.fn() }));
 vi.mock('$lib/components/NeighborhoodGraph.svelte', async () => ({ default: (await import('../../../tests/stubs/reader/EmptyStub.svelte')).default }));
@@ -23,6 +20,7 @@ globalThis.ResizeObserver ??= class {
     disconnect() {}
 } as unknown as typeof ResizeObserver;
 
+import { resetDatasetStates, setDatasetState } from '../../../tests/stubs/datasetStatus.svelte';
 import GraphPage from './+page.svelte';
 
 const MATRIX = new Map([
@@ -45,7 +43,7 @@ let errorSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
     vi.clearAllMocks();
     graph.getBookCrossReferenceMatrix.mockReset();
-    status.xref = 'installed';
+    resetDatasetStates();
     errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 afterEach(() => {
@@ -88,13 +86,33 @@ describe('graph page matrix read', () => {
     });
 
     it('an absent dataset shows no error, no loading and no links', async () => {
-        status.xref = 'absent';
+        setDatasetState('book-matrix', 'absent');
         const { container, getByRole, queryByRole } = render(GraphPage);
         await fireEvent.click(getByRole('button', { name: 'Show all links' }));
         expect(graph.getBookCrossReferenceMatrix).not.toHaveBeenCalled();
         expect(queryByRole('alert')).toBeNull();
         expect(count(container)).toContain('book connections not included');
         expect(edgeCount(container)).toBe(0);
+    });
+
+    it('a read error is dropped once the dataset leaves installed, and a later read draws links', async () => {
+        const first = heldRead();
+        graph.getBookCrossReferenceMatrix.mockReturnValueOnce(first.promise).mockResolvedValueOnce(MATRIX);
+        const { container, getByRole, queryByRole } = render(GraphPage);
+        first.reject(new Error('IndexedDB read failed'));
+        await waitFor(() => expect(getByRole('alert')).toBeTruthy());
+
+        // The dataset starts reinstalling behind the live page
+        setDatasetState('book-matrix', 'loading');
+        await waitFor(() => expect(count(container)).toContain('loading book connections'));
+        expect(queryByRole('alert')).toBeNull();
+
+        setDatasetState('book-matrix', 'installed');
+        await waitFor(() => expect(count(container)).toContain('3 links'));
+        expect(graph.getBookCrossReferenceMatrix).toHaveBeenCalledTimes(2);
+        await fireEvent.click(getByRole('button', { name: 'Show all links' }));
+        expect(edgeCount(container)).toBe(3);
+        expect(queryByRole('alert')).toBeNull();
     });
 
     it('a rejection after the page is gone changes nothing', async () => {

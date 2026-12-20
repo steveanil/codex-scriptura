@@ -105,6 +105,8 @@
         );
     }
     $effect(() => {
+        // A read error belongs to the installed matrix it was read from
+        if (xrefState !== 'installed') matrixError = null;
         if (xrefState === 'absent') {
             // The deploy carries no cross-references: the ring shows the canon only, and nothing is still coming
             adjacency = new Map();
