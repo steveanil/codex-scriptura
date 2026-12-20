@@ -472,6 +472,7 @@ export function verify(entries: RawCommentaryEntry[], oracleDir: string, review:
     const where = (e: RawCommentaryEntry, excerpt?: number) => ({
         ...(e.source ? { item: e.source.item, leaf: excerpt !== undefined ? (review[e.id]?.excerptLeaves[excerpt] ?? e.source.leafStart) : e.source.leafStart } : {}),
     });
+    const pageOf = (e: RawCommentaryEntry) => (e.source ? `${sourceLocatorUrl(e.source)} (p. ${e.source.pageStart ?? '?'}-${e.source.pageEnd ?? '?'})` : '');
     const byGospel = new Map<string, RawCommentaryEntry[]>();
     for (const e of entries) { const g = verseRef(e.startRef).book; byGospel.set(g, [...(byGospel.get(g) ?? []), e]); }
     for (const [gospel, ours] of byGospel) {
@@ -509,16 +510,18 @@ export function verify(entries: RawCommentaryEntry[], oracleDir: string, review:
             for (const { e, parts } of mine) {
                 const range = `${verseRef(e.startRef).verse}-${verseRef(e.endRef).verse}`;
                 const ob = pending.get(range)?.shift();
-                const page = e.source ? `${sourceLocatorUrl(e.source)} (p. ${e.source.pageStart ?? '?'}-${e.source.pageEnd ?? '?'})` : '';
+                const page = pageOf(e);
                 if (!ob) { findings.push({ id: e.id, page, kind: 'no-oracle-block', detail: '', ...where(e) }); continue; }
                 const oe = ourExcerpts(e);
                 if (oe.length !== parts.length) throw new Error(`[catena-oracle] ${e.id}: ${oe.length} excerpts after merging, ${parts.length} before`);
                 const idOf = (i: number) => `${parts[i].entry.id}#${parts[i].at + 1}`;
                 const whereOf = (i: number) => where(parts[i].entry, parts[i].at);
+                // The page is that of the entry the excerpt was read in, as its id and leaf are
+                const pageAt = (i: number) => pageOf(parts[i].entry);
                 const pairs = alignExcerpts(oe, ob.excerpts);
                 for (const [last, j, merged = 0, absorbed = 0] of pairs) {
                     if (last < 0) { findings.push({ id: `${e.id}#oracle${j + 1}`, page, kind: 'missing-excerpt', detail: `oracle has ${ob.excerpts[j].author}: ${ob.excerpts[j].text.slice(0, 90)}`, compared: `${ob.excerpts[j].author}: ${ob.excerpts[j].text}`, ...where(e) }); continue; }
-                    if (j < 0) { findings.push({ id: idOf(last), page, kind: 'extra-excerpt', detail: `ours has ${oe[last].author}: ${oe[last].text.slice(0, 90)}`, compared: `${oe[last].author}: ${oe[last].text}`, ...whereOf(last) }); continue; }
+                    if (j < 0) { findings.push({ id: idOf(last), page: pageAt(last), kind: 'extra-excerpt', detail: `ours has ${oe[last].author}: ${oe[last].text.slice(0, 90)}`, compared: `${oe[last].author}: ${oe[last].text}`, ...whereOf(last) }); continue; }
                     // Two of ours the transcription ran together are compared as one, under the first's number; and the
                     // paragraphs the transcription split off an excerpt are compared as part of it
                     const i = last - merged;
@@ -527,10 +530,10 @@ export function verify(entries: RawCommentaryEntry[], oracleDir: string, review:
                     compared++;
                     // Attribution is checked on its own: a perfect text under the wrong Father is the worse error
                     if (!sameAuthor(oe[i].author, theirs.author)) {
-                        findings.push({ id: idOf(i), page, kind: 'author', detail: `ours ${oe[i].author} | oracle ${theirs.author}`, ...whereOf(i) });
+                        findings.push({ id: idOf(i), page: pageAt(i), kind: 'author', detail: `ours ${oe[i].author} | oracle ${theirs.author}`, ...whereOf(i) });
                     }
                     const cite = citationAgrees(oe[i].citation, theirs.citation);
-                    if (cite === false) findings.push({ id: idOf(i), page, kind: 'citation', detail: `ours ${oe[i].citation ?? '(none)'} | oracle ${theirs.citation}`, ...whereOf(i) });
+                    if (cite === false) findings.push({ id: idOf(i), page: pageAt(i), kind: 'citation', detail: `ours ${oe[i].citation ?? '(none)'} | oracle ${theirs.citation}`, ...whereOf(i) });
                     const kind = classifyText(mine.text, theirs.text);
                     onPair?.({ id: idOf(i), ...whereOf(i), kind, author: oe[i].author, oracleAuthor: theirs.author, ours: mine.text, oracle: theirs.text });
                     if (kind === 'exact') { close++; continue; }
@@ -548,7 +551,7 @@ export function verify(entries: RawCommentaryEntry[], oracleDir: string, review:
                         shapes[shape] = (shapes[shape] ?? 0) + 1;
                         if (shape === 'suspected-omission') omissions.push(x.oracle.join(' '));
                     }
-                    findings.push({ id: idOf(i), page, kind: 'text', review: kind, shapes, ...(omissions.length ? { omissions } : {}), detail: `${oe[i].author} vs ${theirs.author}: similarity ${s.toFixed(3)}; extra [${d.extra.slice(0, 12).join(' ')}] missing [${d.missing.slice(0, 12).join(' ')}]`, compared: `${oe[i].author}: ${mine.text}\n${theirs.author}: ${theirs.text}`, ...whereOf(i) });
+                    findings.push({ id: idOf(i), page: pageAt(i), kind: 'text', review: kind, shapes, ...(omissions.length ? { omissions } : {}), detail: `${oe[i].author} vs ${theirs.author}: similarity ${s.toFixed(3)}; extra [${d.extra.slice(0, 12).join(' ')}] missing [${d.missing.slice(0, 12).join(' ')}]`, compared: `${oe[i].author}: ${mine.text}\n${theirs.author}: ${theirs.text}`, ...whereOf(i) });
                 }
             }
         }
