@@ -1,7 +1,7 @@
 /**
  * The Study Rail is bounded by its own pane, not by the window. Beside the
- * text it leaves the pane a reading column of at least 23rem (about 40
- * characters of Scripture and the column's padding). A pane too narrow for
+ * text it leaves the pane a reading column of at least 20rem (320px at the
+ * default size, padding included). A pane too narrow for
  * that and the rail's 320px minimum gets the rail laid over its text, inside
  * the pane, with its close button reachable. The saved width never changes
  * unless the reader drags the handle.
@@ -36,7 +36,7 @@ const measure = (i) => page.evaluate((i) => {
     const pw = document.querySelectorAll('.pane-wrapper')[i];
     const box = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    return { pane: box(pw), body: box(pw.querySelector('.reader-body')), rail: box(pw.querySelector('.study-rail')), text: box(pw.querySelector('.reader-content')), minColumn: 23 * rem };
+    return { pane: box(pw), body: box(pw.querySelector('.reader-body')), rail: box(pw.querySelector('.study-rail')), text: box(pw.querySelector('.reader-content')), minColumn: 20 * rem };
 }, i);
 
 const inside = (a, b) => a.left >= b.left - 0.5 && a.right <= b.right + 0.5 && a.top >= b.top - 0.5 && a.bottom <= b.bottom + 0.5;
@@ -164,6 +164,33 @@ try {
         const back = (await measure(0)).rail.width;
         check(`rail ${railWidth}: back at 1440 solo the rail is ${railWidth}px again`, Math.abs(back - railWidth) < 1, `${back}px`);
         await clickClose(0);
+    }
+
+    // Half-screen windows: the sidebar's state decides the pane's width.
+    // 769 is the narrowest window with the desktop layout; 768 and under get the phone sheet.
+    for (const [w, collapsed] of [[769, true], [769, false], [800, true], [800, false]]) {
+        await setSoloWidth(360);
+        await clickClose(0);
+        await page.setViewportSize({ width: w, height: 800 });
+        await settle();
+        const isCollapsed = await page.locator('.app-shell.sidebar-collapsed').count() > 0;
+        if (isCollapsed !== collapsed) {
+            await page.locator('.sidebar-toggle').click();
+            await settle(500);
+        }
+        await openRail(0);
+        const m = await measure(0);
+        const where = `${w} solo, sidebar ${collapsed ? 'collapsed' : 'expanded'}, rail 360`;
+        const side = m.rail.left - m.text.left >= m.minColumn - 0.5 && m.rail.width >= RAIL_MIN - 0.5 && m.rail.left > m.body.left + 1;
+        console.log(`INFO  ${where}: pane ${r0(m.body.width)}px, rail ${r0(m.rail.width)}px, text beside it ${r0(m.rail.left - m.text.left)}px, ${side ? 'side by side' : 'overlay'}`);
+        if (w === 769 && collapsed) check(`${where}: rail and text side by side, each at least 320px`, side && m.rail.left - m.text.left >= 320 - 0.5);
+        if (w === 769 && !collapsed) check(`${where}: too narrow for both, the rail lies over the text`, !side && Math.abs(m.rail.width - m.body.width) < 1);
+        if (w === 800) check(`${where}: ${collapsed ? 'side by side' : 'too narrow for both, the rail lies over the text'}`, collapsed ? side : !side && Math.abs(m.rail.width - m.body.width) < 1);
+        await checkPane(where, 0);
+    }
+    if (await page.locator('.app-shell.sidebar-collapsed').count() > 0) {
+        await page.locator('.sidebar-toggle').click();
+        await settle(500);
     }
 
     // Dragging the handle to the window's left edge stops at the bound

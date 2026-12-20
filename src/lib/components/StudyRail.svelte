@@ -254,9 +254,10 @@
         display: flex;
         flex-direction: column;
         min-height: 0;
-        /* The pane keeps 23rem for the text: 20rem, about 40 characters of
-           Scripture at the default size, and the column's padding */
-        max-width: calc(100cqi - 23rem);
+        /* The pane keeps this much for the text, padding included: 320px
+           at the default size, the narrowest phone the app supports */
+        --rail-min-column: 20rem;
+        max-width: calc(100cqi - var(--rail-min-column));
         overflow: hidden;
         background: var(--color-bg-elevated);
         border-left: 1px solid var(--color-border);
@@ -505,9 +506,9 @@
 
     /* A pane too narrow for that text column beside the rail's 320px
        minimum gets the rail laid over its text, edge to edge, rather than a
-       sliver of text. The saved width is untouched. The query repeats the
-       numbers above because a custom property cannot be used in it. */
-    @container reader-body (width < calc(320px + 23rem)) {
+       sliver of text. The saved width is untouched. The query repeats
+       --rail-min-column because a custom property cannot be used in it. */
+    @container reader-body (width < calc(320px + 20rem)) {
         .study-rail {
             position: absolute;
             inset: 0;
