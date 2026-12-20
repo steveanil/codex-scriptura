@@ -826,9 +826,6 @@
                     id="translation-picker"
                     aria-label="Translation"
                 />
-                {#if libraryNote}
-                    <span class="library-note" role="status">{libraryNote}</span>
-                {/if}
             {/if}
 
             <!-- Scratch pad toggle (issue #23) -->
@@ -879,6 +876,12 @@
             {/if}
         </div>
     </header>
+
+    <!-- A download's progress or failure gets a row of its own: in the bar's
+         row it pushed the controls past the window's edge (issue #545) -->
+    {#if extraPanes.length === 0 && libraryNote}
+        <p class="library-note" role="status">{libraryNote}</p>
+    {/if}
 
     <!-- Passage picker (solo; split panes carry their own) -->
     {#if extraPanes.length === 0}
@@ -1114,10 +1117,15 @@
         line-height: 1.4;
     }
 
+    /* Under the bar, like the layout's seeding strip; the text wraps rather than clip */
     .library-note {
-        font-size: 0.72rem;
+        flex-shrink: 0;
+        margin: 0;
+        padding: var(--space-1) var(--space-4);
+        background: var(--color-bg-elevated);
+        border-bottom: 1px solid var(--color-border);
         color: var(--color-text-secondary);
-        white-space: nowrap;
+        font-size: var(--font-size-xs);
     }
 
     /* ─── Navigation Breadcrumb Strip ────────────────── */

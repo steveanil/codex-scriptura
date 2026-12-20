@@ -269,6 +269,64 @@ try {
         check(`${at} the sheet closes again`, (await openThings(page)).length === 0);
     }
 
+    // A download's status line must not push a control out of the bar. It is
+    // started in Settings, held, then failed, so nothing gets installed.
+    {
+        await page.setViewportSize({ width: 320, height: 568 });
+        let release;
+        const held = new Promise((r) => (release = r));
+        const verseFiles = /\/data\/[a-z0-9]+-verses(-part\d+)?\.json/;
+        await page.route(verseFiles, async (route) => { await held; await route.abort('failed'); });
+        await page.goto(`${BASE}/settings#library`);
+        await page.waitForSelector('.translation-row');
+        const row = page.locator('.translation-row').filter({ has: page.getByRole('button', { name: 'Download', exact: true }) }).first();
+        if (await row.count() === 0) {
+            check('a translation is left to download for the status line checks', false);
+        } else {
+            await row.getByRole('button', { name: 'Download', exact: true }).click();
+            const states = [['downloading', /^Downloading /], ['failed', /download failed/]];
+            for (const [state, text] of states) {
+                if (state === 'failed') {
+                    release();
+                    await page.waitForSelector('.translation-row .failed', { timeout: 15000 }).catch(() => {});
+                }
+                const read = await page.locator('.mobile-nav-item[aria-label="Read"]').boundingBox();
+                await page.touchscreen.tap(read.x + read.width / 2, read.y + read.height / 2);
+                await page.waitForSelector('.verse[data-verse="1"]', { timeout: 30000 });
+                for (const [w, h] of PHONES) {
+                    const at = `[${w}x${h} ${state}]`;
+                    await page.setViewportSize({ width: w, height: h });
+                    await page.waitForTimeout(250);
+                    const note = await page.locator('.library-note').textContent().catch(() => '');
+                    check(`${at} the reader shows the download's status`, text.test(note ?? ''), note);
+                    const bar = await measureBar(page);
+                    const out = Object.entries(bar.controls).filter(([, b]) => !b || b.x < -0.5 || b.right > w + 0.5).map(([k]) => k);
+                    check(`${at} every control is inside the window`, out.length === 0, out.join(', '));
+                    const wrong = [];
+                    for (const name of Object.keys(CONTROLS)) {
+                        const b = await page.locator(CONTROLS[name]).boundingBox();
+                        for (const [x, y] of [[b.x + b.width / 2, b.y + b.height / 2], [b.x + b.width - 4, b.y + 4], [b.x + b.width - 4, b.y + b.height - 4]]) {
+                            const reached = await page.evaluate(([x, y, controls]) => {
+                                const hit = document.elementFromPoint(x, y);
+                                return Object.entries(controls).find(([, s]) => hit?.closest(s))?.[0] ?? 'nothing';
+                            }, [x, y, CONTROLS]);
+                            if (reached !== name) wrong.push(`${name} at ${Math.round(x)},${Math.round(y)} reaches ${reached}`);
+                        }
+                    }
+                    check(`${at} each control's centre and right-hand corners reach that control`, wrong.length === 0, wrong.slice(0, 3).join('; '));
+                }
+                await tapControl(page, 'rail');
+                check(`[${state}] a tap on the rail toggle opens the sheet`, (await openThings(page)).includes('rail sheet'));
+                await closeAll(page);
+                if (state === 'downloading') await page.goBack();
+            }
+        }
+        release();
+        await page.unroute(verseFiles);
+        // The failed download is expected to log
+        for (let i = pageErrors.length - 1; i >= 0; i--) if (/\[library\] Download of|Failed to load resource/.test(pageErrors[i])) pageErrors.splice(i, 1);
+    }
+
     check('no page errors', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
     await ctx.close();
 } catch (e) {
