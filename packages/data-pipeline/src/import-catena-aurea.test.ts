@@ -65,3 +65,27 @@ describe('scan parts and their bundles', () => {
         fs.rmSync(dir, { recursive: true });
     });
 });
+
+describe('corrections the scan map cannot place', () => {
+    it('are refused, each named, whether the item is mistyped or the chapter is another part\'s', async () => {
+        const { correctionScopeProblems } = await import('./import-catena-aurea.js');
+        const at = { item: 'catenaaureacomme00thomuoft', chapter: 3, verseStart: 4, verseEnd: 4, occurrence: 1, excerpt: 1, find: 'arid', replace: 'and', leaf: 60 };
+        expect(correctionScopeProblems([at], [])).toEqual([]);
+        const problems = correctionScopeProblems(
+            [{ ...at, item: 'catenaaureacomme00thomouft' }, { ...at, chapter: 11 }],
+            [{ item: 'a6788682p201thomuoft', leaf: 5, find: 'a', replace: 'b' }, { item: 'a6788682p201thomuof', leaf: 7, find: 'tbe', replace: 'the' }],
+        );
+        expect(problems).toHaveLength(3);
+        expect(problems[0]).toContain('catenaaureacomme00thomouft 3:4-4');
+        expect(problems[1]).toContain('chapter 11, which catenaaureacomme00thomuoft does not own (Matt 1-10)');
+        expect(problems[2]).toContain('a6788682p201thomuof leaf 7');
+    });
+
+    it('do not exist in the correction files', async () => {
+        const { correctionScopeProblems } = await import('./import-catena-aurea.js');
+        const { loadCorrections, loadLineCorrections } = await import('./importers/catena-corrections.js');
+        expect(loadCorrections().length).toBeGreaterThan(0);
+        expect(loadLineCorrections().length).toBeGreaterThan(0);
+        expect(correctionScopeProblems(loadCorrections(), loadLineCorrections())).toEqual([]);
+    });
+});
