@@ -6,6 +6,7 @@
     import type { Testament } from '$lib/search/fulltext';
     import { searchWord, searchWordByLemma } from '$lib/search/concordance';
     import { highlightSurfaces } from '$lib/search/highlight';
+    import { buildWordPattern } from '$lib/search/config';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import SearchStatus from './SearchStatus.svelte';
     import VerseResultCard from './VerseResultCard.svelte';
@@ -181,7 +182,8 @@
                 // matches (agape, elohim, "mercy") whose lemma didn't already
                 // appear as a group above.
                 const covered = new Set(combined.groups.map((g) => g.strongsId));
-                const lexResults = await searchLexicon(q);
+                const glossPattern = buildWordPattern(q, includeVariants);
+                const lexResults = await searchLexicon(q, glossPattern ? { gloss: glossPattern } : undefined);
                 if (gen !== generation) return;
                 lexiconExtras = lexResults.filter((e) => !covered.has(e.strongsNumber)).slice(0, 8);
                 return;

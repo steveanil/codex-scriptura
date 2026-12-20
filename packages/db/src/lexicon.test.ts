@@ -1,12 +1,86 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
+import type { LexiconEntry } from '@codex-scriptura/core';
 import { db } from './database';
 import { searchLexicon } from './lexicon';
 
-describe('searchLexicon diacritic folding', () => {
-    it('matches accented transliterations from plain-ASCII queries', async () => {
-        await db.lexicon.put({ id: 'G26', strongsNumber: 'G26', language: 'greek', lemma: 'ἀγάπη', transliteration: 'agápē', gloss: 'love, benevolence' });
-        const hits = await searchLexicon('agape');
-        expect(hits.map(e => e.id)).toContain('G26');
+function entry(id: string, lemma: string, transliteration: string, gloss: string, strongsNumber = id): LexiconEntry {
+    return { id, strongsNumber, language: id.startsWith('H') ? 'hebrew' : 'greek', lemma, transliteration, gloss };
+}
+
+beforeAll(async () => {
+    await db.lexicon.bulkPut([
+        entry('G25', 'ἀγαπάω', 'agapáō', 'to love (in a social or moral sense)'),
+        entry('G26', 'ἀγάπη', 'agápē', 'love, benevolence'),
+        entry('G27', 'ἀγαπητός', 'agapētós', 'beloved'),
+        entry('G1266', 'διαμερίζω', 'diamerízō', 'cloven, divide, part'),
+        entry('G4375', 'προσφιλής', 'prosphilḗs', 'lovely, acceptable'),
+        entry('G266', 'ἁμαρτία', 'hamartía', 'sin, offence'),
+        entry('G1506', 'εἰλικρινής', 'eilikrinḗs', 'sincere'),
+        entry('G4616', 'σινδών', 'sindṓn', 'linen'),
+        entry('G444', 'ἄνθρωπος', 'ánthrōpos', 'son of man'),
+        entry('G445', 'ἀνθύπατος', 'anthýpatos', 'son of mankind'),
+        entry('G3475', 'Μωσῆς Μωϋσῆς', 'Mōsēs', 'Moses'),
+        entry('H157', 'אָהַב אָהֵב', "'âhab", 'have affection, love'),
+        entry('H158', 'אַהַב', "'ahab", 'amours, loves'),
+        // Rank fixtures: ids sort in the opposite order to the expected ranks
+        entry('A1', 'zebra', 'x', 'y'),
+        entry('A2', 'q', 'zebrakos', 'y'),
+        entry('A3', 'q', 'x', 'a zebra'),
+        entry('A4', 'q', 'x', 'y', 'Zebra'),
+    ]);
+});
+
+const ids = (hits: LexiconEntry[]) => hits.map((e) => e.id);
+
+describe('searchLexicon', () => {
+    it('matches a gloss on whole words only', async () => {
+        expect(ids(await searchLexicon('love'))).toEqual(['G25', 'G26', 'H157']);
+        expect(ids(await searchLexicon('sin'))).toEqual(['G266', 'G4616']);
+    });
+
+    it('matches a multi-word query as a phrase', async () => {
+        expect(ids(await searchLexicon('son of man'))).toEqual(['G444']);
+        expect(ids(await searchLexicon('of man'))).toEqual(['G444']);
+    });
+
+    it("uses the caller's gloss pattern instead of the whole-word rule", async () => {
+        const family = /\b(?:loveth|loved|loves|love)\b/gi;
+        expect(ids(await searchLexicon('love', { gloss: family }))).toEqual(['G25', 'G26', 'H157', 'H158']);
+    });
+
+    it('gives the same answer twice from one g-flagged pattern', async () => {
+        const family = /\b(?:loves|love)\b/gi;
+        const first = ids(await searchLexicon('love', { gloss: family }));
+        const second = ids(await searchLexicon('love', { gloss: family }));
+        expect(first).toEqual(['G25', 'G26', 'H157', 'H158']);
+        expect(second).toEqual(first);
+    });
+
+    it('matches the start of a transliterated word with accents folded', async () => {
+        expect(ids(await searchLexicon('agap'))).toEqual(['G25', 'G26', 'G27']);
+        expect(ids(await searchLexicon('agape'))).toEqual(['G26', 'G27']);
+        expect(ids(await searchLexicon('gap'))).toEqual([]);
+    });
+
+    it('matches the start of a lemma, accents and points folded on both sides', async () => {
+        expect(ids(await searchLexicon('αγαπ'))).toEqual(['G25', 'G26', 'G27']);
+        expect(ids(await searchLexicon('ἀγάπη'))).toEqual(['G26', 'G27']);
+        expect(ids(await searchLexicon('אהב'))).toEqual(['H157', 'H158']);
+        expect(ids(await searchLexicon('μωυ'))).toEqual(['G3475']);
+    });
+
+    it("matches a Strong's number exactly", async () => {
+        expect(ids(await searchLexicon('g26'))).toEqual(['G26']);
+        expect(ids(await searchLexicon('G2'))).toEqual([]);
+    });
+
+    it("ranks Strong's number, then gloss, then transliteration, then lemma", async () => {
+        expect(ids(await searchLexicon('zebra'))).toEqual(['A4', 'A3', 'A2', 'A1']);
+    });
+
+    it('returns nothing for an empty or blank query', async () => {
+        expect(await searchLexicon('')).toEqual([]);
+        expect(await searchLexicon('   ')).toEqual([]);
     });
 });
