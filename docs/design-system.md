@@ -384,9 +384,9 @@ have something to follow:
   A split pane's header follows the same rules. A translation download's
   progress or failure is a line of its own under the bar, never in it.
 - **Study Rail as a bottom sheet**: the same primitive, above the tab bar,
-  with two stops (peek and full). Peek is 45vh, or less where that would
-  leave the reader text under the pane header less than 40% of the window.
-  The grip toggles on tap and follows a swipe; the scrim hides the rail and
+  with two stops (peek and full). Peek is 45vh; in portrait it is less
+  where 45vh would leave the reader text under the pane header less than
+  40% of the window (landscape keeps 45vh). The grip toggles on tap and follows a swipe; the scrim hides the rail and
   keeps its tabs. Header, tab strip and body are unchanged.
 - **Commentary at the peek stop** (#566): the lemma is shown at the full
   stop only, and the passage bar, rail header and Go there line keep no
@@ -398,7 +398,7 @@ have something to follow:
   tab strip and a reader line needs this, and Scripture keeps at least what
   the 45vh peek left), and with enlarged text (a window under 20em wide)
   72px, two lines at 150% and one at 200%. Every other state at the default
-  size keeps 40% of the window for Scripture. Readable means complete lines
+  size keeps 40% of the window for Scripture in portrait. Readable means complete lines
   of excerpt text inside the scroller, counted, never pixels of it
   (`tests/e2e/commentary-peek.mjs`). Only a tap that begins on the scrim
   hides the rail.

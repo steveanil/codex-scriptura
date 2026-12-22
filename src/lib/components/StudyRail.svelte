@@ -55,6 +55,8 @@
         if (dragStartY === null) return;
         const delta = e.clientY - dragStartY;
         sheetStop = dragMoved ? nextSheetStop(sheetStop, delta) : toggleSheetStop(sheetStop);
+        // A touch drag is followed by no click, so its press must not linger for a later one
+        if (dragMoved) pressed = null;
         dragStartY = null;
     }
     // A click counts where its press began. A sheet that changes height at
@@ -128,7 +130,7 @@
 <svelte:window onkeydown={(e) => { if (menuOpen && e.key === 'Escape') menuOpen = false; }} onpointerdowncapture={(e) => { pressed = e.target; }} onclickcapture={onClickCapture} />
 
 <!-- Scrim behind the phone sheet; tapping it hides the rail (tabs stay) -->
-<div class="rail-scrim" bind:this={scrim} onclick={() => { if (clickFrom === scrim) rail.hide(); }} role="presentation"></div>
+<div class="rail-scrim" bind:this={scrim} onclick={(e) => { if (e.detail === 0 || clickFrom === scrim) rail.hide(); }} role="presentation"></div>
 
 <aside
     class="study-rail"
@@ -145,7 +147,7 @@
         onpointerdown={onHandleDown}
         onpointermove={onHandleMove}
         onpointerup={onHandleUp}
-        onpointercancel={() => { dragStartY = null; }}
+        onpointercancel={() => { dragStartY = null; pressed = null; }}
     ><span class="sheet-grip" aria-hidden="true"></span></button>
     <div
         class="rail-resize-handle"
@@ -556,9 +558,9 @@
 
     /* Phones (issue #253): one primitive, two presentations. The rail is a
        bottom sheet above the tab bar with two stops: peek and full. Peek is
-       45vh, less where that would leave the text above it (under the 48px
-       pane header) less than 40% of the window (#566). Tabs, header and body
-       are the same as on desktop. */
+       45vh; in portrait, less where that would leave the text above it (under
+       the 48px pane header) less than 40% of the window (#566). Tabs, header
+       and body are the same as on desktop. */
     @media (max-width: 768px) {
         .rail-scrim {
             display: block;
@@ -574,7 +576,7 @@
             right: 0;
             bottom: var(--mobile-nav-height);
             top: auto;
-            --sheet-peek: min(45vh, calc(60dvh - var(--mobile-nav-height) - 48px));
+            --sheet-peek: 45vh;
             height: var(--sheet-peek);
             width: 100% !important;
             max-width: none;
@@ -634,9 +636,15 @@
             max-height: 45vh;
         }
     }
+    /* Landscape keeps 45vh: 40% of a window that short would leave the sheet little more than its header */
+    @media (max-width: 768px) and (orientation: portrait) {
+        .study-rail {
+            --sheet-peek: min(45vh, calc(60dvh - var(--mobile-nav-height) - 48px));
+        }
+    }
     @media (max-width: 768px) and (width < 20em) {
         .study-rail:not(.sheet-full):has(> .rail-body > :global(.commentary-panel)) {
-            max-height: none;
+            max-height: calc(100dvh - var(--mobile-nav-height) - 48px);
         }
     }
     /* The smallest phones drop the decorative icon so the title and qualifier stay whole */

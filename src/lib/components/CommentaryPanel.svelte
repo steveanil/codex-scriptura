@@ -657,6 +657,8 @@
         /* At the sheet's peek stop (#566) the lemma waits for the full stop: on a small phone it would take
            the first view, and the reader above the sheet shows Scripture already */
         :global(.study-rail:not(.sheet-full)) .passage-scroll { padding-top: var(--space-1); }
+        /* The lemma's ResizeObserver keeps the line being read in place; the browser's own anchoring would move it twice */
+        .passage-scroll { overflow-anchor: none; }
         :global(.study-rail:not(.sheet-full)) .lemma { display: none; }
         .bar-btn, .passage-ref { min-width: 44px; min-height: 44px; }
         .go-there { min-height: 44px; }
