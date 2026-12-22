@@ -1,36 +1,77 @@
 <script lang="ts">
-    import { parseOsisId, sourceLocatorUrl, type CommentaryEntry, type ResourceDescriptor } from '@codex-scriptura/core';
+    import { tick, untrack } from 'svelte';
+    import { bookDisplayName, commentaryLemma, parseCommentaryMarkdown, sourceLocatorUrl, type CommentaryEntry, type ResourceDescriptor } from '@codex-scriptura/core';
     import { getCommentaryForChapter, getInstalledCommentaries } from '@codex-scriptura/db';
     import { getDataManifest, commentaryCatalog } from '$lib/data-manifest';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
+    import {
+        answerReader, choosePassage, chooseResource, joinReader, lemmaPreview, newPlace, passageNames, rangeLabel, readerLine, resolvePassage, samePlace, selectedPassages, takeBack,
+        type CommentaryPlace, type LastChange, type ReaderPlace,
+    } from '$lib/commentary-reading';
     import DatasetGate from './DatasetGate.svelte';
     import CommentaryContent from './CommentaryContent.svelte';
     import EmptyState from './ui/EmptyState.svelte';
     import InlineError from './ui/InlineError.svelte';
 
     /**
-     * The Study Rail's commentary section (issue #366): the entries of one
-     * installed commentary that cover the pane's chapter, narrowed to the
-     * selected verses when there are any. It reads the catalogue from the
-     * manifest and names no commentary itself. Entries are queried only
-     * once the dataset's receipt is present (DatasetGate), never on the
-     * table alone, because a failed install can leave partial rows.
+     * The Study Rail's commentary section (issues #366, #537): one passage
+     * of one installed commentary at a time, under a passage bar, with the
+     * chapter's outline one step away. Where it is reading is its own
+     * (CommentaryPlace, rules in commentary-reading.ts): the reader's
+     * selection moves it only while Following is on, and only to answer a
+     * new verse. It reads the catalogue from the manifest and names no
+     * commentary itself. Entries are queried only once the dataset's
+     * receipt is present (DatasetGate), never on the table alone, because a
+     * failed install can leave partial rows.
      */
     let {
         bookId,
-        bookName,
         chapter,
         selectedVerses = [],
+        selectionReverts = 0,
+        readerSettled = true,
+        saved,
+        onSave,
+        onResource,
     }: {
         bookId: string;
-        bookName: string;
         chapter: number;
         selectedVerses?: number[];
+        /** How many double-clicks' second clicks the reader has seen; when it changes with the selection, the selection was just put back as it was before the first click. */
+        selectionReverts?: number;
+        /** False while the reader's move is in flight: its book and chapter may still roll back. */
+        readerSettled?: boolean;
+        /** Read once, at mount. */
+        saved?: CommentaryPlace;
+        onSave?: (place: CommentaryPlace) => void;
+        /** The current commentary's title, or null when there is none; said once the catalogue is read and on every change after. */
+        onResource?: (title: string | null) => void;
     } = $props();
+    const uid = $props.id();
+
+    const readerNow = (): ReaderPlace => ({ book: bookId, chapter, verses: [...selectedVerses] });
+    // The reader as last settled; a move in flight is ignored until it lands or rolls back
+    let reader = $state.raw<ReaderPlace | null>(untrack(() => (readerSettled ? readerNow() : null)));
+    // The revert count as it was when `reader` was taken, so the two always arrive together
+    let readerReverts = untrack(() => selectionReverts);
+    $effect(() => {
+        if (readerSettled) {
+            readerReverts = selectionReverts;
+            reader = readerNow();
+        }
+    });
+
+    let place = $state.raw<CommentaryPlace>(untrack(() => saved ?? newPlace(readerNow())));
+    /** R2's verse that no passage covers, shown until the reader's next change or a move. */
+    let uncovered = $state<number | null>(null);
+    function set(next: CommentaryPlace, notice: number | null = null) {
+        if (notice !== null) uncovered = notice;
+        else if (next.passageId !== place.passageId || next.book !== place.book || next.chapter !== place.chapter || next.resourceId !== place.resourceId) uncovered = null;
+        place = next;
+    }
 
     let catalog = $state<{ datasetId: string; resource: ResourceDescriptor }[] | null>(null);
     let catalogFailed = $state<string | null>(null);
-    let chosen = $state<string | null>(null);
     $effect(() => {
         // The manifest is fetched, so with no network the list comes from what is installed
         getDataManifest()
@@ -39,16 +80,25 @@
             })
             .catch((err) => { catalogFailed = String(err); });
     });
-    const current = $derived(catalog?.find((c) => c.resource.id === chosen) ?? catalog?.[0] ?? null);
+    const resourceId = $derived(place.resourceId);
+    const current = $derived(catalog?.find((c) => c.resource.id === resourceId) ?? catalog?.[0] ?? null);
+    const title = $derived(catalog === null ? undefined : (current?.resource.title ?? null));
+    $effect(() => {
+        const t = title;
+        if (t !== undefined) untrack(() => onResource?.(t));
+    });
 
     // Rows are shown only for the resource, book and chapter they were read for, so a pending or
     // late answer never puts one chapter's entries under another
-    const want = $derived(current && datasetStatus.isInstalled(current.datasetId) ? `${current.resource.id}|${bookId}.${chapter}` : '');
+    const panelBook = $derived(place.book);
+    const panelChapter = $derived(place.chapter);
+    const bookName = $derived(bookDisplayName(panelBook));
+    const want = $derived(current && datasetStatus.isInstalled(current.datasetId) ? `${current.resource.id}|${panelBook}.${panelChapter}` : '');
     let loaded = $state<{ key: string; rows?: CommentaryEntry[]; error?: string } | null>(null);
     $effect(() => {
-        const key = want, c = current;
+        const key = want, c = current, book = panelBook, ch = panelChapter;
         if (!key || !c) return;
-        getCommentaryForChapter(bookId, chapter, c.resource.id).then(
+        getCommentaryForChapter(book, ch, c.resource.id).then(
             (rows) => { if (key === want) loaded = { key, rows }; },
             (err) => { if (key === want) loaded = { key, error: String(err) }; },
         );
@@ -56,102 +106,536 @@
     const settled = $derived(loaded && loaded.key === want ? loaded : null);
     const entries = $derived(settled?.rows ?? []);
 
-    /** The verses of this chapter an entry covers, as [first, last]; an entry that runs over a chapter end covers to that end. */
-    function span(e: CommentaryEntry): [number, number] {
-        const a = parseOsisId(e.startRef)!, b = parseOsisId(e.endRef)!;
-        return [a.book === bookId && a.chapter === chapter ? a.verse : 1, b.book === bookId && b.chapter === chapter ? b.verse : Infinity];
-    }
-    const shown = $derived(selectedVerses.length === 0 ? entries : entries.filter((e) => {
-        const [from, to] = span(e);
-        return selectedVerses.some((v) => v >= from && v <= to);
-    }));
-    function label(e: CommentaryEntry): string {
-        const a = parseOsisId(e.startRef)!, b = parseOsisId(e.endRef)!;
-        const end = a.chapter === b.chapter ? (a.verse === b.verse ? '' : `-${b.verse}`) : `-${b.chapter}:${b.verse}`;
-        return `${bookName} ${a.chapter}:${a.verse}${end}`;
-    }
-    const hasProvenance = $derived(entries.some((e) => e.excerpts?.length));
+    /** What the reader's last answered change within the chapter left behind, for its next change only. */
+    let last: LastChange | null = null;
+    // The reader and revert count this effect last saw: a run for the entries alone is no reader change
+    let seenReader: ReaderPlace | null = null;
+    let seenReverts = readerReverts;
+    const sameSelection = (a: ReaderPlace, b: ReaderPlace) => a.book === b.book && a.chapter === b.chapter && a.verses.length === b.verses.length && a.verses.every((v, i) => v === b.verses[i]);
 
-    // A new chapter, commentary or selection is read from its top
-    let panel = $state<HTMLDivElement>();
-    const showing = $derived(`${want}|${selectedVerses.join(',')}`);
+    // Answer the reader, and place the passage once the chapter's entries are in
     $effect(() => {
-        void showing;
-        if (panel) panel.scrollTop = 0;
+        const r = reader, rows = settled?.rows ?? null;
+        untrack(() => {
+            if (topTimer) commitTop();
+            let next = rows ? resolvePassage(place, r, rows) : place;
+            let notice: number | null = null;
+            const changed = r !== seenReader;
+            // A new reader object with the same verses is no change of selection
+            const newSelection = changed && !!r && !(seenReader && sameSelection(seenReader, r));
+            const reverted = changed && readerReverts !== seenReverts;
+            const prior = changed ? last : null;
+            if (changed) {
+                seenReader = r;
+                seenReverts = readerReverts;
+                last = null;
+            }
+            const back = reverted && prior && r ? takeBack(next, r, prior) : null;
+            if (back) next = back;
+            else if (r) {
+                const before = next;
+                ({ place: next, uncovered: notice } = answerReader(next, r, rows));
+                const answered = before.answered;
+                if (next.answered !== answered && next.book === before.book && next.chapter === before.chapter && answered && answered.book === before.book && answered.chapter === before.chapter) {
+                    last = { left: before, verses: answered.verses };
+                }
+            }
+            if (next !== place || notice !== null) set(next, notice);
+            // The notice belongs to the reader's latest change: a new one that sets none takes it away,
+            // while a run for the entries alone may set it but never takes it away
+            if (notice === null && newSelection) uncovered = null;
+        });
+    });
+
+    const passageId = $derived(place.passageId);
+    const index = $derived(entries.findIndex((e) => e.id === passageId));
+    const entry = $derived(index >= 0 ? entries[index] : null);
+    const selected = $derived(selectedPassages(place, reader, entries));
+    const line = $derived(readerLine(place, reader, entries));
+    // An open outline stays while another commentary's entries are read, so its selector is never torn down;
+    // on arrival it waits for the entries, as it always has
+    const outlineShown = $derived(place.outline ? (settled ? !settled.error : loaded !== null) : !!settled?.rows && entries.length === 0);
+    const hasProvenance = $derived(entries.some((e) => e.excerpts?.length));
+    // The source the passage being read was printed in: the record whose url its own page link starts with,
+    // else every source of the commentary, so a work read from several volumes never names just one
+    const sources = $derived.by(() => {
+        const all = current?.resource.provenance ?? [];
+        const page = entry?.source ? sourceLocatorUrl(entry.source) : null;
+        const from = page ? all.find((p) => page === p.url || page.startsWith(p.url.endsWith('/') ? p.url : `${p.url}/`)) : undefined;
+        return from ? [from] : all;
+    });
+
+    const label = (e: CommentaryEntry) => rangeLabel(e.startRef, e.endRef);
+    const names = $derived(passageNames(entries, (e) => e.heading ?? label(e)));
+    const nameOf = (e: CommentaryEntry) => names.get(e.id) ?? e.heading ?? label(e);
+    const byId = (id: string) => entries.find((e) => e.id === id);
+    const pages = (s: NonNullable<CommentaryEntry['source']>) => (s.pageStart ? `p. ${s.pageStart}${s.pageEnd && s.pageEnd !== s.pageStart ? `-${s.pageEnd}` : ''}` : 'Scan');
+
+    const lemma = $derived(entry ? commentaryLemma(entry.content) : null);
+    // An excerpt is a paragraph: a "## Verse" heading or a second quote is not one
+    const excerptCount = (e: CommentaryEntry) => parseCommentaryMarkdown(e.content).filter((b) => b.type === 'paragraph').length;
+    const hasExcerpts = $derived(entry ? excerptCount(entry) > 0 : false);
+    let lemmaOpen = $state(false);
+    // Whether the lemma overflows two lines; only then is there a toggle
+    let lemmaLong = $state(false);
+    let lemmaEl = $state<HTMLElement>();
+    let lemmaMore = $state<HTMLButtonElement>();
+    let lemmaLess = $state<HTMLButtonElement>();
+    // Each lemma button replaces the other, so focus moves to the one that takes its place.
+    // "Show less" sits under the whole lemma: reaching it must not scroll the text just opened away.
+    async function setLemmaOpen(open: boolean) {
+        lemmaOpen = open;
+        await tick();
+        if (open) lemmaLess?.focus({ preventScroll: true });
+        else lemmaMore?.focus();
+    }
+    $effect(() => {
+        // The element is reused from passage to passage, so a new passage is measured again
+        void entry?.id;
+        const el = lemmaEl;
+        if (!el) { lemmaLong = false; return; }
+        const measure = () => { if (!untrack(() => lemmaOpen)) lemmaLong = el.scrollHeight > el.clientHeight + 1; };
+        measure();
+        if (typeof ResizeObserver === 'undefined') return;
+        const watch = new ResizeObserver(measure);
+        watch.observe(el);
+        return () => watch.disconnect();
+    });
+    const next = $derived(index >= 0 && index < entries.length - 1 ? entries[index + 1] : null);
+    // The selected passage the foot names: the next one after this, else the first other
+    const otherSelected = $derived.by(() => {
+        const others = selected.filter((id) => id !== passageId);
+        const after = others.find((id) => entries.findIndex((e) => e.id === id) > index);
+        const id = after ?? others[0];
+        return id ? byId(id) ?? null : null;
+    });
+    const outlineRows = $derived(entries.map((e) => {
+        const l = commentaryLemma(e.content);
+        return { e, lemma: l === null ? null : lemmaPreview(l), count: excerptCount(e) };
+    }));
+    const announcement = $derived(entry ? `${nameOf(entry)}, passage ${index + 1} of ${entries.length}` : '');
+
+    let refButton = $state<HTMLButtonElement>();
+    const focusRef = () => tick().then(() => refButton?.focus());
+    function go(id: string, focus = false) {
+        last = null;
+        set(choosePassage(place, id));
+        if (focus) focusRef();
+    }
+    function step(by: -1 | 1) {
+        const to = entries[index + by];
+        if (to) go(to.id);
+    }
+    function toggleOutline() {
+        if (!settled?.rows || entries.length === 0) return;
+        // The view changes at once, and a scroll that has not rested yet would be dropped with it
+        commitTop();
+        set({ ...place, outline: !place.outline });
+    }
+    function toggleFollow() {
+        last = null;
+        if (place.following) { uncovered = null; set({ ...place, following: false }); }
+        else set(reader ? joinReader(place, reader, settled?.rows ?? null, true) : { ...place, following: true });
+    }
+    function goThere() {
+        last = null;
+        if (reader) set(joinReader(place, reader, settled?.rows ?? null, false));
+        // The line holding the button goes away with the move
+        focusRef();
+    }
+
+    // ─── Scroll: a move starts at the top, a return restores the block that was at the top ───
+    let scroller = $state<HTMLDivElement>();
+    const blocksOf = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('.entry .commentary > p, .entry .commentary > blockquote, .entry .commentary > h4')];
+    const view = $derived(`${want}|${entry?.id ?? ''}|${outlineShown}`);
+    $effect(() => {
+        void view;
+        const el = scroller;
+        if (!el) return;
+        untrack(() => {
+            lemmaOpen = false;
+            // A scroll read before the view changed belongs to the old view
+            clearTimeout(topTimer);
+            topTimer = undefined;
+            pendingTop = undefined;
+            const top = place.top;
+            if (!top || outlineShown || !entry) { restoring = false; el.scrollTop = 0; return; }
+            // Until the block is back in place, a scroll event is the old view's
+            restoring = true;
+            tick().then(() => {
+                const b = blocksOf(el)[top.block];
+                if (b) el.scrollTop += b.getBoundingClientRect().top - el.getBoundingClientRect().top + top.offset;
+                restoring = false;
+            });
+        });
+    });
+    // The top block is read on every scroll and kept once the scroll rests
+    let pendingTop: CommentaryPlace['top'] | undefined;
+    let topTimer: ReturnType<typeof setTimeout> | undefined;
+    let restoring = false;
+    function onScroll() {
+        const el = scroller;
+        if (!el || restoring || outlineShown || !entry) return;
+        let top: CommentaryPlace['top'] = null;
+        if (el.scrollTop > 0) {
+            const viewTop = el.getBoundingClientRect().top;
+            const blocks = blocksOf(el);
+            const i = blocks.findIndex((b) => b.getBoundingClientRect().bottom > viewTop);
+            if (i >= 0) top = { block: i, offset: Math.round(viewTop - blocks[i].getBoundingClientRect().top) };
+        }
+        pendingTop = top;
+        clearTimeout(topTimer);
+        topTimer = setTimeout(commitTop, 150);
+    }
+    function commitTop() {
+        clearTimeout(topTimer);
+        topTimer = undefined;
+        if (pendingTop === undefined) return;
+        const top = pendingTop;
+        pendingTop = undefined;
+        if (top?.block !== place.top?.block || top?.offset !== place.top?.offset) place = { ...place, top };
+    }
+
+    // ─── Saving: a copy goes to the tab whenever a field really changes, and once more on the way out ───
+    let lastSaved: CommentaryPlace | null = untrack(() => saved ?? null);
+    function save() {
+        if (!onSave || samePlace(place, lastSaved)) return;
+        lastSaved = place;
+        onSave(place);
+    }
+    $effect(() => {
+        void place;
+        untrack(save);
+    });
+    $effect(() => () => {
+        if (topTimer) commitTop();
+        save();
     });
 </script>
 
-<div class="commentary-panel" bind:this={panel}>
-    {#if catalogFailed}
-        <InlineError message="The commentary list could not be read." detail={catalogFailed} />
-    {:else if catalog === null}
-        <p class="note" role="status">Loading the commentary list</p>
-    {:else if !current}
-        <EmptyState message="This build carries no commentary yet." />
+{#snippet arrow(d: string)}
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path {d} /></svg>
+{/snippet}
+
+<div class="commentary-panel">
+    {#if catalogFailed || catalog === null || !current}
+        <div class="panel-state">
+            {#if catalogFailed}
+                <InlineError message="The commentary list could not be read." detail={catalogFailed} />
+            {:else if catalog === null}
+                <p class="note" role="status">Loading the commentary list</p>
+            {:else}
+                <EmptyState message="This build carries no commentary yet." />
+            {/if}
+        </div>
     {:else}
-        {#if catalog.length > 1}
-            <label class="resource-pick">
-                <span>Commentary</span>
-                <select value={current.resource.id} onchange={(e) => { chosen = (e.currentTarget as HTMLSelectElement).value; }}>
-                    {#each catalog as c (c.resource.id)}<option value={c.resource.id}>{c.resource.title}</option>{/each}
-                </select>
-            </label>
+        <nav class="passage-bar" aria-label="Commentary passage">
+            <button class="bar-btn passage-prev" aria-label="Previous passage" title="Previous passage" aria-disabled={index <= 0 ? 'true' : undefined} onclick={() => { if (index > 0) step(-1); }}>{@render arrow('M15 18l-6-6 6-6')}</button>
+            <button
+                class="passage-ref"
+                bind:this={refButton}
+                aria-expanded={outlineShown}
+                aria-controls={outlineShown ? `${uid}-outline` : undefined}
+                title="Passages in {bookName} {panelChapter}"
+                onclick={toggleOutline}
+            >
+                <span class="ref-text">
+                    <span class="ref-name">{entry ? nameOf(entry) : `${bookName} ${panelChapter}`}</span>
+                    {#if entries.length && index >= 0}
+                        <span class="ref-place" aria-hidden="true">{index + 1}/{entries.length}</span><span class="visually-hidden">, passage {index + 1} of {entries.length}</span>
+                    {/if}
+                </span>
+                {@render arrow(outlineShown ? 'M18 15l-6-6-6 6' : 'M6 9l6 6 6-6')}
+            </button>
+            <button class="bar-btn passage-next" aria-label="Next passage" title="Next passage" aria-disabled={next ? undefined : 'true'} onclick={() => { if (next) step(1); }}>{@render arrow('M9 18l6-6-6-6')}</button>
+            <button class="bar-btn follow-toggle" aria-pressed={place.following} aria-label="Follow the reader's selection" title={place.following ? "Following the reader's selection" : "Not following the reader's selection"} onclick={toggleFollow}>Follow</button>
+        </nav>
+        {#if line?.kind === 'elsewhere' && reader}
+            <p class="reader-line">Reader is at {bookDisplayName(reader.book)} {reader.chapter}. <button class="go-there" onclick={goThere}>Go there</button></p>
+        {:else if line?.kind === 'selected'}
+            {@const sel = byId(line.passageId)}
+            <p class="reader-line">Selected: {sel ? nameOf(sel) : ''}. <button class="go-there" onclick={goThere}>Go there</button></p>
+        {:else if uncovered !== null && place.following}
+            <p class="reader-line" role="status">Nothing in this commentary covers verse {uncovered}.</p>
         {/if}
-        <header class="resource">
-            <h3>{current.resource.title}</h3>
-            <p class="byline">{[current.resource.author, current.resource.publisher].filter(Boolean).join(', ')}</p>
-            <!-- The separator is an expression: Svelte trims plain spaces at the edge of a block -->
-            <p class="byline">
-                {current.resource.license.name}{#each current.resource.provenance.slice(0, 1) as p (p.sourceId)}{' · source: '}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.name}</a>{/each}
-            </p>
-        </header>
-        <DatasetGate datasets={current.datasetId} label={current.resource.title} skeleton="text" lines={6}>
-            {#if hasProvenance}
-                <p class="note provenance-note">
-                    This text was read from scans by OCR. A margin citation is the OCR's reading unless it is marked as checked against the page; each excerpt links to the page it was read from.
-                </p>
-            {/if}
-            {#if settled?.error}
-                <InlineError message={`The commentary on ${bookName} ${chapter} could not be read.`} detail={settled.error} />
-            {:else if settled && shown.length === 0}
-                <EmptyState message={selectedVerses.length ? `Nothing in this commentary covers the selected verses of ${bookName} ${chapter}.` : `This commentary has nothing on ${bookName} ${chapter}.`} />
-            {/if}
-            {#each shown as e (e.id)}
-                <section class="entry" data-entry={e.id}>
-                    <h4 class="entry-ref">
-                        <span>{e.heading ?? label(e)}</span>
-                        {#if e.source}
-                            <a href={sourceLocatorUrl(e.source)} target="_blank" rel="noopener noreferrer">{e.source.pageStart ? `p. ${e.source.pageStart}${e.source.pageEnd && e.source.pageEnd !== e.source.pageStart ? `-${e.source.pageEnd}` : ''}` : 'Scan'}</a>
+        <p class="visually-hidden" aria-live="polite">{announcement}</p>
+        <div class="passage-scroll" bind:this={scroller} onscroll={onScroll}>
+            <DatasetGate datasets={current.datasetId} label={current.resource.title} skeleton="text" lines={6}>
+                {#if settled?.error}
+                    <InlineError message={`The commentary on ${bookName} ${panelChapter} could not be read.`} detail={settled.error} />
+                {:else if outlineShown}
+                    <div class="passage-outline" id="{uid}-outline">
+                        <header class="resource">
+                            <h3>{current.resource.title}</h3>
+                            {#if catalog.length > 1}
+                                <label class="resource-pick">
+                                    <span>Commentary</span>
+                                    <select value={current.resource.id} onchange={(e) => { last = null; set(chooseResource(place, (e.currentTarget as HTMLSelectElement).value)); }}>
+                                        {#each catalog as c (c.resource.id)}<option value={c.resource.id}>{c.resource.title}</option>{/each}
+                                    </select>
+                                </label>
+                            {/if}
+                            <details class="about">
+                                <summary>About this text</summary>
+                                <p class="byline">{[current.resource.author, current.resource.publisher].filter(Boolean).join(', ')}</p>
+                                <!-- The separator is an expression: Svelte trims plain spaces at the edge of a block -->
+                                <p class="byline">
+                                    {current.resource.license.name}{#if sources.length}{sources.length === 1 ? ' · source: ' : ' · sources: '}{/if}{#each sources as p, i (p.sourceId)}{i ? ', ' : ''}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.name}</a>{/each}
+                                </p>
+                                {#if hasProvenance}
+                                    <p class="note provenance-note">
+                                        This text was read from scans by OCR. A margin citation is the OCR's reading unless it is marked as checked against the page; each excerpt links to the page it was read from.
+                                    </p>
+                                {/if}
+                            </details>
+                        </header>
+                        {#if !settled?.rows}
+                            <p class="note">Loading {current.resource.title}</p>
+                        {:else if entries.length === 0}
+                            <EmptyState message={`This commentary has nothing on ${bookName} ${panelChapter}.`} />
+                        {:else}
+                            <ol class="outline-list">
+                                {#each outlineRows as row (row.e.id)}
+                                    {@const isSelected = selected.includes(row.e.id)}
+                                    <li>
+                                        <button class="outline-row" class:current={row.e.id === passageId} data-entry={row.e.id} aria-current={row.e.id === passageId ? 'true' : undefined} onclick={() => go(row.e.id, true)}>
+                                            <span class="row-head">
+                                                <span class="row-ref">{nameOf(row.e)}</span>
+                                                {#if isSelected}<span class="row-mark" aria-hidden="true" title="Covers a verse selected in the Bible text">selected</span><span class="visually-hidden">, selected in the Bible</span>{/if}
+                                                <span class="row-count">{row.count === 1 ? '1 excerpt' : `${row.count} excerpts`}</span>
+                                            </span>
+                                            {#if row.lemma}<span class="row-lemma">{row.lemma}</span>{/if}
+                                        </button>
+                                    </li>
+                                {/each}
+                            </ol>
                         {/if}
-                    </h4>
-                    <CommentaryContent content={e.content} excerpts={e.excerpts} source={e.source} />
-                </section>
-            {/each}
-        </DatasetGate>
+                    </div>
+                {:else if entry}
+                    <section class="entry" data-entry={entry.id} aria-label={nameOf(entry)}>
+                        {#if lemma}
+                            <div class="lemma" class:open={lemmaOpen}>
+                                <blockquote class="lemma-text" id="{uid}-lemma" bind:this={lemmaEl}>{lemma}</blockquote>
+                                {#if lemmaLong && !lemmaOpen}
+                                    <!-- Laid over the clamped text, so the whole lemma takes the tap and no row is added -->
+                                    <button class="lemma-more" aria-expanded="false" aria-controls="{uid}-lemma" aria-label="Show all of the passage text" title="Show all of the passage text" bind:this={lemmaMore} onclick={() => setLemmaOpen(true)}></button>
+                                {:else if lemmaLong}
+                                    <button class="lemma-less" aria-expanded="true" aria-controls="{uid}-lemma" bind:this={lemmaLess} onclick={() => setLemmaOpen(false)}>Show less</button>
+                                {/if}
+                            </div>
+                        {/if}
+                        {#if hasExcerpts}
+                            <CommentaryContent content={entry.content} excerpts={entry.excerpts} source={entry.source} from={lemma === null ? 0 : 1} />
+                        {:else}
+                            <p class="note no-excerpts">No commentary is recorded under this passage.</p>
+                        {/if}
+                        <footer class="passage-foot">
+                            {#if entry.source}
+                                <a class="foot-link scan-link" href={sourceLocatorUrl(entry.source)} target="_blank" rel="noopener noreferrer">{pages(entry.source)}</a>
+                            {/if}
+                            {#if otherSelected || next}
+                                <div class="foot-navs">
+                                    {#if otherSelected}
+                                        <button class="foot-link foot-nav" onclick={() => go(otherSelected.id, true)}>{selected.includes(passageId ?? '') ? 'Also selected' : 'Selected'}: {nameOf(otherSelected)}</button>
+                                    {/if}
+                                    {#if next}
+                                        <button class="foot-link foot-nav" onclick={() => go(next.id, true)}>Next: {nameOf(next)}{@render arrow('M9 18l6-6-6-6')}</button>
+                                    {/if}
+                                </div>
+                            {/if}
+                        </footer>
+                    </section>
+                {/if}
+            </DatasetGate>
+        </div>
     {/if}
 </div>
 
 <style>
-    /* The rail body clips its content, so each panel scrolls itself */
-    .commentary-panel { height: 100%; overflow-y: auto; box-sizing: border-box; padding: var(--space-3) var(--space-4) var(--space-6); }
+    /* The rail body clips its content: the bar stays put and only the passage scrolls */
+    .commentary-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; box-sizing: border-box; }
+    .panel-state { padding: var(--space-3) var(--space-4); }
+
+    .passage-bar {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: var(--space-1);
+        min-height: 40px;
+        padding: var(--space-1) var(--space-2);
+        box-sizing: border-box;
+        border-bottom: 1px solid var(--color-border);
+    }
+    .bar-btn, .passage-ref {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 32px;
+        min-height: 32px;
+        padding: 0;
+        background: none;
+        border: 1px solid transparent;
+        border-radius: var(--radius-sm);
+        color: var(--color-text-secondary);
+        cursor: pointer;
+        transition: color var(--transition-fast), background var(--transition-fast);
+    }
+    .bar-btn { flex: none; }
+    .bar-btn:hover:not([aria-disabled='true']), .passage-ref:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+    .bar-btn[aria-disabled='true'] { opacity: 0.35; cursor: default; }
+    .passage-ref {
+        flex: 1;
+        min-width: 0;
+        gap: var(--space-2);
+        justify-content: flex-start;
+        padding: 0 var(--space-2);
+        font-family: var(--font-mono, monospace);
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: var(--color-text-primary);
+    }
+    /* One line tall: when the name and the count do not both fit, the count wraps to a
+       second line that is clipped away, and only a name too long on its own ends in an ellipsis */
+    .ref-text {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-wrap: wrap;
+        align-content: flex-start;
+        column-gap: var(--space-2);
+        height: 1.5em;
+        line-height: 1.5em;
+        overflow: hidden;
+    }
+    .ref-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ref-place { flex: none; white-space: nowrap; font-weight: 400; color: var(--color-text-secondary); }
+    .passage-ref svg { flex: none; margin-left: auto; color: var(--color-text-secondary); }
+    .follow-toggle { padding: 0 var(--space-2); font-family: var(--font-ui); font-size: 0.75rem; font-weight: 500; }
+    .follow-toggle[aria-pressed='true'] { color: var(--color-accent); background: var(--color-accent-subtle); border-color: var(--color-accent); }
+    .follow-toggle[aria-pressed='false'] { border-color: var(--color-border); }
+
+    .reader-line {
+        flex: none;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0 var(--space-2);
+        margin: 0;
+        padding: var(--space-1) var(--space-4);
+        font-size: 0.75rem;
+        color: var(--color-text-secondary);
+        border-bottom: 1px solid var(--color-border);
+    }
+    .go-there, .foot-link {
+        padding: 0;
+        background: none;
+        border: none;
+        font: inherit;
+        color: var(--color-accent);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+        cursor: pointer;
+    }
+    /* Links at the foot that move the panel look like the bar's buttons, not like the link to the scan.
+       The small radius keeps the corners tappable: Chrome gives a point outside a rounded corner to the parent. */
+    .foot-nav {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        min-height: 28px;
+        padding: 0 var(--space-2);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-xs);
+        color: var(--color-text-primary);
+        text-decoration: none;
+        transition: color var(--transition-fast), background var(--transition-fast);
+    }
+    .foot-nav:hover { background: var(--color-bg-hover); }
+    /* The passage buttons are one group at the right, so a button that wraps stays at the right too */
+    .foot-navs { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: var(--space-1) var(--space-4); }
+
+    .passage-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-3) var(--space-4) var(--space-6); }
+
+    .lemma { position: relative; margin: 0 0 var(--space-3); }
+    .lemma-text {
+        margin: 0;
+        padding-left: var(--space-3);
+        border-left: 2px solid var(--color-border);
+        font-size: var(--font-size-sm);
+        line-height: 1.6;
+        color: var(--color-text-secondary);
+    }
+    .lemma:not(.open) .lemma-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+    .lemma-more { position: absolute; inset: 0; padding: 0; background: none; border: none; border-radius: var(--radius-sm); cursor: pointer; }
+    .lemma:has(.lemma-more:hover) .lemma-text { border-left-color: var(--color-accent); }
+    .lemma-less {
+        margin-top: var(--space-1);
+        padding: 0;
+        background: none;
+        border: none;
+        font: inherit;
+        font-size: 0.75rem;
+        color: var(--color-accent);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+        cursor: pointer;
+    }
+
+    .passage-foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: var(--space-1) var(--space-4);
+        margin-top: var(--space-4);
+        padding-top: var(--space-3);
+        border-top: 1px solid var(--color-border);
+        font-family: var(--font-mono, monospace);
+        font-size: 0.75rem;
+    }
+
     .resource h3 { margin: 0; font-size: var(--font-size-base, 1rem); font-weight: 600; }
     .byline, .note { margin: var(--space-1) 0 0; font-size: 0.75rem; color: var(--color-text-secondary); }
-    .provenance-note { margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border-left: 2px solid var(--color-border); }
+    .provenance-note { margin: var(--space-2) 0 0; padding: var(--space-2) var(--space-3); border-left: 2px solid var(--color-border); }
     .resource { margin-bottom: var(--space-3); }
-    .resource-pick { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); font-size: 0.75rem; color: var(--color-text-secondary); }
-    .entry { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--color-border); }
-    .entry-ref { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); margin: 0 0 var(--space-2); font-family: var(--font-mono, monospace); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.02em; color: var(--color-text-secondary); }
+    .resource-pick { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); font-size: 0.75rem; color: var(--color-text-secondary); }
+    .about { margin-top: var(--space-2); }
+    .about summary { font-size: 0.75rem; color: var(--color-text-secondary); cursor: pointer; }
+    .no-excerpts { margin: 0; }
     a { color: var(--color-accent); text-decoration: underline; text-underline-offset: 2px; }
-    /* Phones: the heading row is 44px tall and its scanned-page link fills it. The row takes the place of the entry's top padding and its own bottom margin, so nothing else lies under the link. */
+
+    .outline-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--color-border); }
+    .outline-row {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        width: 100%;
+        padding: var(--space-2) var(--space-2);
+        background: none;
+        border: none;
+        border-bottom: 1px solid var(--color-border);
+        border-left: 2px solid transparent;
+        text-align: left;
+        font: inherit;
+        color: var(--color-text-primary);
+        cursor: pointer;
+    }
+    .outline-row:hover { background: var(--color-bg-hover); }
+    .outline-row.current { border-left-color: var(--color-accent); background: var(--color-accent-subtle); }
+    .row-head { display: flex; align-items: baseline; gap: var(--space-2); }
+    .row-ref { font-family: var(--font-mono, monospace); font-size: 0.75rem; font-weight: 600; }
+    /* Echoes the outline a selected verse has in the Bible text, and is not the current row's fill */
+    .row-mark { flex: none; padding: 0 4px; font-size: 0.6875rem; line-height: 1.4; white-space: nowrap; color: var(--color-accent); border: 1px solid var(--color-accent); border-radius: var(--radius-xs); }
+    .row-count { margin-left: auto; font-size: 0.75rem; color: var(--color-text-secondary); white-space: nowrap; }
+    .row-lemma { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; font-size: 0.75rem; line-height: 1.5; color: var(--color-text-secondary); }
+
+    /* Phones: every control on the bar, and each link at the foot, is a 44px target with room of its own */
     @media (max-width: 768px) {
-        .entry { padding-top: 0; }
-        .entry-ref { align-items: center; min-height: 44px; margin-bottom: 0; }
-        .entry-ref a {
-            display: flex;
-            align-items: center;
-            justify-content: flex-end;
-            align-self: stretch;
-            min-width: 44px;
-        }
+        .passage-bar { min-height: 48px; padding: 2px var(--space-1); gap: 2px; }
+        .bar-btn, .passage-ref { min-width: 44px; min-height: 44px; }
+        .go-there { min-height: 44px; }
+        .lemma-less { display: flex; align-items: center; min-width: 44px; min-height: 44px; margin-top: 0; }
+        .passage-foot, .foot-navs { align-items: stretch; gap: var(--space-1) var(--space-4); }
+        .passage-foot { padding-top: 0; }
+        .foot-link { display: flex; align-items: center; min-width: 44px; min-height: 44px; }
     }
 </style>

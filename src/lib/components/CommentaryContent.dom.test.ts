@@ -78,6 +78,25 @@ describe('CommentaryContent excerpt provenance (issue #85)', () => {
         expect(container.querySelector('p a, em a')).toBeNull();
     });
 
+    it('renders only the blocks from `from` up to `to`, each record still under its own block', () => {
+        // Blocks 1 and 3 have the same text, so cutting the string would renumber the second one's key
+        const repeated = '> The lemma.\n\n**Gloss.** The same words.\n\n**Bede.** Between them.\n\n**Gloss.** The same words.';
+        const k = commentaryBlockKeys(repeated);
+        expect(k[3]).toBe(`${k[1]}~2`);
+        const records = [{ key: k[1], leaf: 1, citation: 'checked' as const, reviewer: 'human' as const }, { key: k[3], leaf: 3, citation: 'unverified' as const }];
+        const blockTags = (c: HTMLElement) => [...c.querySelector('.commentary')!.children].filter((el) => !el.classList.contains('excerpt-meta')).map((el) => el.textContent);
+        const rest = render(CommentaryContent, { content: repeated, excerpts: records, source, from: 1 }).container;
+        expect(blockTags(rest)).toEqual(['Gloss. The same words.', 'Bede. Between them.', 'Gloss. The same words.']);
+        expect(rest.querySelector('blockquote')).toBeNull();
+        expect([...rest.querySelectorAll('.excerpt-meta')].map((m) => [m.getAttribute('data-citation'), m.querySelector('.page-link')!.getAttribute('href')!.split('/page/')[1]])).toEqual([['checked', 'n1'], ['unverified', 'n3']]);
+        cleanup();
+        const middle = render(CommentaryContent, { content: repeated, excerpts: records, source, from: 2, to: 4 }).container;
+        expect(blockTags(middle)).toEqual(['Bede. Between them.', 'Gloss. The same words.']);
+        expect([...middle.querySelectorAll('.excerpt-meta')].map((m) => m.getAttribute('data-citation'))).toEqual(['unverified']);
+        cleanup();
+        expect(blockTags(render(CommentaryContent, { content: repeated, from: 0, to: 1 }).container)).toEqual(['The lemma.']);
+    });
+
     it('shows no status for a record made for another reading of the text', () => {
         const stale = [{ ...excerpts[0], key: commentaryBlockKeys(content.replace('Hom. iv.', 'Hom. v.'))[1] }];
         const { container } = render(CommentaryContent, { content, excerpts: stale, source });

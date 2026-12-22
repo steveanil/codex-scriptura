@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseCommentaryMarkdown, commentaryBlockKeys, commentaryEntryProblem, chaptersCovered, toCommentaryEntry, sourceLocatorUrl, type CommentaryInline } from './commentary.js';
+import { parseCommentaryMarkdown, commentaryBlockKeys, commentaryLemma, commentaryEntryProblem, chaptersCovered, toCommentaryEntry, sourceLocatorUrl, type CommentaryInline } from './commentary.js';
 
 const text = (t: string): CommentaryInline => ({ type: 'text', text: t });
 /** Every string that ends up in the tree, in order, so tests can prove no markup survives as markup. */
@@ -195,5 +195,19 @@ describe('per-excerpt provenance (issue #85)', () => {
         expect(commentaryEntryProblem(entry([{ key: keys[1], leaf: 4, leafEnd: 5, text: 'possibly-incomplete', question: 'Is a line missing?' }]))).toBeNull();
         // An open question and a check cannot both stand
         expect(commentaryEntryProblem(entry([{ key: keys[1], leaf: 1, citation: 'checked', reviewer: 'ai', question: 'Whose is it?' }]))).toMatch(/question stands against it/);
+    });
+});
+
+describe('commentaryLemma (issue #537)', () => {
+    it('is the plain text of the first block when that block is a quote', () => {
+        expect(commentaryLemma('> And Jacob begat **Judas** and his *brethren*.\n\n**Chrysostom.** Comment.')).toBe('And Jacob begat Judas and his brethren.');
+        // A quote over several lines reads as one line, escapes resolved
+        expect(commentaryLemma('> In the beginning\n> was the \\*Word\\*.\n\nText')).toBe('In the beginning was the *Word*.');
+    });
+
+    it('is null when the entry does not open with a quote', () => {
+        expect(commentaryLemma('**Fixture Father.** On the mount.')).toBeNull();
+        expect(commentaryLemma('## Heading\n\n> A quote after it')).toBeNull();
+        expect(commentaryLemma('')).toBeNull();
     });
 });
