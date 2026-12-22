@@ -82,7 +82,7 @@ Primary components: `ReaderWorkspace.svelte`, `ReaderPane.svelte`, `PaneState` i
 
 ### Commentary
 
-- **Commentary tab** on the Study Rail (#366) - commentary on the chapter the pane is reading, without leaving the reader. Open it from the empty rail's list ("Commentary") or the rail's overflow menu ("Open commentary"). One tab per pane; its header names the commentary ("Commentary  Catena Aurea"). A book the commentary does not cover shows an empty state, not an error.
+- **Commentary tab** on the Study Rail (#366) - commentary on the chapter the pane is reading, without leaving the reader. Open it from the empty rail's list ("Commentary"), or with "Open commentary" in the rail's overflow menu or the command palette. One tab per pane; its header names the commentary ("Commentary  Catena Aurea"). A book the commentary does not cover shows an empty state, not an error.
 - **One passage at a time** (#537) - the tab shows one passage of the chapter, starting with the first, under a passage bar that stays put while the text scrolls: previous, the passage's reference and its place in the chapter ("Matthew 1:3-6, 3/14"), next, and Follow. On a narrow panel the count gives way before the reference is cut. The reference opens the chapter's outline: every passage with the start of its lemma and its number of excerpts, the one being read marked and those covering a selected verse tagged "selected", so any passage is two clicks away. The lemma (the Gospel text the passage comments on) is clamped to two lines and, when it is longer, opens on a click; the foot of the passage links its scanned pages and has buttons for the next passage and another selected one.
 - **Follow** (a labelled toggle, on by default) - selecting a verse that another passage covers takes the tab there, and a new chapter takes it to that chapter. Nothing else about the selection moves it: clearing it, highlighting, copying, or selecting another verse of the passage being read keeps the passage and the scroll position. Double-clicking a word to look it up never moves the tab, whether or not its verse was selected: the second click puts the selection back, and the tab goes back with it. There is no time window, so a quick Clear or highlight after a move keeps the passage. With Follow off the tab stays where it is, even across chapters, and one line under the bar says what is selected or where the reader is, with "Go there". The place (passage, Follow, scroll position) survives hiding the rail and switching tabs.
 - **One commentary ships, the Catena Aurea** (#85) - Thomas Aquinas's chain of comment from the Fathers on the four Gospels, in the English translation published at Oxford from 1841 to 1845: 822 entries holding 12,724 excerpts, on all 89 Gospel chapters. It installs with the shared datasets on first boot and reads offline after that; until its install is complete the tab shows a skeleton or a retry, never partial rows. The header gives the title, compiler, edition, license and a link to the source, all from the resource descriptor. The header, and a selector when a build carries more than one commentary, sit at the top of the outline under "About this text"; the choice holds from chapter to chapter.
@@ -158,7 +158,7 @@ Four modes (a segmented control; `Alt+M` cycles it), live-as-you-type, with a te
 - **Verse text search** - top 5 verses from the active translation (index cached, rebuilt on translation change).
 - **Note search** - top 3 of your notes, matched the same way as Search's Annotations mode (body and tag names, every word).
 - Grouped results, full keyboard navigation, mouse hover-select, Esc/backdrop close, empty-state hint.
-- Note: despite the name, it currently has no app *commands* (no actions like toggling theme or opening settings).
+- **Open commentary** - its one action, offered in the reader for five or more letters of "commentary" or of a word in an installed commentary's title ("catena"). Opens the Commentary tab, in the first pane when the reader is split. No other app commands yet (no toggling theme or opening settings).
 
 ---
 
@@ -272,7 +272,7 @@ Things a reader of this document might assume exist but do not. Kept here so the
 - **Backup merge does not carry deletions** - a record deleted in one browser comes back when a backup that still holds it is merged; deletion records arrive with sync (#59, #62).
 - **Tag colors are unused** - stored tag colors are never shown or editable. (Filtering by tag is `#tag` in Search's Annotations mode; maintenance is Settings > Tags.)
 - **Bookmark and memorization** annotation types exist in the data model with zero UI.
-- **Command palette has no commands** - navigation and search only; no action execution, no `>` syntax.
+- **Command palette has one action** - "Open commentary", in the reader; the rest is navigation and search, and there is no `>` syntax.
 - **No keyboard navigation of search-page results** (palette only).
 - **No pan/zoom** on the canon ring, neighborhood graph, or genealogy tree (scroll container only); no search within the genealogy tree.
 - **No share action** - clipboard copy only (verse text with its reference); no share sheet or link.
