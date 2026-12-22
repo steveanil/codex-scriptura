@@ -242,7 +242,7 @@
         rail.show({ id: 'entities', kind: 'entities', title: "Who's here", qualifier: `${bookName} ${chapter}`, badge: entityCount });
     }
 
-    export function openCommentaryTab() {
+    function openCommentaryTab() {
         rail.show({ id: 'commentary', kind: 'commentary', title: 'Commentary' });
     }
 
