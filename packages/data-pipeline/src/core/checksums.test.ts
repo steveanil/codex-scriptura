@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -55,5 +56,31 @@ describe('source-checksums registry', () => {
             expect(SOURCE_CHECKSUMS[key].sha256).toMatch(/^[0-9a-f]{64}$/);
             expect(SOURCE_CHECKSUMS[key].accepted).toMatch(/^\d{4}-\d{2}-\d{2}$/);
         }
+    });
+});
+
+describe('reading large files', () => {
+    it('hashes a file without reading it whole, to the same digest', async () => {
+        const { vi } = await import('vitest');
+        const big = path.join(tmpDir, 'big.bin');
+        const data = Buffer.alloc(3 * (1 << 20) + 17, 7);
+        fs.writeFileSync(big, data);
+        const whole = vi.spyOn(fs, 'readFileSync');
+        try {
+            expect(sha256File(big)).toBe(crypto.createHash('sha256').update(data).digest('hex'));
+            expect(sha256File(filePath)).toBe(HELLO_SHA);
+            expect(whole).not.toHaveBeenCalled();
+        } finally {
+            whole.mockRestore();
+        }
+    });
+
+    it('reads only the head of a file to test its first bytes', async () => {
+        const { readHead } = await import('./checksums.js');
+        const zip = path.join(tmpDir, 'bundle.zip');
+        fs.writeFileSync(zip, Buffer.concat([Buffer.from('PK\u0003\u0004'), Buffer.alloc(1 << 20)]));
+        expect(readHead(zip, 200)).toHaveLength(200);
+        expect(readHead(zip, 200).toString('latin1').startsWith('PK')).toBe(true);
+        expect(readHead(filePath, 200).toString('latin1')).toBe('hello');
     });
 });

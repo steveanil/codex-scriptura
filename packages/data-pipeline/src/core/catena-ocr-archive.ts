@@ -7,9 +7,9 @@
  * retrieves it and refuses anything the manifest does not vouch for.
  */
 
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { sha256File } from './checksums.js';
 
 export type CatenaOcrManifest = {
     /** Also the release tag the archive is published under. */
@@ -28,14 +28,8 @@ export function loadCatenaOcrManifest(file: string = CATENA_OCR_MANIFEST_FILE): 
     return JSON.parse(fs.readFileSync(file, 'utf-8')) as CatenaOcrManifest;
 }
 
-export function sha256OfFile(file: string): string {
-    const hash = crypto.createHash('sha256');
-    const fd = fs.openSync(file, 'r');
-    const buf = Buffer.allocUnsafe(1 << 20);
-    for (let n = fs.readSync(fd, buf); n > 0; n = fs.readSync(fd, buf)) hash.update(buf.subarray(0, n));
-    fs.closeSync(fd);
-    return hash.digest('hex');
-}
+/** The streaming file hash, under the name the OCR archive scripts use. */
+export const sha256OfFile = sha256File;
 
 /** What keeps the documents in `dir` from being the manifest's: one line per missing, differing or unlisted document. */
 export function catenaOcrProblems(manifest: CatenaOcrManifest, dir: string): string[] {

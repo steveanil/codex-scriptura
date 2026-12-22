@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { dataDir, staticDataDir } from './core/paths.js';
 import { DATASETS } from './core/dataset-registry.js';
-import { publishDatasets, missingDatasets } from './core/dataset-manifest.js';
+import { publishDatasets, missingDatasets, missingDatasetsMessage } from './core/dataset-manifest.js';
 import { recordImportRun } from './core/import-runs.js';
 
 /**
@@ -20,11 +20,7 @@ const srcDir = path.join(dataDir, 'processed');
 // present, or the deploy would go green with datasets silently missing.
 const absent = missingDatasets(srcDir);
 if (absent.length > 0) {
-    console.error(
-        `[copy] Refusing to publish: ${absent.length} of ${DATASETS.length} registered datasets have no processed file:\n` +
-        absent.map((d) => `  ${d.id}  (${path.join(srcDir, d.file)})`).join('\n') +
-        '\n  Run the import scripts first. Nothing was written or removed.'
-    );
+    console.error(missingDatasetsMessage(absent, srcDir));
     process.exit(1);
 }
 

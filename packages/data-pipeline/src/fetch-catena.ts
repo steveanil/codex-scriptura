@@ -20,7 +20,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
 import { dataDir } from './core/paths.js';
-import { verifyChecksum } from './core/checksums.js';
+import { readHead, verifyChecksum } from './core/checksums.js';
 import { CATENA_SCANS, scanSourceFile, scanSourceKey, type CatenaScan } from './import-catena-aurea.js';
 
 const outDir = path.join(dataDir, 'texts', 'catena', 'source');
@@ -46,7 +46,7 @@ async function download(scan: CatenaScan): Promise<void> {
     const partial = `${dest}.part`;
     // Bundles run to hundreds of megabytes: streamed to disk, and named only once complete
     await pipeline(Readable.fromWeb(res.body as never), fs.createWriteStream(partial));
-    const head = fs.readFileSync(partial, { encoding: 'latin1', flag: 'r' }).slice(0, 200);
+    const head = readHead(partial, 200).toString('latin1');
     if (!head.startsWith('PK')) { fs.rmSync(partial); throw new Error(`[fetch:catena] ${url}: not the expected zip bundle (got ${head.slice(0, 60).replace(/\s+/g, ' ')})`); }
     fs.renameSync(partial, dest);
     verifyChecksum(key, dest);

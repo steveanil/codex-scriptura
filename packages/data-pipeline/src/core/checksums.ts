@@ -44,9 +44,28 @@ export function sha256String(value: string): string {
     return crypto.createHash('sha256').update(value).digest('hex');
 }
 
-/** Hex-encoded SHA-256 of a file's contents. */
+/** Hex-encoded SHA-256 of a file's contents, read a megabyte at a time: the scan bundles run to hundreds of megabytes. */
 export function sha256File(filePath: string): string {
-    return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+    const hash = crypto.createHash('sha256');
+    const fd = fs.openSync(filePath, 'r');
+    try {
+        const buf = Buffer.allocUnsafe(1 << 20);
+        for (let n = fs.readSync(fd, buf); n > 0; n = fs.readSync(fd, buf)) hash.update(buf.subarray(0, n));
+    } finally {
+        fs.closeSync(fd);
+    }
+    return hash.digest('hex');
+}
+
+/** The first `bytes` bytes of a file, or fewer when it is shorter. */
+export function readHead(filePath: string, bytes: number): Buffer {
+    const fd = fs.openSync(filePath, 'r');
+    try {
+        const buf = Buffer.alloc(bytes);
+        return buf.subarray(0, fs.readSync(fd, buf, 0, bytes, 0));
+    } finally {
+        fs.closeSync(fd);
+    }
 }
 
 /**
