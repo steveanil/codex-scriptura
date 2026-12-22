@@ -6,7 +6,7 @@
  * parsing, validation and the merge plan are testable without a database.
  * The contract, including what sync (#62) inherits, is docs/backup-format.md.
  */
-import { BOOKS, parseOsisId, type Annotation, type SavedSearch, type ScratchPadState, type Tag, type UserPreferences } from '@codex-scriptura/core';
+import { BOOKS, parseOsisId, THEMES, COLUMN_WIDTHS, DENSITIES, type Annotation, type SavedSearch, type ScratchPadState, type Tag, type UserPreferences } from '@codex-scriptura/core';
 
 export const BACKUP_FORMAT = 'codex-scriptura-backup';
 export const BACKUP_VERSION = 1;
@@ -65,9 +65,6 @@ const ANNOTATION_TYPES: Record<Annotation['type'], true> = { highlight: true, no
 const TESTAMENTS: Record<SavedSearch['testamentFilter'], true> = { all: true, OT: true, NT: true, AP: true };
 const SEARCH_MODES: Record<NonNullable<SavedSearch['mode']>, true> = { fulltext: true, concordance: true, lexicon: true, topics: true, annotations: true };
 const isKey = (table: Record<string, true>, v: unknown) => typeof v === 'string' && Object.hasOwn(table, v);
-const THEMES: Record<UserPreferences['theme'], true> = { light: true, dark: true, system: true };
-const COLUMN_WIDTHS: Record<UserPreferences['reader']['columnWidth'], true> = { narrow: true, medium: true, wide: true };
-const DENSITIES: Record<UserPreferences['reader']['density'], true> = { compact: true, normal: true, relaxed: true };
 const BOOK_IDS = new Set(BOOKS.map((b) => b.osisId));
 
 type Rec = Record<string, unknown>;

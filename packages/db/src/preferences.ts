@@ -1,4 +1,4 @@
-import type { UserPreferences } from '@codex-scriptura/core';
+import { THEMES, COLUMN_WIDTHS, DENSITIES, STARTUP_MODES, type UserPreferences } from '@codex-scriptura/core';
 import { db } from './database.js';
 
 // ─── Default Preferences ──────────────────────────────────
@@ -40,7 +40,7 @@ const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !
 const isStr: Check = (v) => typeof v === 'string';
 const isNum: Check = (v) => typeof v === 'number' && Number.isFinite(v);
 const isBool: Check = (v) => typeof v === 'boolean';
-const oneOf = (...values: string[]): Check => (v) => values.includes(v as string);
+const oneOf = (allowed: Record<string, true>): Check => (v) => typeof v === 'string' && Object.hasOwn(allowed, v);
 
 /** A required field that fails its check takes the default; an optional one is dropped, which every reader reads as absent. Fields not listed are kept as they are. */
 function repair(raw: unknown, defaults: Rec, required: Record<string, Check>, optional: Record<string, Check> = {}): Rec {
@@ -60,7 +60,7 @@ export function normalizePreferences(raw: unknown): UserPreferences {
     const d = DEFAULT_PREFERENCES as unknown as Rec;
     const top = repair(raw, d, {
         activeTranslation: (v) => isStr(v) && v !== '',
-        theme: oneOf('light', 'dark', 'system'),
+        theme: oneOf(THEMES),
         accentColor: isStr,
         highlightPresets: Array.isArray,
     }, {
@@ -69,21 +69,24 @@ export function normalizePreferences(raw: unknown): UserPreferences {
         studyRailWidth: isNum,
         lastBook: isStr,
         lastChapter: isNum,
-        startup: (v) => isRec(v) && oneOf('last', 'fixed')(v.mode) && isStr(v.book) && isNum(v.chapter),
+        startup: (v) => isRec(v) && oneOf(STARTUP_MODES)(v.mode) && isStr(v.book) && isNum(v.chapter),
     });
+    // A list with no usable preset left would leave the highlight toolbar without colours
+    const stored = top.highlightPresets as unknown[];
+    const presets = stored.filter((p) => isRec(p) && isStr(p.id) && isStr(p.name) && isStr(p.color));
     return {
         ...top,
         id: 'default',
         fonts: repair(top.fonts, d.fonts as Rec, { ui: isStr, reader: isStr, greek: isStr, hebrew: isStr, size: isNum }),
         reader: repair(top.reader, d.reader as Rec, {
             lineHeight: isNum,
-            columnWidth: oneOf('narrow', 'medium', 'wide'),
-            density: oneOf('compact', 'normal', 'relaxed'),
+            columnWidth: oneOf(COLUMN_WIDTHS),
+            density: oneOf(DENSITIES),
             showVerseNumbers: isBool,
             showRedLetters: isBool,
             paragraphMode: isBool,
         }, { showFootnotes: isBool }),
-        highlightPresets: (top.highlightPresets as unknown[]).filter((p) => isRec(p) && isStr(p.id) && isStr(p.name) && isStr(p.color)),
+        highlightPresets: presets.length > 0 || stored.length === 0 ? presets : structuredClone(DEFAULT_PREFERENCES.highlightPresets),
     } as UserPreferences;
 }
 
