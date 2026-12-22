@@ -386,7 +386,7 @@ try {
                 if (!r) continue;
                 const x = r.left + 20, y = r.top + r.height / 2;
                 const hit = document.elementFromPoint(x, y);
-                if (hit && sc.contains(hit) && !hit.closest('a, button, input, [tabindex]')) return { x, y };
+                if (hit && sc.contains(hit) && !hit.closest('a, button, input, select, textarea, [role="button"], [role="tab"]')) return { x, y };
             }
             return null;
         });
