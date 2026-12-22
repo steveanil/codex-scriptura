@@ -349,8 +349,18 @@ The contract set before the v0.9 mobile pass (#68, #72), so v0.5 surfaces
 have something to follow:
 
 - **Pane header** at 48px with 44px targets: previous, next, one
-  full-width passage trigger, Layers (icon only), translation, Study Rail.
-  Search is the tab bar's; the scratch pad and split are desktop only.
+  passage trigger, Layers (icon only), translation, Study Rail. Search is
+  the tab bar's; the scratch pad and split are desktop only. The trigger
+  takes the room the others leave and never less than 44px, so no control
+  can be laid over another and the bar never scrolls sideways (#545). It
+  shows the full book name when it fits, else the short one
+  (`bookShortName`: "Matt", "Ps", "1 Thess"), else only the chapter and
+  the chevron; its accessible name is always the full name and the
+  chapter. At 430px and narrower the translation is a 48px control with
+  just the code, centred and without an arrow ("OEB (partial)" ends in an
+  ellipsis); it is the same native select with the same name and title.
+  A split pane's header follows the same rules. A translation download's
+  progress or failure is a line of its own under the bar, never in it.
 - **Study Rail as a bottom sheet**: the same primitive, above the tab bar,
   with two stops (peek at 45vh, full). The grip toggles on tap and follows
   a swipe; the scrim hides the rail and keeps its tabs. Header, tab strip

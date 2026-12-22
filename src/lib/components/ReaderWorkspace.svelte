@@ -13,6 +13,7 @@
     import SplitToolbar from '$lib/components/SplitToolbar.svelte';
     import VersePreviewCard from '$lib/components/VersePreviewCard.svelte';
     import SelectTrigger from '$lib/components/ui/SelectTrigger.svelte';
+    import PassageLabel from '$lib/components/PassageLabel.svelte';
     import ChapterPills from '$lib/components/ChapterPills.svelte';
     import TranslationSelect from '$lib/components/TranslationSelect.svelte';
     import { chapterStripMode } from '$lib/utils/chapterStrip';
@@ -832,9 +833,9 @@
                     expanded={pane0.bookSelectorOpen}
                     onclick={() => pane0.bookSelectorOpen = !pane0.bookSelectorOpen}
                     title="Go to a passage"
+                    aria-label="{bookDisplayName(pane0.book)} {pane0.chapter}"
                 >
-                    <span class="book-name">{bookDisplayName(pane0.book)}</span>
-                    <span class="chapter-badge">{pane0.chapter}</span>
+                    <PassageLabel book={pane0.book} chapter={pane0.chapter} />
                 </SelectTrigger>
             {/if}
         </div>
@@ -863,9 +864,6 @@
                     id="translation-picker"
                     aria-label="Translation"
                 />
-                {#if libraryNote}
-                    <span class="library-note" role="status">{libraryNote}</span>
-                {/if}
             {/if}
 
             <!-- Scratch pad toggle (issue #23) -->
@@ -916,6 +914,12 @@
             {/if}
         </div>
     </header>
+
+    <!-- A download's progress or failure gets a row of its own: in the bar's
+         row it pushed the controls past the window's edge (issue #545) -->
+    {#if extraPanes.length === 0 && libraryNote}
+        <p class="library-note" role="status">{libraryNote}</p>
+    {/if}
 
     <!-- Passage picker (solo; split panes carry their own) -->
     {#if extraPanes.length === 0}
@@ -1093,15 +1097,6 @@
     }
     .reader-nav-left { gap: var(--space-1); }
 
-    .chapter-badge {
-        background: var(--color-accent-subtle);
-        color: var(--color-accent);
-        padding: 0 var(--space-2);
-        border-radius: var(--radius-sm);
-        font-size: var(--font-size-xs);
-        font-weight: 700;
-    }
-
     /* ─── Chapter Navigation ────────────────────────── */
     .reader-nav-center {
         display: flex;
@@ -1160,10 +1155,15 @@
         line-height: 1.4;
     }
 
+    /* Under the bar, like the layout's seeding strip; the text wraps rather than clip */
     .library-note {
-        font-size: 0.72rem;
+        flex-shrink: 0;
+        margin: 0;
+        padding: var(--space-1) var(--space-4);
+        background: var(--color-bg-elevated);
+        border-bottom: 1px solid var(--color-border);
         color: var(--color-text-secondary);
-        white-space: nowrap;
+        font-size: var(--font-size-xs);
     }
 
     /* ─── Navigation Breadcrumb Strip ────────────────── */
@@ -1301,7 +1301,10 @@
         .reader-page {
             height: calc(100dvh - var(--mobile-nav-height));
         }
-        /* 48px bar, 44px targets, one full-width passage trigger (issue #253) */
+        /* 48px bar, 44px targets (issue #253). The passage trigger takes the
+           room the other controls leave, never less than a 44px target, so
+           the left group can never be narrower than its three buttons and
+           nothing can be laid over it (issue #545). */
         .reader-header {
             --header-height: 48px;
             height: 48px;
@@ -1310,12 +1313,16 @@
         }
         .reader-nav-left {
             flex: 1 1 auto;
-            min-width: 0;
+            min-width: calc(3 * 44px + 2 * var(--space-1));
         }
+        .reader-nav-right { gap: var(--space-1); }
         .reader-nav-left :global(.select-trigger) {
             flex: 1 1 auto;
-            min-width: 0;
+            min-width: 44px;
             height: 44px;
+            padding: 0 6px;
+            gap: var(--space-1);
+            overflow: hidden;
         }
         .reader-nav-center { display: none; }
         .nav-btn,
@@ -1328,11 +1335,6 @@
         /* Search lives in the tab bar and the scratch pad is desktop furniture */
         .search-affordance,
         #scratch-pad-toggle { display: none; }
-        .book-name {
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
         /* Icon-only search button: the palette's only touch entry point */
         .search-affordance-text,
         .search-affordance-kbd { display: none; }

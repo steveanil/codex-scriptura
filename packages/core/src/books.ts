@@ -126,6 +126,15 @@ export function bookDisplayName(query: string): string {
     return findBook(query)?.name ?? query;
 }
 
+/**
+ * The book's abbreviation for a narrow label, with a space after a leading
+ * digit ("Matt", "Ps", "1 Thess"), or the query itself when no book matches.
+ */
+export function bookShortName(query: string): string {
+    const book = findBook(query);
+    return book ? book.abbrev.replace(/^(\d)(?=\D)/, '$1 ') : query;
+}
+
 /** All OT books. */
 export const OT_BOOKS = BOOKS.filter((b) => b.testament === 'OT');
 
