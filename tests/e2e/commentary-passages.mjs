@@ -9,8 +9,9 @@
  * the place surviving the rail being hidden, another tab and the phone
  * sheet, a word lookup by double-click, the edges (no excerpts, no
  * passages, a long lemma and its toggle, excerpt counts), phones, large
- * text, the keyboard, and every entry of three chapters shown once, in
- * order, with the text the parser reads from it.
+ * text, the keyboard, every entry of three chapters shown once, in
+ * order, with the text the parser reads from it, and Follow staying on a
+ * passage being read that overlaps another (John 1:14, Matthew 2:9, #572).
  */
 import { fileURLToPath } from 'node:url';
 import { BASE, ensureServer, launch, makeChecker, openOutline, openReader, passageOnShow, showPassage } from './harness.mjs';
@@ -769,6 +770,58 @@ for (const [book, chapter, , name] of CHAPTERS) {
     check(`${name}: next from the first passage to the last visits every stored entry once, in stored order`, JSON.stringify(visited) === JSON.stringify(stored.map((e) => e.id)), `${visited.length} visited of ${stored.length}`);
     check(`${name}: each passage's blocks equal its stored content`, differ.length === 0, differ.slice(0, 2).join(' | '));
 }
+
+// ── Overlapping passages: Follow keeps the passage being read when it covers the selection (#572) ──
+async function setFollow(on) {
+    if (await following() !== on) await clickAt(`${PANEL} .follow-toggle`);
+    await page.waitForFunction((on) => document.querySelector('.commentary-panel .follow-toggle')?.getAttribute('aria-pressed') === String(on), on, { timeout: 5000 });
+}
+/** Read `id` scrolled down by a wheel, select `verse` with Follow off, then turn Follow on: where the panel is before and after, and the line in between. */
+async function followOnFrom(id, verse) {
+    await setFollow(false);
+    await clearSelection();
+    await byOutline(id);
+    await wheelPassage(600);
+    const before = { id: await passageOnShow(page), name: await barName(), top: await scrollTop() };
+    await clickVerse(verse);
+    await page.waitForTimeout(300);
+    const offered = await notice();
+    await clickAt(`${PANEL} .follow-toggle`);
+    await page.waitForTimeout(500);
+    return { before, offered, after: { id: await passageOnShow(page), name: await barName(), top: await scrollTop(), following: await following() } };
+}
+const kept = ({ before, offered, after }) => after.following && after.id === before.id && after.name === before.name && after.top === before.top && before.top > 0 && offered === '';
+const told = (r) => `${r.before.name} at ${r.before.top}, line "${r.offered}", then ${r.after.name} at ${r.after.top}`;
+await goto('John', 1);
+await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
+let r572 = await followOnFrom('catena-john-1-14_2', 14);
+check('John 1:14 (2 of 2), scrolled, verse 14 selected: no "Go there", and Follow on keeps "(2 of 2)" and its scroll', kept(r572) && r572.before.name === 'John 1:14 (2 of 2)', told(r572));
+r572 = await followOnFrom('catena-john-1-14', 14);
+check('John 1:14 (1 of 2), scrolled, verse 14 selected: no "Go there", and Follow on keeps "(1 of 2)" and its scroll', kept(r572) && r572.before.name === 'John 1:14 (1 of 2)', told(r572));
+await setFollow(false);
+await clearSelection();
+await byOutline('catena-john-1-15');
+await clickVerse(14);
+const johnLine = await notice();
+await clickAt(`${PANEL} .reader-line .go-there`);
+check('reading John 1:15 with verse 14 selected, the line names "(1 of 2)" and Go there opens it', johnLine === 'Selected: John 1:14 (1 of 2). Go there' && await waitPassage('catena-john-1-14') && await barName() === 'John 1:14 (1 of 2)', `line "${johnLine}", bar ${await barName()}`);
+
+await goto('Matt', 2);
+await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
+r572 = await followOnFrom('catena-matt-2-9', 9);
+check('Matthew 2:9 read and scrolled, verse 9 selected: no "Go there", and Follow on stays on 2:9 with its scroll', kept(r572) && r572.before.id === 'catena-matt-2-9', told(r572));
+await clickVerse(8);
+check('following from 2:9, selecting verse 8 as well goes to Matthew 2:7-9 from its top', await waitPassage('catena-matt-2-7-9') && await scrollTop() === 0, `${await passageOnShow(page)} at ${await scrollTop()}`);
+await setFollow(false);
+await byOutline('catena-matt-2-9');
+const bothLine = await notice();
+await clearSelection();
+await clickVerse(8);
+const eightLine = await notice();
+await clickAt(`${PANEL} .reader-line .go-there`);
+check('not following on 2:9: with 8 and 9 selected no line; with 8 alone the line names Matthew 2:7-9 and Go there opens it', bothLine === '' && eightLine === 'Selected: Matthew 2:7-9. Go there' && await waitPassage('catena-matt-2-7-9') && !await following(), `8 and 9: "${bothLine}"; 8: "${eightLine}"; now ${await passageOnShow(page)}`);
+await clearSelection();
+await setFollow(true);
 
 check('no page errors', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
 console.log(`\nPhones, excerpt text visible at the peek stop: ${phoneNumbers.join('; ')}`);
