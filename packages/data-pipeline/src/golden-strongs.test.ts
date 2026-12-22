@@ -1,0 +1,126 @@
+/**
+ * Golden semantic tests of Strong's tagging (issue #562): does every
+ * translation the registry ships as tagged or word-aligned carry the right
+ * numbers? They read data/processed (and static/data/manifest.json), skip
+ * where the pipeline has not run, and fail on a missing file when
+ * GOLDEN_REQUIRE_DATA is set. No translation is exempt: each check runs over
+ * whatever the registry says ships.
+ *
+ * Every threshold sits between figures measured on 2026-12-21 with these
+ * same functions: the sound translations (KJV, DBY, WEB) and the ASV and BSB
+ * as shipped before #562 (eBible's tagging, which has no number below 1000).
+ */
+
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { strongsIndexDatasetId, type DatasetManifest } from '@codex-scriptura/core';
+import { dataDir, staticDataDir } from './core/paths.js';
+import { DATASETS } from './core/dataset-registry.js';
+import { GOLDEN_DATA_REQUIRED } from './core/golden.js';
+import { anchorShare, lemmaRecall, lemmaSets, shareBelow1000, type TaggedVerse } from './core/strongs-quality.js';
+
+const processed = path.join(dataDir, 'processed');
+const translations = DATASETS.flatMap((d) => (d.translation ? [{ meta: d.translation, file: path.join(processed, d.file) }] : []));
+const load = (file: string): TaggedVerse[] => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf-8')) : []);
+
+// The reference for verse-level checks is the WEB's lemmas: they are not
+// eBible's tagging but derived from the original-language texts themselves
+// (OSHB morphhb and the Byzantine Majority Text, issue #134) and mapped onto
+// English versification, so they are the originals' own lemma sets. The KJV
+// is judged against them like every other translation, never used as the
+// judge. For the WEB the check is vacuous (it is compared with itself).
+// The NT reference is the Byzantine text: a critical-text translation (ASV,
+// BSB, DBY) legitimately lacks some of its words, one reason the bar is low.
+const REFERENCE = translations.find((t) => t.meta.id === 'WEB');
+
+/**
+ * Foundational lemmas: God, earth and "said" in the OT; autos, love and
+ * king in the NT. Share of the reference verses holding one that the
+ * translation's verse also carries. Measured: KJV 99.1-100, DBY 90.1-98.1,
+ * WEB 100; ASV and BSB 0.0 on every one.
+ */
+const FOUNDATIONAL = ['H430', 'H776', 'H559', 'G846', 'G26', 'G935'];
+const MIN_FOUNDATIONAL_RECALL = 0.5;
+
+/**
+ * Share of verse-level tokens numbered below 1000, per testament. Measured
+ * (OT / NT): KJV 16.4 / 13.7, DBY 21.9 / 13.9, WEB 21.3 / 13.7; ASV and BSB
+ * 0.0 / 0.0.
+ */
+const MIN_SHARE_BELOW_1000 = 0.05;
+
+/**
+ * English words and the lexicon's numbers for them; a span holding the word
+ * should carry one. Measured (share of spans): God OT KJV 98.9 (2,718
+ * spans), DBY 95.6 (2,478), ASV 0.0 (1,739), BSB 0.0 (1,709); earth OT KJV
+ * 99.7 (795), DBY 99.3 (678), ASV 13.6 (199), BSB 9.7 (176); king NT KJV
+ * 98.9 (89), DBY 100.0 (86), ASV 0.0 (84), BSB 0.0 (87). Fewer than
+ * MIN_ANCHOR_SPANS spans fails rather than passing on too little evidence.
+ */
+const ANCHORS: Array<{ word: string; testament: 'OT' | 'NT'; expected: string[]; caseSensitive?: boolean }> = [
+    { word: 'God', testament: 'OT', expected: ['H430', 'H410', 'H433', 'H426', 'G2316'], caseSensitive: true },
+    { word: 'earth', testament: 'OT', expected: ['H776', 'H127', 'H772', 'H778', 'H6083', 'G1093', 'G3625'] },
+    { word: 'king', testament: 'NT', expected: ['H4428', 'H4430', 'H4427', 'G935', 'G936'] },
+];
+const MIN_ANCHOR_SHARE = 0.8;
+const MIN_ANCHOR_SPANS = 50;
+
+for (const { meta, file } of translations) {
+    const available = fs.existsSync(file);
+    it.runIf(GOLDEN_DATA_REQUIRED)(`${path.basename(file)} was written by the pipeline`, () => expect(available, file).toBe(true));
+
+    describe.runIf(available)(`Strong's tagging - ${meta.id}`, () => {
+        const verses = load(available ? file : '');
+
+        it('carries Strong\'s numbers and alignment exactly as the registry ships it', () => {
+            const withLemmas = verses.filter((v) => v.lemmas).length;
+            const withAlign = verses.filter((v) => v.align).length;
+            expect({ lemmas: withLemmas > 0, align: withAlign > 0 }).toEqual({ lemmas: !!meta.strongs, align: !!meta.aligned });
+        });
+
+        if (meta.strongs) describe('verse-level numbers', () => {
+            const reference = REFERENCE && fs.existsSync(REFERENCE.file) ? lemmaSets(load(REFERENCE.file)) : null;
+
+            it.runIf(GOLDEN_DATA_REQUIRED || reference !== null)('carries the foundational lemmas the original verses have', () => {
+                expect(reference, 'the WEB reference corpus').not.toBeNull();
+                const low = FOUNDATIONAL
+                    .map((id) => ({ id, ...lemmaRecall(verses, reference!, id) }))
+                    .filter((r) => r.share < MIN_FOUNDATIONAL_RECALL)
+                    .map((r) => `${r.id}: ${r.carried} of ${r.expected} verses`);
+                expect(low).toEqual([]);
+            });
+
+            it('numbers some of its words below 1000 in each testament', () => {
+                const low = (['OT', 'NT'] as const)
+                    .map((testament) => ({ testament, ...shareBelow1000(verses, testament) }))
+                    .filter((r) => r.share < MIN_SHARE_BELOW_1000)
+                    .map((r) => `${r.testament}: ${r.below} of ${r.tokens} tokens below 1000`);
+                expect(low).toEqual([]);
+            });
+        });
+
+        if (meta.aligned) it('credits anchor words to their own originals', () => {
+            const bad = ANCHORS
+                .map((a) => ({ ...a, ...anchorShare(verses, a.testament, a.word, new Set(a.expected), a.caseSensitive) }))
+                .filter((r) => r.spans < MIN_ANCHOR_SPANS || r.share < MIN_ANCHOR_SHARE)
+                .map((r) => `"${r.word}" (${r.testament}): ${r.carrying} of ${r.spans} spans carry an expected number`);
+            expect(bad).toEqual([]);
+        });
+    });
+}
+
+const manifestPath = path.join(staticDataDir, 'manifest.json');
+const manifestAvailable = fs.existsSync(manifestPath);
+describe.runIf(manifestAvailable || GOLDEN_DATA_REQUIRED)('the deploy manifest offers Strong\'s data as the registry ships it', () => {
+    it('lists a Strong\'s index for every tagged translation and for no other, with the registry\'s flags', () => {
+        expect(manifestAvailable, manifestPath).toBe(true);
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) as DatasetManifest;
+        const shipped = manifest.datasets.flatMap((d) => (d.translation ? [d.translation] : []));
+        const indexes = manifest.datasets.filter((d) => d.id.startsWith('strongs-index:')).map((d) => d.id).sort();
+        expect(indexes).toEqual(shipped.filter((t) => t.strongs).map((t) => strongsIndexDatasetId(t.id)).sort());
+        const flags = (t: { id: string; strongs?: boolean; aligned?: boolean; strongsWithdrawn?: boolean }) => ({ id: t.id, strongs: !!t.strongs, aligned: !!t.aligned, withdrawn: !!t.strongsWithdrawn });
+        const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
+        expect(shipped.map(flags).sort(byId)).toEqual(translations.map((t) => flags(t.meta)).sort(byId));
+    });
+});
