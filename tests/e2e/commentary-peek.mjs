@@ -13,7 +13,9 @@
  * Text size is Chrome's own default font size (Page.setFontSizes), the
  * setting a person changes in the browser: 24px is 150%, 32px is 200%.
  */
-import { BASE, ensureServer, launch, makeChecker } from './harness.mjs';
+import os from 'node:os';
+import path from 'node:path';
+import { BASE, ensureServer, launch, makeChecker, openReader } from './harness.mjs';
 
 const server = await ensureServer();
 const { check, finish } = makeChecker();
@@ -55,7 +57,7 @@ let page;
 async function tapAt(x, y) { await page.touchscreen.tap(Math.round(x), Math.round(y)); }
 async function tap(selector) {
     const el = page.locator(selector).first();
-    await el.waitFor({ state: 'visible', timeout: 15000 });
+    await el.waitFor({ state: 'visible', timeout: 15000 }).catch(() => { throw new Error(`${selector} was not on show within 15 s`); });
     await el.scrollIntoViewIfNeeded();
     const b = await el.boundingBox();
     const x = b.x + b.width / 2, y = b.y + b.height / 2;
@@ -150,30 +152,44 @@ async function doubleClickWord(verse, word) {
     await page.waitForSelector('.study-rail .rail-tab', { timeout: 10000 });
 }
 
+let step = '';
 async function build(state, key) {
+    const at = `building "${state}" on ${key}`;
     const p = P[key];
+    step = `${at}: loading ${p.book} ${p.ch}`;
     await load(p.book, p.ch);
     if (state.startsWith('three tabs')) {
+        step = `${at}: opening Who's here`;
         await openRail();
         await tap('.rail-empty-item:has-text("Who\'s here")');
         await sleep(400);
         await hideRail();
+        step = `${at}: a word lookup by double-click`;
         await doubleClickWord(p.word[0], p.word[1]);
         await page.locator('.reader-content').evaluate((el) => { el.scrollTop = 0; });
     }
+    step = `${at}: opening the commentary`;
     await openCommentary();
     await goPassage(p.id);
     if (state.includes('Go there')) {
+        step = `${at}: Follow off`;
         await tap(`${PANEL} .follow-toggle`);
         await sleep(300);
+        step = `${at}: hiding the rail`;
         await hideRail();
+        step = `${at}: selecting a verse`;
         await tapVerse(state.includes('John 1:14') ? 14 : p.other);
+        step = `${at}: reopening the rail`;
         await openRail();
     } else if (state.includes('notice')) {
+        step = `${at}: hiding the rail`;
         await hideRail();
+        step = `${at}: selecting a verse`;
         await tapVerse(p.uncovered);
+        step = `${at}: reopening the rail`;
         await openRail();
     }
+    step = `${at}: waiting for the passage`;
     await page.waitForSelector(`${PANEL} .entry`, { timeout: 15000 });
     await sleep(700);
 }
@@ -226,6 +242,9 @@ try {
             page.on('pageerror', (e) => pageErrors.push(String(e)));
             const cdp = await ctx.newCDPSession(page);
             await cdp.send('Page.setFontSizes', { fontSizes: { standard: Math.round(16 * pct / 100), fixed: Math.round(13 * pct / 100) } });
+            // A profile keeps what earlier suites left: a split, another translation
+            step = 'opening the reader on KJV, solo';
+            await openReader(page);
             ctxPct = pct;
         }
         await page.setViewportSize({ width: w, height: h });
@@ -297,6 +316,8 @@ try {
         page = await ctx.newPage();
         page.on('pageerror', (e) => pageErrors.push(String(e)));
         await (await ctx.newCDPSession(page)).send('Page.setFontSizes', { fontSizes: { standard: Math.round(16 * pct / 100), fixed: Math.round(13 * pct / 100) } });
+        step = 'opening the reader on KJV, solo';
+        await openReader(page);
         await build('Follow off, Go there', 'Matthew 1:1');
         if (!animate) await page.addStyleTag({ content: '.study-rail { interpolate-size: numeric-only !important; }' });
         const at = `${w}x${h} ${pct}%, the sheet ${animate ? 'animated' : 'changing at once'}`;
@@ -327,7 +348,11 @@ try {
         check(`[${at}] a tap on the scrim hides the rail`, await page.locator('.study-rail').count() === 0);
     }
 } catch (e) {
-    check(`the suite ran to the end`, false, String(e).split('\n')[0]);
+    check(`the suite ran to the end`, false, `${step}: ${String(e).split('\n')[0]}`);
+    if (page) {
+        const shot = path.join(os.tmpdir(), `commentary-peek-failure-${Date.now()}.png`);
+        await page.screenshot({ path: shot }).then(() => console.log(`screenshot: ${shot}`), () => {});
+    }
 }
 check('no page errors', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
 console.log(`\nPeek stop: ${report.join('; ')}`);
