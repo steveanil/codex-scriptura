@@ -12,6 +12,7 @@ const verse = (osisId: string, text: string, translationId = 'KJV'): VerseRecord
 
 let kjv: SearchIndex;
 let web: SearchIndex;
+let asv: SearchIndex;
 
 beforeAll(async () => {
     await db.verses.clear();
@@ -22,9 +23,11 @@ beforeAll(async () => {
         verse('Prov.8.22', 'The beginning, his way, in beginning of works, beginning in old'),
         verse('Matt.5.5', 'Blessed are the meek: for they shall inherit the earth.'),
         verse('John.1.1', 'In the beginning was the Word.', 'WEB'),
+        { ...verse('Gen.1.2', 'And the earth was waste.', 'ASV'), lemmas: 'H8064 H1254' },
     ]);
     kjv = await getOrBuildIndex('KJV');
     web = await getOrBuildIndex('WEB');
+    asv = await getOrBuildIndex('ASV');
 });
 
 describe('searchFullText (issue #164)', () => {
@@ -67,5 +70,13 @@ describe('searchFullText (issue #164)', () => {
         expect((await searchFullText([dby], 'glories')).map((h) => h.id)).toEqual(['DBY.Ps.8.1']);
         // Stop words are kept for Word Study but stay dropped here
         expect(await searchFullText([dby], 'that')).toEqual([]);
+    });
+});
+
+describe('searchFullText - translations not offered as tagged (issue #562)', () => {
+    it('does not match a Strong\'s number in the lemmas a stale index still holds, and still matches its text', async () => {
+        expect((await searchFullText([asv], 'H8064')).map((h) => h.id)).toEqual(['ASV.Gen.1.2']);
+        expect(await searchFullText([asv], 'H8064', { textOnly: new Set([asv]) })).toEqual([]);
+        expect((await searchFullText([asv], 'waste', { textOnly: new Set([asv]) })).map((h) => h.id)).toEqual(['ASV.Gen.1.2']);
     });
 });

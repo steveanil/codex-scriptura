@@ -467,7 +467,7 @@
                     onOpenOccurrences={openOccurrences}
                 />
             {:else}
-                <FullTextResults {query} {seq} testament={testamentFilter} translations={selectedTranslations} {indexes} />
+                <FullTextResults {query} {seq} testament={testamentFilter} translations={selectedTranslations} {indexes} available={availableTranslations} />
             {/if}
         </div>
     </div>

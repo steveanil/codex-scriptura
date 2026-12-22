@@ -59,3 +59,21 @@ describe('FullTextResults triggers (issue #364)', () => {
         expect(engine.searchFullText).not.toHaveBeenCalled();
     });
 });
+
+describe('FullTextResults over a translation without Strong\'s numbers (issue #562)', () => {
+    const tr = (id: string, extra: object = {}) => ({ id, name: id, abbreviation: id, language: 'en', license: '', description: '', verseCount: 1, ...extra });
+
+    it('searches its index on text alone and says where a Strong\'s number is matched', async () => {
+        manager.getOrBuildIndex.mockImplementation(async (id: string) => `${id}-index`);
+        const indexes = new SearchIndexSet();
+        indexes.sync(['KJV', 'ASV']);
+        const available = [tr('KJV', { strongs: true, aligned: true }), tr('ASV', { strongsWithdrawn: true })];
+        const { container } = render(FullTextResults, {
+            props: { query: 'H430', testament: 'all', translations: ['KJV', 'ASV'], indexes, seq: 1, available },
+        });
+        await waitFor(() => expect(engine.searchFullText.mock.calls.some((c) => (c[0] as unknown[]).length === 2)).toBe(true));
+        const call = engine.searchFullText.mock.calls.find((c) => (c[0] as unknown[]).length === 2)!;
+        expect([...(call[2] as { textOnly: Set<unknown> }).textOnly]).toEqual(['ASV-index']);
+        expect(container.querySelector('.strongs-note')?.textContent).toBe("Strong's numbers for ASV are withdrawn while they are checked. H430 is matched in KJV only.");
+    });
+});

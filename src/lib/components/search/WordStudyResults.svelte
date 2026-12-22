@@ -1,6 +1,6 @@
 <script lang="ts">
     import { untrack } from 'svelte';
-    import { strongsSearch, parseStrongsQuery, getLexiconEntry, searchLexicon } from '@codex-scriptura/db';
+    import { strongsSearch, parseStrongsQuery, getLexiconEntry, searchLexicon, getTranslations } from '@codex-scriptura/db';
     import { compareCanonical, strongsIndexDatasetId } from '@codex-scriptura/core';
     import type { Translation, ConcordanceSearchResult, LexicalMatch, LexiconEntry, LemmaGroup, LemmaSearchResult } from '@codex-scriptura/core';
     import type { Testament } from '$lib/search/fulltext';
@@ -8,6 +8,7 @@
     import { highlightSurfaces } from '$lib/search/highlight';
     import { buildWordPattern } from '$lib/search/config';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
+    import { strongsSearchNote, wordStudyNote } from '$lib/search/capabilityNotes';
     import SearchStatus from './SearchStatus.svelte';
     import VerseResultCard from './VerseResultCard.svelte';
 
@@ -131,6 +132,7 @@
         // so it answers Strong's-number queries yet can't attribute an
         // English word to a lemma.
         const aligned = available.filter((t) => t.aligned).map((t) => t.id);
+        const selected = available.filter((t) => translations.includes(t.id));
 
         let merged: ConcordanceSearchResult[];
         if (strongsId) {
@@ -138,13 +140,16 @@
             // text. Only tagged translations can answer; when none of the
             // user's selected translations are tagged, fall back to every
             // tagged one and say so rather than showing zero results. All of
-            // them, not just one: the upstream tagging is uneven (ASV/BSB
-            // lack whole Greek ranges that DBY carries, e.g. G26).
+            // them, not just one: no single translation's tagging is complete.
+            // A selected translation that cannot answer is always named.
             let chosen = translations.filter((t) => tagged.includes(t));
-            if (chosen.length === 0 && tagged.length > 0) {
-                chosen = tagged;
-                strongsNote = `${translations.join(', ')} ${translations.length === 1 ? "isn't" : "aren't"} Strong's-tagged - showing occurrences from ${chosen.join(', ')}.`;
-            }
+            const fellBack = chosen.length === 0;
+            if (fellBack) chosen = tagged;
+            const downloadable = chosen.length === 0
+                ? (await getTranslations()).filter((t) => t.strongs).map((t) => t.id)
+                : [];
+            if (gen !== generation) return;
+            strongsNote = strongsSearchNote(selected, chosen, fellBack, downloadable);
             targets = chosen;
             // Postings arrive after their translation's verses; until then that translation cannot answer
             const waiting = chosen.filter((tid) => !datasetStatus.isInstalled(strongsIndexDatasetId(tid)));
@@ -164,10 +169,7 @@
                 // with the lexicon entry as the group header.
                 groupedMode = true;
                 targets = groupTargets;
-                const unalignedSelected = translations.filter((t) => !aligned.includes(t));
-                if (unalignedSelected.length > 0) {
-                    strongsNote = `${unalignedSelected.join(', ')} ${unalignedSelected.length === 1 ? "isn't" : "aren't"} word-aligned - lemma groups drawn from ${groupTargets.join(', ')}.`;
-                }
+                strongsNote = wordStudyNote(selected, groupTargets, aligned);
                 const perTranslation = await Promise.all(
                     groupTargets.map((tid) => searchWordByLemma(tid, q, includeVariants, testament)),
                 );
@@ -189,9 +191,7 @@
                 return;
             }
             // No aligned translation selected: flat scan of the English text.
-            if (aligned.length > 0) {
-                strongsNote = `${translations.join(', ')} ${translations.length === 1 ? "isn't" : "aren't"} word-aligned - showing a flat list. Add ${aligned.join(' or ')} to group by original word.`;
-            }
+            strongsNote = wordStudyNote(selected, [], aligned);
             targets = [...translations];
             const perTranslation = await Promise.all(translations.map((tid) => searchWord(tid, q, includeVariants, testament)));
             if (gen !== generation) return;

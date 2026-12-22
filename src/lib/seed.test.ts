@@ -584,3 +584,73 @@ describe("Strong's postings install beside their translation (issue #166)", () =
         expect(await getInstalledDataset('translation:dby')).toBeUndefined();
     });
 });
+
+describe("a deploy that withdraws a translation's Strong's numbers (issue #562)", () => {
+    // DBY stands in for any translation here; the fixtures are synthetic
+    const tagged = { ...verse('DBY', 1), text: 'In the beginning God', lemmas: 'H7225 H430', align: '[[0,16,"H7225"],[17,20,"H430"]]' };
+    const plain = { ...verse('DBY', 1), text: 'In the beginning God' };
+    const taggedMeta = { ...translationMeta('DBY', 'Darby Translation'), strongs: true, aligned: true };
+    const withdrawnMeta = { ...translationMeta('DBY', 'Darby Translation'), strongsWithdrawn: true };
+    const dbyTagged = entry('translation:dby', ['dby-verses.json'], 1, { translation: taggedMeta });
+    const index = entry('strongs-index:dby', ['strongs-index-dby.json'], 2, { derivedFrom: { id: dbyTagged.id, contentHash: dbyTagged.contentHash } });
+    const postings = [{ strongsId: 'H7225', osisIds: ['Gen.1.1'] }, { strongsId: 'H430', osisIds: ['Gen.1.1'] }];
+    const tagDeploy = (f: Record<string, unknown>) => {
+        f['manifest.json'] = { ...manifest, datasets: [...manifest.datasets, dbyTagged, index] };
+        f['dby-verses.json'] = [tagged];
+        f['strongs-index-dby.json'] = postings;
+    };
+
+    const userTables = () => Promise.all([db.annotations.toArray(), db.tags.toArray(), db.savedSearches.toArray(), db.settings.toArray(), db.kv.toArray()]);
+
+    async function installTaggedWithUserData() {
+        await withFiles(tagDeploy, async () => {
+            await installTranslation('DBY');
+        });
+        expect(await db.strongsPostings.where('translationId').equals('DBY').count()).toBe(2);
+        await db.annotations.put({ id: 'a-562', type: 'highlight', book: 'Gen', verseStart: 'Gen.1.1', verseEnd: 'Gen.1.1', data: '#ff0', translation: 'DBY', tags: ['t-562'], created: 1, modified: 1, synced: false });
+        await db.annotations.put({ id: 'n-562', type: 'note', book: 'Gen', verseStart: 'Gen.1.1', verseEnd: 'Gen.1.1', data: 'A note', tags: [], created: 1, modified: 1, synced: false });
+        await db.tags.put({ id: 't-562', name: 'creation', color: '#0af' });
+        await db.savedSearches.put({ id: 's-562', query: 'H430', mode: 'concordance', translationIds: ['DBY'], testamentFilter: 'all', created: 1 });
+        await db.kv.put({ id: 'scratchPad', value: { text: 'scratch' } });
+        await db.searchIndexes.put({ id: 'minisearch:DBY', translationId: 'DBY', serializedIndex: '{}', key: 'old', createdAt: 1 });
+    }
+
+    it('postings of a translation the deploy stops tagging are removed even when its verses did not change', async () => {
+        await installTaggedWithUserData();
+        const before = await userTables();
+        // Same verses file (same identity), but no longer offered as tagged and no index in the deploy
+        const sameVersesUntagged = { ...dbyTagged, translation: withdrawnMeta };
+        await withFiles((f) => { tagDeploy(f); f['manifest.json'] = { ...manifest, datasets: [...manifest.datasets, sameVersesUntagged] }; }, async () => {
+            await seedCritical();
+            requested.length = 0;
+            await seedEnhancements();
+            expect(requested).not.toContain('dby-verses.json');
+        });
+        expect(await db.strongsPostings.where('translationId').equals('DBY').count()).toBe(0);
+        expect(await getInstalledDataset('strongs-index:dby')).toBeUndefined();
+        expect(await strongsSearch('DBY', 'H430')).toEqual([]);
+        const row = await db.translations.get('DBY');
+        expect([row?.strongs, row?.aligned, row?.strongsWithdrawn]).toEqual([undefined, undefined, true]);
+        expect(await userTables()).toEqual(before);
+    });
+
+    it('a corrected copy without numbers replaces the verses, postings and search cache, and leaves user data as it was', async () => {
+        await installTaggedWithUserData();
+        const before = await userTables();
+        const kjvBefore = await db.verses.where('translationId').equals('KJV').toArray();
+        const withdrawn = entry('translation:dby', ['dby-verses.json'], 1, { translation: withdrawnMeta });
+        await withFiles((f) => { f['manifest.json'] = { ...manifest, datasets: [...manifest.datasets, withdrawn] }; f['dby-verses.json'] = [plain]; }, async () => {
+            await seedCritical();
+            await seedEnhancements();
+        });
+        expect((await getInstalledDataset('translation:dby'))?.version).toBe(withdrawn.version);
+        const verses = await db.verses.where('translationId').equals('DBY').toArray();
+        expect(verses.map((v) => [v.text, v.lemmas, v.align])).toEqual([['In the beginning God', undefined, undefined]]);
+        expect(await db.strongsPostings.where('translationId').equals('DBY').count()).toBe(0);
+        expect(await getInstalledDataset('strongs-index:dby')).toBeUndefined();
+        expect(await db.searchIndexes.get('minisearch:DBY')).toBeUndefined();
+        expect(await db.verses.where('translationId').equals('KJV').toArray()).toEqual(kjvBefore);
+        expect(await userTables()).toEqual(before);
+        expect(seedStatus.failures).toEqual([]);
+    });
+});

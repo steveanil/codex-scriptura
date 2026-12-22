@@ -1,5 +1,5 @@
 import { clearBookMatrixCache } from './engines/graph';
-import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, getInstalledDataset, installDatasetStream, wholeTablePlan, translationInstallPlan, strongsIndexPlan, syncResourceCatalog, commentaryPlan, type StreamInstallPlan, type DatasetTable } from '@codex-scriptura/db';
+import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, getInstalledDataset, installDatasetStream, wholeTablePlan, translationInstallPlan, strongsIndexPlan, removeStrongsIndex, syncResourceCatalog, commentaryPlan, type StreamInstallPlan, type DatasetTable } from '@codex-scriptura/db';
 import type { VerseRecord, Translation, Person, Place, BibleEvent, DictionaryEntry, CrossReference, Relationship, LexiconEntry, Topic, RawVerse, RawCommentaryEntry, DatasetManifestEntry, BookMatrixEntry, VerseDegree, StrongsPosting } from '@codex-scriptura/core';
 import { strongsIndexDatasetId, COMMENTARY_CONTENT_FORMAT, toCommentaryEntry } from '@codex-scriptura/core';
 import { seedStatus } from './stores/seedStatus.svelte';
@@ -124,6 +124,7 @@ function catalogRecord(m: TranslationCatalogEntry, verseCount: number): Translat
         ...(m.coverage ? { coverage: m.coverage } : {}),
         ...(m.strongs ? { strongs: true } : {}),
         ...(m.aligned ? { aligned: true } : {}),
+        ...(m.strongsWithdrawn ? { strongsWithdrawn: true } : {}),
         resourceId: m.resourceId,
         verseCount,
     };
@@ -203,7 +204,11 @@ function seedWantedTranslation(manifest: TranslationCatalogEntry): Promise<void>
  * Catalog-only and removed translations have no receipt and get nothing.
  */
 async function seedStrongsIndexLocked(manifest: TranslationCatalogEntry): Promise<void> {
-    if (!manifest.strongs) return;
+    if (!manifest.strongs) {
+        // A translation the deploy no longer tags (#562) keeps no postings, even when its verses did not change
+        if (await removeStrongsIndex(manifest.id)) console.log(`[seed] ${manifest.id} is no longer Strong's-tagged - its index was removed`);
+        return;
+    }
     const id = strongsIndexDatasetId(manifest.id);
     const parent = await getInstalledDataset(manifest.datasetId);
     const entry = parent ? await pendingDataset(id) : null;

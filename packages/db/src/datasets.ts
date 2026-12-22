@@ -177,6 +177,20 @@ export async function clearStrongsIndex(translationId: string): Promise<void> {
     await db.datasets.delete(strongsIndexDatasetId(translationId));
 }
 
+/**
+ * Remove a translation's Strong's postings and their receipt, when it holds
+ * either. Returns whether there was anything to remove, so a boot that finds
+ * nothing writes nothing.
+ */
+export async function removeStrongsIndex(translationId: string): Promise<boolean> {
+    return db.transaction('rw', [db.strongsPostings, db.datasets], async () => {
+        const held = (await db.datasets.get(strongsIndexDatasetId(translationId))) !== undefined
+            || (await db.strongsPostings.where('translationId').equals(translationId).first()) !== undefined;
+        if (held) await clearStrongsIndex(translationId);
+        return held;
+    });
+}
+
 /** Install plan for one translation's Strong's postings (issue #166): its own rows only. */
 export function strongsIndexPlan(translationId: string): StreamInstallPlan<StrongsPosting> {
     return {

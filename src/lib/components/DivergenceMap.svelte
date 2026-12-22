@@ -30,11 +30,13 @@
         return translations.find((t) => t.id === id)?.abbreviation ?? id;
     }
 
-    // Lemma headers: only when the lead's word alignment covers the first
-    // divergent span AND the lexicon has the entry - never a placeholder.
+    // Lemma headers: only when the lead is offered as word-aligned (a stale
+    // record may still carry withdrawn alignment, #562), its alignment covers
+    // the first divergent span AND the lexicon has the entry - never a placeholder.
     let cardLex = $state<Record<string, { lemma: string; translit: string; strongs: string }>>({});
+    let leadAligned = $derived(translations.find((t) => t.id === lead?.translation)?.aligned === true);
     $effect(() => {
-        const wanted = cards.map((c) => c.osisId);
+        const wanted = leadAligned ? cards.map((c) => c.osisId) : [];
         const dv = divergence;
         let active = true;
         (async () => {

@@ -18,6 +18,10 @@ describe('library', () => {
         expect(items[1].meta).toBe("Translation · Strong's · red letter · Public Domain");
         expect(items[2].meta).toBe('Translation · NT only · Public Domain');
     });
+    it('says when a translation\'s Strong\'s numbers are withdrawn (issue #562)', () => {
+        const [asv] = libraryItems([t('ASV', { strongsWithdrawn: true })], new Set());
+        expect(asv.meta).toBe("Translation · Strong's numbers withdrawn while they are checked · Public Domain");
+    });
     it('prefers the resource descriptor\'s license over the catalog copy (issue #51)', () => {
         const oeb: ResourceDescriptor = {
             id: 'oeb', type: 'translation', title: 'Open English Bible', version: 'r1',
