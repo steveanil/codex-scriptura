@@ -630,12 +630,25 @@
 
     /* Phones: every control on the bar, and each link at the foot, is a 44px target with room of its own */
     @media (max-width: 768px) {
-        .passage-bar { min-height: 48px; padding: 2px var(--space-1); gap: 2px; }
+        .passage-bar { min-height: 45px; padding: 0 var(--space-1); gap: 2px; }
+        .reader-line:has(.go-there) { padding-block: 0; }
+        /* At the sheet's peek stop (#566) the lemma waits for the full stop: on a small phone it would take
+           the first view, and the reader above the sheet shows Scripture already */
+        :global(.study-rail:not(.sheet-full)) .passage-scroll { padding-top: var(--space-1); }
+        :global(.study-rail:not(.sheet-full)) .lemma { display: none; }
         .bar-btn, .passage-ref { min-width: 44px; min-height: 44px; }
         .go-there { min-height: 44px; }
         .lemma-less { display: flex; align-items: center; min-width: 44px; min-height: 44px; margin-top: 0; }
         .passage-foot, .foot-navs { align-items: stretch; gap: var(--space-1) var(--space-4); }
         .passage-foot { padding-top: 0; }
         .foot-link { display: flex; align-items: center; min-width: 44px; min-height: 44px; }
+    }
+    /* Under 20em wide a phone has enlarged text (20em is 320px at the default size). There the scroller
+       keeps at least 72px of commentary in view, two lines at 150 percent and one at 200, and the sheet's
+       peek grows to hold it (StudyRail). At the default size the peek's own height does, within the 40% of
+       the window it leaves to Scripture. */
+    @media (max-width: 768px) and (width < 20em) {
+        .commentary-panel { height: auto; flex: 1 1 auto; }
+        .passage-scroll { flex: 1 1 0px; min-height: 72px; }
     }
 </style>

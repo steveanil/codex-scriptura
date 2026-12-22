@@ -384,9 +384,18 @@ have something to follow:
   A split pane's header follows the same rules. A translation download's
   progress or failure is a line of its own under the bar, never in it.
 - **Study Rail as a bottom sheet**: the same primitive, above the tab bar,
-  with two stops (peek at 45vh, full). The grip toggles on tap and follows
-  a swipe; the scrim hides the rail and keeps its tabs. Header, tab strip
-  and body are unchanged.
+  with two stops (peek and full). Peek is 45vh, or less where that would
+  leave the reader text under the pane header less than 40% of the window.
+  The grip toggles on tap and follows a swipe; the scrim hides the rail and
+  keeps its tabs. Header, tab strip and body are unchanged.
+- **Commentary at the peek stop** (#566): the lemma is shown at the full
+  stop only, and the passage bar, rail header and Go there line keep no
+  padding beyond their 44px controls. With enlarged text (a window under
+  20em wide) the sheet grows past its peek to keep 72px of commentary in
+  view under its fixed rows: two lines at 150%, one at 200%. At the default
+  text size it does not grow, so the 40% for Scripture holds. Readable
+  means complete lines of excerpt text inside the scroller, counted, never
+  pixels of it (`tests/e2e/commentary-peek.mjs`).
 - **Verse badges** get taller padding on touch.
 - **A link that stands alone in a rail tab** (the commentary's scanned-page
   links, and the links and controls on its passage bar and at a passage's

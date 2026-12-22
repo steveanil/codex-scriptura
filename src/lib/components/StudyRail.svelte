@@ -51,11 +51,20 @@
     function onHandleMove(e: PointerEvent) {
         if (dragStartY !== null && Math.abs(e.clientY - dragStartY) > 4) dragMoved = true;
     }
+    // A sheet that changes height at once (a browser that cannot animate to
+    // the commentary's content height) can leave the scrim under the finger
+    // that tapped the grip, and the click that follows must not hide the rail
+    let stopChangedAt = 0;
     function onHandleUp(e: PointerEvent) {
         if (dragStartY === null) return;
         const delta = e.clientY - dragStartY;
         sheetStop = dragMoved ? nextSheetStop(sheetStop, delta) : toggleSheetStop(sheetStop);
+        stopChangedAt = performance.now();
         dragStartY = null;
+    }
+    function onScrim() {
+        if (performance.now() - stopChangedAt < 500) return;
+        rail.hide();
     }
 
     const ICONS: Record<RailTabKind, string> = {
@@ -109,7 +118,7 @@
 <svelte:window onkeydown={(e) => { if (menuOpen && e.key === 'Escape') menuOpen = false; }} />
 
 <!-- Scrim behind the phone sheet; tapping it hides the rail (tabs stay) -->
-<div class="rail-scrim" onclick={() => rail.hide()} role="presentation"></div>
+<div class="rail-scrim" onclick={onScrim} role="presentation"></div>
 
 <aside
     class="study-rail"
@@ -535,8 +544,10 @@
     }
 
     /* Phones (issue #253): one primitive, two presentations. The rail is a
-       bottom sheet above the tab bar with two stops: peek (45vh) and full.
-       Tabs, header and body are the same as on desktop. */
+       bottom sheet above the tab bar with two stops: peek and full. Peek is
+       45vh, less where that would leave the text above it (under the 48px
+       pane header) less than 40% of the window (#566). Tabs, header and body
+       are the same as on desktop. */
     @media (max-width: 768px) {
         .rail-scrim {
             display: block;
@@ -552,7 +563,8 @@
             right: 0;
             bottom: var(--mobile-nav-height);
             top: auto;
-            height: 45vh;
+            --sheet-peek: min(45vh, calc(60dvh - var(--mobile-nav-height) - 48px));
+            height: var(--sheet-peek);
             width: 100% !important;
             max-width: none;
             z-index: 85;
@@ -587,11 +599,24 @@
             background: var(--color-border-control);
         }
         .rail-header {
-            height: 48px;
+            height: 45px;
         }
         .rail-btn {
             width: 44px;
             height: 44px;
+        }
+    }
+    /* Under 20em wide a phone has enlarged text (20em is 320px at the default
+       size). There the commentary may need more than the peek: its fixed rows
+       plus the minimum of text it asks for (CommentaryPanel), so the sheet
+       takes the height of its content, never less than the peek. */
+    @media (max-width: 768px) and (width < 20em) {
+        .study-rail {
+            interpolate-size: allow-keywords;
+        }
+        .study-rail:not(.sheet-full):has(> .rail-body > :global(.commentary-panel)) {
+            height: auto;
+            min-height: var(--sheet-peek);
         }
     }
     /* The smallest phones drop the decorative icon so the title and qualifier stay whole */
