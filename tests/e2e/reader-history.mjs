@@ -202,6 +202,17 @@ try {
     expectAt('browser Back', s, 'Genesis 2', 'Gen 2');
     check('browser Back adds no trail entry', JSON.stringify(s.trail) === JSON.stringify(trailAfterJump), `${trailAfterJump.join(', ')} -> ${s.trail.join(', ')}`);
 
+    // ── #520: the route announcer names the passage a palette jump goes to ──
+    await freshAtGenesis1();
+    await next('Genesis 2');
+    await paletteJump('Ps 23:4');
+    await page.waitForTimeout(200);
+    const announced = await page.evaluate(() => document.querySelector('#svelte-announcer')?.textContent?.trim());
+    check('palette jump: the announcer names Psalms 23 at once', announced === 'Psalms 23 - Codex Scriptura', announced);
+    await waitForHeading('Psalms 23');
+    const announcedAfter = await page.evaluate(() => document.querySelector('#svelte-announcer')?.textContent?.trim());
+    check('palette jump: the announcer still names Psalms 23 once it lands', announcedAfter === 'Psalms 23 - Codex Scriptura', announcedAfter);
+
     // ── #530: a verse anchor does not follow the reader to the next chapter ──
     await freshAtGenesis1();
     await page.goto(`${new URL(page.url()).origin}/read?book=John&chapter=3#verse-16`);
@@ -233,6 +244,17 @@ try {
     s = await snapshot();
     expectAt('mixed Back: browser Forward', s, 'Psalms 23', 'Ps 23');
     check('mixed Back: browser Forward adds no trail entry', JSON.stringify(s.trail) === JSON.stringify(['Gen 1', 'Gen 2', 'Ps 23']), s.trail.join(', '));
+
+    // ── #531: a passage opened from a link is saved as the last location ──
+    await freshAtGenesis1();
+    await next('Genesis 2');
+    expectAt('#531: next', await snapshot(), 'Genesis 2', 'Gen 2');
+    await page.goto(`${new URL(page.url()).origin}/read?book=Isa&chapter=40`);
+    await waitForHeading('Isaiah 40');
+    expectAt('#531: opened from a link', await snapshot(), 'Isaiah 40', 'Isa 40');
+    await page.goto(`${new URL(page.url()).origin}/read`);
+    await waitForHeading('Isaiah 40', 10000).catch(() => {});
+    expectAt('#531: a bare /read afterwards', await snapshot(), 'Isaiah 40', 'Isa 40');
 
     check('no page errors', pageErrors.length === 0, pageErrors.join(' | '));
 } catch (err) {

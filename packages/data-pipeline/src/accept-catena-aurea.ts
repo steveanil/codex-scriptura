@@ -28,11 +28,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir } from './core/paths.js';
-import { importCatena, loadProvenanceRecords, verseCountsFor } from './import-catena-aurea.js';
+import { CATENA_SCANS, importCatena, loadProvenanceRecords, verseCountsFor } from './import-catena-aurea.js';
 import type { Gospel } from './importers/catena-aurea.js';
 import { verify, findingFingerprint, STRUCTURAL_KINDS, IDENTITY_KINDS, type DifferenceShape } from './verify-catena-oracle.js';
 import { catenaOcrProblems, loadCatenaOcrManifest } from './core/catena-ocr-archive.js';
+import { catenaOracleProblems } from './core/catena-oracle-files.js';
 import { sha256String } from './core/checksums.js';
+import { verseRef } from './core/verse-ref.js';
+import { excerptSpan, findingQuestionProblem, type QuestionRecord } from './catena-provenance.js';
 import type { RawCommentaryEntry } from '@codex-scriptura/core';
 
 export type ReviewedDiscrepancy = {
@@ -83,11 +86,11 @@ export function completenessProblems(entries: RawCommentaryEntry[], notes: Versi
     const problems: string[] = [];
     const covered = new Map<string, Set<number>>();
     for (const e of entries) {
-        const [book, ch, from] = e.startRef.split('.');
-        const to = Number(e.endRef.split('.')[2]);
-        const key = `${book}.${ch}`;
+        const { book, chapter, verse: from } = verseRef(e.startRef);
+        const to = verseRef(e.endRef).verse;
+        const key = `${book}.${chapter}`;
         if (!covered.has(key)) covered.set(key, new Set());
-        for (let v = Number(from); v <= to; v++) covered.get(key)!.add(v);
+        for (let v = from; v <= to; v++) covered.get(key)!.add(v);
     }
     const explained = new Set(notes.flatMap((n) => n.verses.map((v) => `${n.gospel}.${n.chapter}.${v}`)));
     for (const [gospel, count] of Object.entries(GOSPEL_CHAPTERS)) {
@@ -143,8 +146,28 @@ export type GateException = { finding: string; findingFingerprint: string; item:
 
 export const EXCEPTIONS_FILE = path.resolve(import.meta.dirname, '..', 'corrections', 'catena-aurea.gate-exceptions.json');
 
+/** Recorded fields of each exception that are missing or of the wrong type, one line per record. */
+export function gateExceptionProblems(exceptions: GateException[], items: string[] = CATENA_SCANS.map((s) => s.item)): string[] {
+    const problems: string[] = [];
+    exceptions.forEach((x, at) => {
+        const wrong: string[] = [];
+        if (typeof x.finding !== 'string' || !/^[^#]+#\d+$/.test(x.finding)) wrong.push('finding is not an entry id and excerpt number');
+        if (typeof x.findingFingerprint !== 'string' || !/^[0-9a-f]{16}$/.test(x.findingFingerprint)) wrong.push('findingFingerprint is not 16 hex digits');
+        if (!items.includes(x.item)) wrong.push(`item ${JSON.stringify(x.item)} is not a scan part`);
+        if (!Number.isInteger(x.leaf) || x.leaf < 0) wrong.push(`leaf ${JSON.stringify(x.leaf)} is not a leaf number`);
+        if (typeof x.reason !== 'string' || !x.reason.trim()) wrong.push('no reason');
+        if (typeof x.approvedBy !== 'string' || !x.approvedBy.trim()) wrong.push('no approvedBy');
+        if (typeof x.approved !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(x.approved)) wrong.push('approved is not a YYYY-MM-DD date');
+        if (wrong.length) problems.push(`gate exception ${at + 1} (${String(x.finding)}): ${wrong.join('; ')}`);
+    });
+    return problems;
+}
+
 export function loadGateExceptions(file: string = EXCEPTIONS_FILE): GateException[] {
-    return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf-8')) as GateException[]) : [];
+    const exceptions = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf-8')) as GateException[]) : [];
+    const problems = gateExceptionProblems(exceptions);
+    if (problems.length) throw new Error(`[accept:catena] ${file}:\n  ${problems.join('\n  ')}`);
+    return exceptions;
 }
 
 /** Benchmark pages kept untouched to measure the pipeline: no correction or review may be written from them. */
@@ -156,22 +179,49 @@ export function heldOutLeaves(file: string = path.resolve(import.meta.dirname, '
 /**
  * Open omissions that cannot be read because their excerpt runs over a
  * held-out benchmark page. Such a finding is neither cleared nor waived: it
- * is deferred only while an open question names it, so the reader shows the
- * excerpt as questioned, and the gate lists it by id every time it runs.
+ * is deferred only while one open question stands for it and the corpus as
+ * built (`generated`, by entry id) marks that very excerpt as possibly
+ * incomplete with that question, and the gate lists it by id every time it
+ * runs. A question bound to any other excerpt, or to none, fails the gate.
  */
-export function deferredOmissions<T extends { id: string; kind: string; detail: string; item?: string }>(open: T[], index: Record<string, { excerptLeaves: number[] }>, held: Set<string>, questions: Array<{ status: string; finding?: string }>, exceptions: GateException[]): T[] {
-    const asked = new Set(questions.filter((q) => q.status === 'open' && q.finding).map((q) => q.finding));
+export function deferredOmissions<T extends { id: string; kind: string; detail: string; item?: string }>(open: T[], index: Record<string, { excerptLeaves: number[] }>, held: Set<string>, questions: QuestionRecord[], exceptions: GateException[], generated: Map<string, Pick<RawCommentaryEntry, 'content' | 'excerpts' | 'source'>>): T[] {
     const excepted = new Set(exceptions.map((x) => `${x.finding}:${x.findingFingerprint}`));
     return open.filter((f) => {
         if (!excepted.has(`${f.id}:${findingFingerprint(f)}`)) return false;
         const [entry, n] = f.id.split('#');
-        const leaves = index[entry]?.excerptLeaves ?? [];
-        const i = Math.min(Number(n) - 1, leaves.length - 1);
-        if (i < 0 || !asked.has(f.id)) return false;
-        const last = leaves[i + 1] ?? leaves[i];
-        for (let leaf = leaves[i]; leaf <= last; leaf++) if (held.has(`${f.item}#${leaf}`)) return true;
+        const leaves = index[entry]?.excerptLeaves;
+        // An exception must name an excerpt the entry has: a number past its end would test some other excerpt's pages
+        if (!leaves) throw new Error(`[accept:catena] the gate exception for ${f.id} names ${entry}, which is not in the review index`);
+        const i = Number(n) - 1;
+        if (!Number.isInteger(i) || i < 0 || i >= leaves.length) throw new Error(`[accept:catena] the gate exception for ${f.id} names excerpt ${n} of ${entry}, which has ${leaves.length} excerpts`);
+        const built = generated.get(entry);
+        if (!built) throw new Error(`[accept:catena] finding ${f.id}: the corpus as built has no entry ${entry}`);
+        const [first, last] = excerptSpan(leaves, i, built.source?.leafEnd);
+        // The exception names the page it was approved for: it must be the finding's scan and a leaf the excerpt stands on
+        const x = exceptions.find((e) => e.finding === f.id && e.findingFingerprint === findingFingerprint(f))!;
+        if (x.item !== f.item || x.leaf < first || x.leaf > last) throw new Error(`[accept:catena] the gate exception for ${f.id} names ${x.item} leaf ${x.leaf}, but the excerpt stands on ${f.item} leaves ${first}-${last}`);
+        const standing = questions.filter((q) => q.status === 'open' && q.finding === f.id);
+        if (!standing.length) return false;
+        if (standing.length > 1) throw new Error(`[accept:catena] finding ${f.id} has ${standing.length} open questions standing for it; one question marks one excerpt`);
+        const q = standing[0];
+        // The same check the import placed the warning by, then what the import actually wrote
+        const misplaced = findingQuestionProblem(q, { id: entry, content: built.content, item: f.item ?? '', excerptLeaves: leaves, source: built.source });
+        if (misplaced) throw new Error(`[accept:catena] ${misplaced}`);
+        const meta = built.excerpts?.[i];
+        if (meta?.text !== 'possibly-incomplete' || meta.question !== q.question) throw new Error(`[accept:catena] finding ${f.id}: the corpus as built does not mark excerpt ${n} of ${entry} as possibly incomplete with its question`);
+        for (let leaf = first; leaf <= last; leaf++) if (held.has(`${f.item}#${leaf}`)) return true;
         return false;
     });
+}
+
+/**
+ * Open questions that stand for a gate finding which is no longer an open
+ * omission: it was cleared by a review or a correction, or it is gone. Such
+ * a question would still tell the reader that words may be missing.
+ */
+export function staleFindingQuestions(questions: QuestionRecord[], openOmissions: Array<{ id: string }>): QuestionRecord[] {
+    const open = new Set(openOmissions.map((f) => f.id));
+    return questions.filter((q) => q.status === 'open' && q.finding && !open.has(q.finding));
 }
 
 /**
@@ -231,7 +281,13 @@ if (process.argv[1] && process.argv[1].endsWith('accept-catena-aurea.ts')) {
         for (const p of incomplete) console.log(`  ${p}`);
         fail('the scans do not account for every Gospel chapter and verse.');
     }
-    const { findings, summary } = verify(entries, path.join(dataDir, 'texts', 'catena', 'oracle'), review);
+    const oracleDir = path.join(dataDir, 'texts', 'catena', 'oracle');
+    const unpinned = catenaOracleProblems(oracleDir);
+    if (unpinned.length) {
+        for (const p of unpinned) console.log(`  ${p}`);
+        fail('the comparison transcription is not the pinned one the reviews were made against; run fetch:catena-oracle.');
+    }
+    const { findings, summary } = verify(entries, oracleDir, review);
     const reviewed = loadDiscrepancies();
     const stale = staleDiscrepancies(findings, reviewed);
     if (stale.length) {
@@ -241,7 +297,13 @@ if (process.argv[1] && process.argv[1].endsWith('accept-catena-aurea.ts')) {
     const open = unresolved(findings, reviewed);
     const unread = openOmissions(findings, reviewed);
     const exceptions = loadGateExceptions();
-    const deferred = deferredOmissions(unread, review, heldOutLeaves(), loadProvenanceRecords().questions, exceptions);
+    const questions = loadProvenanceRecords().questions;
+    const lapsed = staleFindingQuestions(questions, unread);
+    if (lapsed.length) {
+        for (const q of lapsed) console.log(`  ${q.finding}: the question on leaf ${q.leaf} of ${q.entry}`);
+        fail('these open questions stand for findings that are no longer open omissions, so the reader would mark their excerpts possibly incomplete for nothing; close them.');
+    }
+    const deferred = deferredOmissions(unread, review, heldOutLeaves(), questions, exceptions, new Map(entries.map((e) => [e.id, e])));
     const unused = exceptions.filter((x) => !deferred.some((f) => f.id === x.finding));
     if (unused.length) {
         for (const x of unused) console.log(`  ${x.finding} (approved ${x.approved})`);

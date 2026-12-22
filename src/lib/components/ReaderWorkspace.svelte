@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onMount, onDestroy } from 'svelte';
-    import { afterNavigate } from '$app/navigation';
+    import { afterNavigate, onNavigate } from '$app/navigation';
+    import { page } from '$app/state';
     import AnnotationSidebar from '$lib/components/AnnotationSidebar.svelte';
     import PassagePicker from '$lib/components/PassagePicker.svelte';
     import LayersMenu, { type LayerItem } from '$lib/components/LayersMenu.svelte';
@@ -12,6 +13,7 @@
     import SplitToolbar from '$lib/components/SplitToolbar.svelte';
     import VersePreviewCard from '$lib/components/VersePreviewCard.svelte';
     import SelectTrigger from '$lib/components/ui/SelectTrigger.svelte';
+    import PassageLabel from '$lib/components/PassageLabel.svelte';
     import ChapterPills from '$lib/components/ChapterPills.svelte';
     import TranslationSelect from '$lib/components/TranslationSelect.svelte';
     import { chapterStripMode } from '$lib/utils/chapterStrip';
@@ -241,10 +243,11 @@
     function persistSettings() {
         // A move that finishes after the reader is gone must not write onto the page now showing
         if (destroyed) return;
+        // A chapter with no verses is never the last location: a bare /read
+        // would reopen on nothing.
         preferences.update({
             ...(translationFellBack ? {} : { activeTranslation: pane0.translation }),
-            lastBook: pane0.book,
-            lastChapter: pane0.chapter
+            ...(pane0.verses.length > 0 ? { lastBook: pane0.book, lastChapter: pane0.chapter } : {}),
         });
         syncAddress();
         persistSplitLayout();
@@ -645,6 +648,35 @@
     let initialised = false;
     let destroyed = false;
 
+    /** Where a boot opens when the URL names no passage: a fixed passage, or (default) the last viewed location. */
+    function startupLocation(): { book: string; chapter: number } {
+        const startup = preferences.value?.startup;
+        return startup?.mode === 'fixed'
+            ? { book: startup.book, chapter: startup.chapter }
+            : { book: preferences.value?.lastBook ?? 'Gen', chapter: preferences.value?.lastChapter ?? 1 };
+    }
+
+    // SvelteKit announces a navigation by reading the title one tick after
+    // the page changes, long before pane 0 has loaded the passage. So while
+    // the pane is on its way to the passage the address names, the title
+    // already names it; once the pane settles it names what the pane shows
+    // (issue #520). Set here for the navigation that mounts the reader, and
+    // in onNavigate for later ones.
+    let addressTarget = $state<{ book: string; chapter: number } | null>(
+        targetFromUrl(page.url, pane0) ?? startupLocation());
+    let settledOnce = $state(false);
+    const titlePassage = $derived(addressTarget ?? (settledOnce ? pane0 : null));
+
+    $effect(() => {
+        if (pane0.loading) return;
+        addressTarget = null;
+        settledOnce = true;
+    });
+
+    onNavigate(({ to }) => {
+        if (to?.route.id === '/read') addressTarget = targetFromUrl(to.url, pane0);
+    });
+
     afterNavigate(async ({ to, type }) => {
         if (!to || !initialised || destroyed) return;
         const target = targetFromUrl(to.url, pane0);
@@ -688,10 +720,7 @@
             // If URL lacks params, open at the configured startup location:
             // a fixed passage, or (default) the last viewed location.
             if (!startAt) {
-                const startup = preferences.value?.startup;
-                startAt = startup?.mode === 'fixed'
-                    ? { book: startup.book, chapter: startup.chapter }
-                    : { book: preferences.value?.lastBook ?? 'Gen', chapter: preferences.value?.lastChapter ?? 1 };
+                startAt = startupLocation();
 
                 const url = new URL(window.location.href);
                 url.searchParams.set('book', startAt.book);
@@ -699,7 +728,17 @@
                 history.replaceState(history.state, '', url.toString());
             }
 
+            const addressNamedPassage = targetFromUrl(bootUrl, pane0) !== null;
             await pane0.start({ book: startAt.book, chapter: startAt.chapter, translation: resolved.id ?? DEFAULT_TRANSLATION });
+            // A passage the address named is where the person is now reading,
+            // so it becomes the last location once it lands (issue #531). Only
+            // the location: the split layout has not been restored yet, and a
+            // start overtaken by a newer move leaves the save to that move.
+            // A passage with no verses (a book the translation lacks) is
+            // never saved: a bare /read would reopen on nothing.
+            if (addressNamedPassage && !destroyed && !pane0.loadError && !pane0.loading && pane0.verses.length > 0) {
+                preferences.update({ lastBook: pane0.book, lastChapter: pane0.chapter });
+            }
             await navHistory.load();
 
             // Restore the split layout from the previous session. A pane's
@@ -765,7 +804,7 @@
 </script>
 
 <svelte:head>
-    <title>{bookDisplayName(pane0.book)} {pane0.chapter} - Codex Scriptura</title>
+    <title>{titlePassage ? `${bookDisplayName(titlePassage.book)} ${titlePassage.chapter} - Codex Scriptura` : 'Reader - Codex Scriptura'}</title>
 </svelte:head>
 
 <svelte:window bind:innerWidth={windowWidth} />
@@ -794,9 +833,9 @@
                     expanded={pane0.bookSelectorOpen}
                     onclick={() => pane0.bookSelectorOpen = !pane0.bookSelectorOpen}
                     title="Go to a passage"
+                    aria-label="{bookDisplayName(pane0.book)} {pane0.chapter}"
                 >
-                    <span class="book-name">{bookDisplayName(pane0.book)}</span>
-                    <span class="chapter-badge">{pane0.chapter}</span>
+                    <PassageLabel book={pane0.book} chapter={pane0.chapter} />
                 </SelectTrigger>
             {/if}
         </div>
@@ -825,9 +864,6 @@
                     id="translation-picker"
                     aria-label="Translation"
                 />
-                {#if libraryNote}
-                    <span class="library-note" role="status">{libraryNote}</span>
-                {/if}
             {/if}
 
             <!-- Scratch pad toggle (issue #23) -->
@@ -878,6 +914,12 @@
             {/if}
         </div>
     </header>
+
+    <!-- A download's progress or failure gets a row of its own: in the bar's
+         row it pushed the controls past the window's edge (issue #545) -->
+    {#if extraPanes.length === 0 && libraryNote}
+        <p class="library-note" role="status">{libraryNote}</p>
+    {/if}
 
     <!-- Passage picker (solo; split panes carry their own) -->
     {#if extraPanes.length === 0}
@@ -1055,15 +1097,6 @@
     }
     .reader-nav-left { gap: var(--space-1); }
 
-    .chapter-badge {
-        background: var(--color-accent-subtle);
-        color: var(--color-accent);
-        padding: 0 var(--space-2);
-        border-radius: var(--radius-sm);
-        font-size: var(--font-size-xs);
-        font-weight: 700;
-    }
-
     /* ─── Chapter Navigation ────────────────────────── */
     .reader-nav-center {
         display: flex;
@@ -1122,10 +1155,15 @@
         line-height: 1.4;
     }
 
+    /* Under the bar, like the layout's seeding strip; the text wraps rather than clip */
     .library-note {
-        font-size: 0.72rem;
+        flex-shrink: 0;
+        margin: 0;
+        padding: var(--space-1) var(--space-4);
+        background: var(--color-bg-elevated);
+        border-bottom: 1px solid var(--color-border);
         color: var(--color-text-secondary);
-        white-space: nowrap;
+        font-size: var(--font-size-xs);
     }
 
     /* ─── Navigation Breadcrumb Strip ────────────────── */
@@ -1263,7 +1301,10 @@
         .reader-page {
             height: calc(100dvh - var(--mobile-nav-height));
         }
-        /* 48px bar, 44px targets, one full-width passage trigger (issue #253) */
+        /* 48px bar, 44px targets (issue #253). The passage trigger takes the
+           room the other controls leave, never less than a 44px target, so
+           the left group can never be narrower than its three buttons and
+           nothing can be laid over it (issue #545). */
         .reader-header {
             --header-height: 48px;
             height: 48px;
@@ -1272,12 +1313,16 @@
         }
         .reader-nav-left {
             flex: 1 1 auto;
-            min-width: 0;
+            min-width: calc(3 * 44px + 2 * var(--space-1));
         }
+        .reader-nav-right { gap: var(--space-1); }
         .reader-nav-left :global(.select-trigger) {
             flex: 1 1 auto;
-            min-width: 0;
+            min-width: 44px;
             height: 44px;
+            padding: 0 6px;
+            gap: var(--space-1);
+            overflow: hidden;
         }
         .reader-nav-center { display: none; }
         .nav-btn,
@@ -1290,11 +1335,6 @@
         /* Search lives in the tab bar and the scratch pad is desktop furniture */
         .search-affordance,
         #scratch-pad-toggle { display: none; }
-        .book-name {
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
         /* Icon-only search button: the palette's only touch entry point */
         .search-affordance-text,
         .search-affordance-kbd { display: none; }

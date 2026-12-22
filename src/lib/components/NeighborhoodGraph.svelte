@@ -3,9 +3,11 @@
     import Button from '$lib/components/ui/Button.svelte';
     import {
         layoutNeighborhood,
+        nodeShape,
+        nodeKind,
+        NODE_KINDS,
+        diamondPath,
         NEIGHBORHOOD_VIEW,
-        VERSE_OT_COLOR,
-        VERSE_NT_COLOR,
         PERSON_COLOR,
         PLACE_COLOR,
         EVENT_COLOR,
@@ -161,19 +163,23 @@
 
                 {#each layout.nodes as p (p.node.id)}
                     {@const dimmed = selectedId !== seed && selectedId !== p.node.id && !selectedNeighbors.has(p.node.id)}
-                    <circle
-                        class="node"
-                        cx={p.x} cy={p.y} r={p.r}
-                        fill={p.fill}
-                        opacity={dimmed ? 0.22 : 1}
-                        stroke={p.node.id === selectedId ? 'var(--color-text-primary)' : p.depth === 0 ? 'color-mix(in srgb, var(--color-text-primary) 55%, transparent)' : 'transparent'}
-                        stroke-width={p.node.id === selectedId ? 2.5 : p.depth === 0 ? 1.5 : 0}
-                        role="button"
-                        tabindex="0"
-                        aria-label="Inspect {p.node.label}"
-                        onclick={() => handleNodeClick(p)}
-                        onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleNodeClick(p); } }}
-                    />
+                    {@const nodeProps = {
+                        class: 'node',
+                        fill: p.fill,
+                        opacity: dimmed ? 0.22 : 1,
+                        stroke: p.node.id === selectedId ? 'var(--color-text-primary)' : p.depth === 0 ? 'color-mix(in srgb, var(--color-text-primary) 55%, transparent)' : 'transparent',
+                        'stroke-width': p.node.id === selectedId ? 2.5 : p.depth === 0 ? 1.5 : 0,
+                        role: 'button',
+                        tabindex: 0,
+                        'aria-label': `Inspect ${p.node.label}, ${nodeKind(p.node).label}`,
+                        onclick: () => handleNodeClick(p),
+                        onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleNodeClick(p); } },
+                    }}
+                    {#if nodeShape(p.node) === 'circle'}
+                        <circle cx={p.x} cy={p.y} r={p.r} {...nodeProps} />
+                    {:else}
+                        <path d={diamondPath(p.x, p.y, p.r)} stroke-linejoin="round" {...nodeProps} />
+                    {/if}
                     {#if p.showLabel}
                         <text
                             class="node-label"
@@ -189,11 +195,9 @@
         </svg>
 
         <div class="legend">
-            <span class="legend-item"><span class="dot" style="background:{VERSE_OT_COLOR}"></span>OT verse</span>
-            <span class="legend-item"><span class="dot" style="background:{VERSE_NT_COLOR}"></span>NT verse</span>
-            <span class="legend-item"><span class="dot" style="background:{PERSON_COLOR}"></span>Person</span>
-            <span class="legend-item"><span class="dot" style="background:{PLACE_COLOR}"></span>Place</span>
-            <span class="legend-item"><span class="dot" style="background:{EVENT_COLOR}"></span>Event</span>
+            {#each NODE_KINDS as kind (kind.id)}
+                <span class="legend-item"><span class="dot" class:diamond={kind.shape === 'diamond'} style="background:{kind.color}"></span>{kind.label}</span>
+            {/each}
             <span class="legend-note">· dashed = mentioned in</span>
         </div>
     </div>
@@ -202,7 +206,7 @@
 <aside class="side-panel">
     {#if selected}
         <div class="node-head">
-            <span class="node-dot" style="background:{selected.fill}"></span>
+            <span class="node-dot" class:diamond={nodeShape(selected.node) === 'diamond'} style="background:{selected.fill}"></span>
             <span class="node-name">{selected.node.label}</span>
         </div>
         <div class="node-sub">
@@ -382,9 +386,20 @@
         gap: 6px;
     }
     .legend .dot {
-        width: 9px;
-        height: 9px;
+        --dot: 9px;
+        width: var(--dot);
+        height: var(--dot);
         border-radius: 50%;
+    }
+    /* Matches the graph's DIAMOND_SCALE: the square turned 45deg spans 1.2 times
+       the round dot's --dot (side 1.2 / sqrt 2), and the margins keep its slot. */
+    .legend .dot.diamond,
+    .node-dot.diamond {
+        width: calc(var(--dot) * 0.8485);
+        height: calc(var(--dot) * 0.8485);
+        margin: 0 calc(var(--dot) * 0.0757);
+        border-radius: 1px;
+        transform: rotate(45deg);
     }
     .legend-note {
         color: var(--color-text-muted);
@@ -407,8 +422,9 @@
         margin-bottom: 4px;
     }
     .node-dot {
-        width: 12px;
-        height: 12px;
+        --dot: 12px;
+        width: var(--dot);
+        height: var(--dot);
         border-radius: 50%;
         flex: none;
     }

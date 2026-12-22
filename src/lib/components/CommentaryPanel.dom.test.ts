@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render } from '@testing-library/svelte';
+import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { commentaryBlockKeys, toCommentaryEntry, type DatasetManifest, type RawCommentaryEntry } from '@codex-scriptura/core';
 import { db, type getCommentaryForChapter as GetChapter } from '@codex-scriptura/db';
 import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
+import type { CommentaryPlace } from '$lib/commentary-reading';
 import CommentaryPanel from './CommentaryPanel.svelte';
 
 vi.mock('$lib/seed', () => ({ retryDataset: vi.fn() }));
@@ -36,8 +37,16 @@ const raw: RawCommentaryEntry[] = [
         excerpts: [{ key: commentaryBlockKeys(second)[1], leaf: 26, citation: 'unverified' }] },
 ];
 const receipt = (id: string) => db.datasets.put({ id, version: 'v1', contentHash: 'a'.repeat(64), installedAt: 1, recordCount: 2, resourceId: RESOURCE });
-const mount = (props: Record<string, unknown> = {}) => render(CommentaryPanel, { bookId: 'John', bookName: 'John', chapter: 1, ...props });
+const mount = (props: Record<string, unknown> = {}) => render(CommentaryPanel, { bookId: 'John', chapter: 1, ...props });
 const refs = (c: HTMLElement) => [...c.querySelectorAll('.entry')].map((e) => e.getAttribute('data-entry'));
+const rows = (c: HTMLElement) => [...c.querySelectorAll('.outline-row')].map((e) => e.getAttribute('data-entry'));
+const q = (c: HTMLElement, sel: string) => c.querySelector<HTMLElement>(sel)!;
+const barText = (c: HTMLElement) => q(c, '.passage-ref').textContent!.replace(/\s+/g, ' ').trim();
+const openOutline = async (c: HTMLElement) => {
+    if (q(c, '.passage-ref').getAttribute('aria-expanded') !== 'true') await fireEvent.click(q(c, '.passage-ref'));
+    await vi.waitFor(() => expect(c.querySelector('.passage-outline')).not.toBeNull());
+};
+const addEntry = (id: string, startRef: string, endRef: string, content: string) => db.commentaryEntries.put(toCommentaryEntry({ id, startRef, endRef, content }, RESOURCE));
 
 beforeEach(async () => {
     manifest = asManifest([[DATASET, RESOURCE, 'Catena Aurea']]);
@@ -50,19 +59,32 @@ beforeEach(async () => {
 });
 afterEach(() => { cleanup(); chapterQuery = null; });
 
-describe('CommentaryPanel (issue #366)', () => {
-    it('shows the chapter\'s entries of the installed commentary, with its author, source and licence', async () => {
+describe('CommentaryPanel (issues #366, #537)', () => {
+    it('shows one passage under a passage bar, and the outline holds every passage with the work\'s author, source and licence', async () => {
         await receipt(DATASET);
         const { container } = mount();
-        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1', 'catena-john-1-4']));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        // Only the passage being read is in the DOM: its lemma, then its excerpts
+        expect(container.querySelectorAll('.commentary')).toHaveLength(1);
+        expect(container.textContent).not.toContain('Life here is not the life common to all.');
+        expect(barText(container)).toBe('John 1:1-2 1/2, passage 1 of 2');
+        expect(q(container, '.ref-place').getAttribute('aria-hidden')).toBe('true');
+        expect(q(container, '.passage-ref').hasAttribute('aria-controls')).toBe(false);
+        expect(q(container, 'nav.passage-bar').getAttribute('aria-label')).toBe('Commentary passage');
+        expect(q(container, '.lemma-text').tagName).toBe('BLOCKQUOTE');
+        expect(q(container, '.lemma-text').textContent).toBe('In the beginning was the Word.');
+        expect(container.querySelector('.entry .commentary blockquote')).toBeNull();
+        expect(container.querySelector('.entry strong')?.textContent).toBe('Chrysostom.');
+        await openOutline(container);
+        expect(refs(container)).toEqual([]);
+        expect(q(container, '.passage-ref').getAttribute('aria-controls')).toBe(q(container, '.passage-outline').id);
+        expect(rows(container)).toEqual(['catena-john-1-1', 'catena-john-1-4']);
         expect(container.querySelector('.resource h3')?.textContent).toBe('Catena Aurea');
-        const head = container.querySelector('.resource')!.textContent!;
-        expect(head).toContain('Thomas Aquinas');
-        expect(head).toContain('Public domain');
         expect([...container.querySelectorAll('.resource .byline')].map((p) => p.textContent!.trim())).toEqual(['Thomas Aquinas, J. H. Parker, Oxford, 1841', 'Public domain · source: Catena Aurea, Oxford 1841']);
         expect(container.querySelector('.resource a')?.getAttribute('href')).toBe('https://archive.org/details/catenaaureacomme04thomuoft');
-        expect([...container.querySelectorAll('.entry-ref span')].map((s) => s.textContent)).toEqual(['John 1:1-2', 'John 1:4']);
-        expect(container.querySelector('.entry strong')?.textContent).toBe('Chrysostom.');
+        expect([...container.querySelectorAll('.row-ref')].map((s) => s.textContent)).toEqual(['John 1:1-2', 'John 1:4']);
+        expect([...container.querySelectorAll('.row-count')].map((s) => s.textContent)).toEqual(['2 excerpts', '1 excerpt']);
+        expect([...container.querySelectorAll('.row-lemma')].map((s) => s.textContent)).toEqual(['In the beginning was the Word.', 'In him was life.']);
     });
 
     it('with no manifest to fetch, lists the commentaries installed on the device', async () => {
@@ -70,7 +92,8 @@ describe('CommentaryPanel (issue #366)', () => {
         await db.resources.put(resource(RESOURCE, 'Catena Aurea') as never);
         await receipt(DATASET);
         const { container } = mount();
-        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1', 'catena-john-1-4']));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        await openOutline(container);
         expect(container.querySelector('.resource h3')?.textContent).toBe('Catena Aurea');
         expect(container.textContent).not.toContain('carries no commentary');
     });
@@ -85,36 +108,539 @@ describe('CommentaryPanel (issue #366)', () => {
     it('says once that citations are OCR readings unless marked, and marks each one', async () => {
         await receipt(DATASET);
         const { container } = mount();
-        await vi.waitFor(() => expect(refs(container)).toHaveLength(2));
+        await vi.waitFor(() => expect(refs(container)).toHaveLength(1));
+        expect([...container.querySelectorAll('.excerpt-meta')].map((m) => m.getAttribute('data-citation'))).toEqual(['checked', 'none']);
+        expect([...container.querySelectorAll('.page-link')].map((a) => a.getAttribute('href'))).toEqual([14, 15].map((n) => `https://archive.org/details/catenaaureacomme04thomuoft/page/n${n}`));
+        // The passage's own link, at its foot, opens the first scanned page of the passage
+        expect(container.querySelector('.passage-foot .scan-link')?.getAttribute('href')).toBe('https://archive.org/details/catenaaureacomme04thomuoft/page/n14');
+        expect(container.querySelector('.passage-foot .scan-link')?.textContent).toBe('p. 5');
+        await fireEvent.click(q(container, '.passage-next'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        expect([...container.querySelectorAll('.excerpt-meta')].map((m) => m.getAttribute('data-citation'))).toEqual(['unverified']);
+        expect([...container.querySelectorAll('.page-link')].map((a) => a.getAttribute('href'))).toEqual(['https://archive.org/details/catenaaureacomme04thomuoft/page/n26']);
+        expect(container.querySelector('.passage-foot .scan-link')?.textContent).toBe('Scan');
+        await openOutline(container);
         expect(container.querySelectorAll('.provenance-note')).toHaveLength(1);
         expect(container.querySelector('.provenance-note')!.textContent).toContain('unless it is marked as checked against the page');
-        expect([...container.querySelectorAll('.excerpt-meta')].map((m) => m.getAttribute('data-citation'))).toEqual(['checked', 'none', 'unverified']);
-        expect([...container.querySelectorAll('.page-link')].map((a) => a.getAttribute('href'))).toEqual([14, 15, 26].map((n) => `https://archive.org/details/catenaaureacomme04thomuoft/page/n${n}`));
-        // The entry's own link opens the first scanned page of the passage
-        expect(container.querySelector('.entry-ref a')?.getAttribute('href')).toBe('https://archive.org/details/catenaaureacomme04thomuoft/page/n14');
     });
 
-    it('narrows to the entries that cover the selected verses, and follows the chapter without a reload', async () => {
+    it('steps with previous and next, which stay focusable and do nothing at either end', async () => {
+        await receipt(DATASET);
+        const { container } = mount();
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        const prev = q(container, '.passage-prev'), next = q(container, '.passage-next');
+        expect(prev.getAttribute('aria-disabled')).toBe('true');
+        expect(prev.hasAttribute('disabled')).toBe(false);
+        expect(next.getAttribute('aria-disabled')).toBeNull();
+        await fireEvent.click(prev);
+        expect(refs(container)).toEqual(['catena-john-1-1']);
+        expect(container.querySelector('.passage-foot')!.textContent).toContain('Next: John 1:4');
+        await fireEvent.click(next);
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        expect(barText(container)).toBe('John 1:4 2/2, passage 2 of 2');
+        expect(next.getAttribute('aria-disabled')).toBe('true');
+        expect(container.querySelector('.passage-foot')!.textContent).not.toContain('Next:');
+        expect(container.querySelector('[aria-live="polite"]')!.textContent).toBe('John 1:4, passage 2 of 2');
+        await fireEvent.click(next);
+        expect(refs(container)).toEqual(['catena-john-1-4']);
+        await fireEvent.click(prev);
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+    });
+
+    it('marks the passage being read and the passages selected in the Bible in the outline, and a row goes there', async () => {
+        await receipt(DATASET);
+        const { container } = mount({ selectedVerses: [4] });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        await fireEvent.click(q(container, '.passage-prev'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        expect(container.querySelector('.passage-foot')!.textContent).toContain('Selected: John 1:4');
+        // A link at the foot moves the panel and leaves focus on the reference
+        const selectedLink = [...container.querySelectorAll<HTMLElement>('.passage-foot .foot-link')].find((b) => b.textContent!.startsWith('Selected:'))!;
+        selectedLink.focus();
+        await fireEvent.click(selectedLink);
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.passage-ref')));
+        await fireEvent.click(q(container, '.passage-prev'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        const nextLink = [...container.querySelectorAll<HTMLElement>('.passage-foot .foot-link')].find((b) => b.textContent!.startsWith('Next:'))!;
+        nextLink.focus();
+        await fireEvent.click(nextLink);
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.passage-ref')));
+        await fireEvent.click(q(container, '.passage-prev'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        await openOutline(container);
+        const current = [...container.querySelectorAll('.outline-row')].map((r) => [r.getAttribute('data-entry'), r.getAttribute('aria-current'), r.querySelector('.row-mark')?.textContent ?? null, r.querySelector('.visually-hidden')?.textContent ?? null]);
+        expect(current).toEqual([['catena-john-1-1', 'true', null, null], ['catena-john-1-4', null, 'selected', ', selected in the Bible']]);
+        const tag = q(container, '.row-mark');
+        expect([tag.getAttribute('aria-hidden'), tag.getAttribute('title')]).toEqual(['true', 'Covers a verse selected in the Bible text']);
+        expect(container.querySelector('.outline-list')?.tagName).toBe('OL');
+        await fireEvent.click(q(container, '.outline-row[data-entry="catena-john-1-4"]'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        expect(q(container, '.passage-ref').getAttribute('aria-expanded')).toBe('false');
+        await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.passage-ref')));
+    });
+
+    it('follows a new verse, keeps its passage when the selection is cleared or narrowed, and says when no passage covers a verse', async () => {
         await receipt(DATASET);
         const { container, rerender } = mount({ selectedVerses: [2] });
         await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
-        await rerender({ selectedVerses: [4, 9] });
+        expect(q(container, '.follow-toggle').getAttribute('aria-pressed')).toBe('true');
+        await rerender({ selectedVerses: [2, 4] });
         await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
-        await rerender({ selectedVerses: [9] });
-        await vi.waitFor(() => expect(container.textContent).toContain('Nothing in this commentary covers the selected verses of John 1.'));
+        // Clear: nothing changes
+        await rerender({ selectedVerses: [] });
+        await new Promise((r) => setTimeout(r, 20));
+        expect(refs(container)).toEqual(['catena-john-1-4']);
+        await rerender({ selectedVerses: [3] });
+        await vi.waitFor(() => expect(q(container, '.reader-line').textContent).toBe('Nothing in this commentary covers verse 3.'));
+        expect(refs(container)).toEqual(['catena-john-1-4']);
         await rerender({ selectedVerses: [], chapter: 2 });
         await vi.waitFor(() => expect(container.textContent).toContain('This commentary has nothing on John 2.'));
         expect(refs(container)).toEqual([]);
+        expect(container.querySelector('.reader-line')).toBeNull();
         await rerender({ chapter: 1 });
-        await vi.waitFor(() => expect(refs(container)).toHaveLength(2));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+    });
+
+    describe('the notice for a verse no passage covers lasts until the reader\'s next change', () => {
+        const noticeText = (c: HTMLElement) => c.querySelector('.reader-line')?.textContent ?? null;
+        // John 1 here has 1:1-2 and 1:4, so verses 3 and 5 are covered by nothing
+        async function withNotice(props: Record<string, unknown> = {}) {
+            await receipt(DATASET);
+            const view = mount({ selectedVerses: [1], ...props });
+            await vi.waitFor(() => expect(refs(view.container)).toEqual(['catena-john-1-1']));
+            await view.rerender({ selectedVerses: [1, 3] });
+            await vi.waitFor(() => expect(noticeText(view.container)).toBe('Nothing in this commentary covers verse 3.'));
+            return view;
+        }
+        const settle = () => new Promise((r) => setTimeout(r, 30));
+
+        it('goes when the selection is emptied, or the verse deselected', async () => {
+            const a = await withNotice();
+            await a.rerender({ selectedVerses: [] });
+            await settle();
+            expect(noticeText(a.container)).toBeNull();
+            expect(refs(a.container)).toEqual(['catena-john-1-1']);
+            cleanup();
+            const b = await withNotice();
+            await b.rerender({ selectedVerses: [1] });
+            await settle();
+            expect(noticeText(b.container)).toBeNull();
+        });
+
+        it('goes when a covered verse of the passage being read is added, and the passage stays', async () => {
+            const { container, rerender } = await withNotice();
+            await rerender({ selectedVerses: [1, 2, 3] });
+            await settle();
+            expect(noticeText(container)).toBeNull();
+            expect(refs(container)).toEqual(['catena-john-1-1']);
+        });
+
+        it('goes with Follow off and does not come back with Follow on', async () => {
+            const { container } = await withNotice();
+            await fireEvent.click(q(container, '.follow-toggle'));
+            expect(noticeText(container)).toBeNull();
+            await fireEvent.click(q(container, '.follow-toggle'));
+            await settle();
+            expect(noticeText(container)).toBeNull();
+        });
+
+        it('names another uncovered verse when one is added, and goes when the panel moves', async () => {
+            const { container, rerender } = await withNotice();
+            await rerender({ selectedVerses: [1, 3, 5] });
+            await vi.waitFor(() => expect(noticeText(container)).toBe('Nothing in this commentary covers verse 5.'));
+            await rerender({ selectedVerses: [1, 3, 4, 5] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            expect(noticeText(container)).toBeNull();
+        });
+
+        it('goes when a double-click puts the selection back', async () => {
+            const { container, rerender } = await withNotice();
+            await rerender({ selectedVerses: [1], selectionReverts: 1 });
+            await settle();
+            expect(noticeText(container)).toBeNull();
+            expect(refs(container)).toEqual(['catena-john-1-1']);
+        });
+    });
+
+    it('with Follow off stays put, names the selected passage, and goes there on request or when Follow is turned on', async () => {
+        await receipt(DATASET);
+        const { container, rerender } = mount();
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        const follow = q(container, '.follow-toggle');
+        expect([follow.textContent, follow.getAttribute('aria-label'), follow.querySelector('svg')]).toEqual(['Follow', "Follow the reader's selection", null]);
+        await fireEvent.click(follow);
+        expect(follow.getAttribute('aria-pressed')).toBe('false');
+        expect(follow.textContent).toBe('Follow');
+        await rerender({ selectedVerses: [4] });
+        await vi.waitFor(() => expect(q(container, '.reader-line').textContent!.replace(/\s+/g, ' ').trim()).toBe('Selected: John 1:4. Go there'));
+        expect(refs(container)).toEqual(['catena-john-1-1']);
+        q(container, '.go-there').focus();
+        await fireEvent.click(q(container, '.go-there'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        expect(q(container, '.follow-toggle').getAttribute('aria-pressed')).toBe('false');
+        expect(container.querySelector('.reader-line')).toBeNull();
+        // The button went with its line; focus is on the reference, not lost to the page
+        await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.passage-ref')));
+        // Another chapter: the panel stays and says where the reader is
+        await rerender({ selectedVerses: [], chapter: 2 });
+        await vi.waitFor(() => expect(q(container, '.reader-line').textContent!.replace(/\s+/g, ' ').trim()).toBe('Reader is at John 2. Go there'));
+        expect(refs(container)).toEqual(['catena-john-1-4']);
+        await rerender({ selectedVerses: [2], chapter: 1 });
+        await vi.waitFor(() => expect(q(container, '.reader-line').textContent).toContain('Selected: John 1:1-2.'));
+        await fireEvent.click(q(container, '.follow-toggle'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        expect(q(container, '.follow-toggle').getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('with a selection whose lowest verse nothing covers, goes where the line says, and follows the covered verse', async () => {
+        // John 1 here has 1:1-2 and 1:4, so verse 3 is covered by nothing
+        await receipt(DATASET);
+        const { container, rerender } = mount();
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        await fireEvent.click(q(container, '.follow-toggle'));
+        await rerender({ selectedVerses: [3, 4] });
+        await vi.waitFor(() => expect(q(container, '.reader-line').textContent!.replace(/\s+/g, ' ').trim()).toBe('Selected: John 1:4. Go there'));
+        await fireEvent.click(q(container, '.go-there'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        expect(container.querySelector('.reader-line')).toBeNull();
+        expect(q(container, '.follow-toggle').getAttribute('aria-pressed')).toBe('false');
+        // Following: verses 3 and 4 added at once go to 1:4, with no notice about verse 3
+        await rerender({ selectedVerses: [1] });
+        await fireEvent.click(q(container, '.passage-prev'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        await fireEvent.click(q(container, '.follow-toggle'));
+        await rerender({ selectedVerses: [1, 3, 4] });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        expect(container.querySelector('.reader-line')).toBeNull();
+    });
+
+    it('drives a passage over a chapter end the same from both chapters (the shape #541 proposes)', async () => {
+        await db.commentaryEntries.clear();
+        await addEntry('fx-matt-15-32-38', 'Matt.15.32', 'Matt.15.38', '> I have compassion on the multitude.\n\n**Fixture Father.** On the loaves.');
+        await addEntry('fx-matt-15-39-16-4', 'Matt.15.39', 'Matt.16.4', '> And he sent away the multitude.\n\n**Fixture Father.** On Magdala.\n\n**Second Father.** On the sign.');
+        await addEntry('fx-matt-16-5-12', 'Matt.16.5', 'Matt.16.12', '> Beware of the leaven.\n\n**Fixture Father.** On the leaven.');
+        await receipt(DATASET);
+        const OVER = 'fx-matt-15-39-16-4';
+        const { container, rerender } = mount({ bookId: 'Matt', chapter: 15 });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['fx-matt-15-32-38']));
+        await fireEvent.click(q(container, '.passage-next'));
+        await vi.waitFor(() => expect(refs(container)).toEqual([OVER]));
+        expect(barText(container)).toBe('Matthew 15:39-16:4 2/2, passage 2 of 2');
+        expect(q(container, '.passage-next').getAttribute('aria-disabled')).toBe('true');
+        await openOutline(container);
+        expect(rows(container)).toEqual(['fx-matt-15-32-38', OVER]);
+        await fireEvent.click(q(container, '.outline-row[data-entry="fx-matt-15-32-38"]'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['fx-matt-15-32-38']));
+        // Following: verse 39 goes to it; then the reader's next chapter starts on it, once
+        await rerender({ selectedVerses: [39] });
+        await vi.waitFor(() => expect(refs(container)).toEqual([OVER]));
+        await rerender({ chapter: 16, selectedVerses: [] });
+        await vi.waitFor(() => expect(barText(container)).toBe('Matthew 15:39-16:4 1/2, passage 1 of 2'));
+        expect(container.querySelectorAll('.entry .commentary > p')).toHaveLength(2);
+        await rerender({ selectedVerses: [2] });
+        await new Promise((r) => setTimeout(r, 20));
+        expect(refs(container)).toEqual([OVER]);
+        await openOutline(container);
+        expect(rows(container)).toEqual([OVER, 'fx-matt-16-5-12']);
+        expect(container.querySelector(`.outline-row[data-entry="${OVER}"] .row-mark`)).not.toBeNull();
+        await fireEvent.click(q(container, '.passage-ref'));
+        await rerender({ selectedVerses: [2, 6] });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['fx-matt-16-5-12']));
+        await fireEvent.click(q(container, '.passage-prev'));
+        await vi.waitFor(() => expect(refs(container)).toEqual([OVER]));
+        // Not following: from chapter 16, a reader back in 15 at verse 39 is gone to and lands on the same entry
+        await fireEvent.click(q(container, '.follow-toggle'));
+        await rerender({ chapter: 15, selectedVerses: [33, 39] });
+        await vi.waitFor(() => expect(q(container, '.reader-line').textContent!.replace(/\s+/g, ' ').trim()).toBe('Reader is at Matthew 15. Go there'));
+        await fireEvent.click(q(container, '.go-there'));
+        await vi.waitFor(() => expect(barText(container)).toBe('Matthew 15:32-38 1/2, passage 1 of 2'));
+        await rerender({ selectedVerses: [39] });
+        await vi.waitFor(() => expect(q(container, '.reader-line').textContent!.replace(/\s+/g, ' ').trim()).toBe('Selected: Matthew 15:39-16:4. Go there'));
+        await fireEvent.click(q(container, '.go-there'));
+        await vi.waitFor(() => expect(refs(container)).toEqual([OVER]));
+        expect(q(container, '.follow-toggle').getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('keeps its place in what it saves, and comes back to it from there', async () => {
+        await receipt(DATASET);
+        const onSave = vi.fn<(p: CommentaryPlace) => void>();
+        const first = mount({ onSave });
+        await vi.waitFor(() => expect(refs(first.container)).toEqual(['catena-john-1-1']));
+        await fireEvent.click(q(first.container, '.passage-next'));
+        await fireEvent.click(q(first.container, '.follow-toggle'));
+        await vi.waitFor(() => expect(onSave.mock.lastCall?.[0]).toMatchObject({ passageId: 'catena-john-1-4', following: false, book: 'John', chapter: 1 }));
+        // Saved only when something changed
+        const calls = onSave.mock.calls.length;
+        await first.rerender({ selectedVerses: [] });
+        expect(onSave.mock.calls.length).toBe(calls);
+        first.unmount();
+        const saved = onSave.mock.lastCall![0];
+        onSave.mockClear();
+        // Meanwhile the reader moved on: not following, so the panel is where it was
+        const { container } = mount({ saved, onSave, selectedVerses: [2] });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        expect(q(container, '.follow-toggle').getAttribute('aria-pressed')).toBe('false');
+        await new Promise((r) => setTimeout(r, 20));
+        expect(onSave).not.toHaveBeenCalled();
+    });
+
+    it('answers once, on its return, a selection made while it was not mounted', async () => {
+        await receipt(DATASET);
+        const onSave = vi.fn<(p: CommentaryPlace) => void>();
+        const first = mount({ onSave, selectedVerses: [2] });
+        await vi.waitFor(() => expect(onSave.mock.lastCall?.[0]).toMatchObject({ passageId: 'catena-john-1-1', answered: { verses: [2] } }));
+        first.unmount();
+        const { container } = mount({ saved: onSave.mock.lastCall![0], onSave, selectedVerses: [2, 4] });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+    });
+
+    it('ignores the reader while its move is in flight', async () => {
+        await receipt(DATASET);
+        const { container, rerender } = mount();
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        await rerender({ readerSettled: false, chapter: 2, selectedVerses: [] });
+        await new Promise((r) => setTimeout(r, 30));
+        expect(refs(container)).toEqual(['catena-john-1-1']);
+        expect(barText(container)).toBe('John 1:1-2 1/2, passage 1 of 2');
+        // The move failed and rolled back: the panel never left
+        await rerender({ readerSettled: true, chapter: 1 });
+        await new Promise((r) => setTimeout(r, 30));
+        expect(refs(container)).toEqual(['catena-john-1-1']);
+        await rerender({ readerSettled: false, selectedVerses: [4] });
+        await new Promise((r) => setTimeout(r, 30));
+        expect(refs(container)).toEqual(['catena-john-1-1']);
+        await rerender({ readerSettled: true });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+    });
+
+    it('says when a passage has no commentary under it, after its lemma', async () => {
+        await addEntry('catena-john-1-5', 'John.1.5', 'John.1.5', '> And the light shineth in darkness.');
+        await receipt(DATASET);
+        const { container } = mount({ selectedVerses: [5] });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-5']));
+        expect(q(container, '.lemma-text').textContent).toBe('And the light shineth in darkness.');
+        expect(q(container, '.no-excerpts').textContent).toBe('No commentary is recorded under this passage.');
+        expect(container.querySelector('.entry .commentary')).toBeNull();
+    });
+
+    it('shows an entry with no lemma from its first block', async () => {
+        await addEntry('fx-john-1-6', 'John.1.6', 'John.1.6', '**Fixture Father.** On the witness.');
+        await receipt(DATASET);
+        const { container } = mount({ selectedVerses: [6] });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['fx-john-1-6']));
+        expect(container.querySelector('.lemma')).toBeNull();
+        expect(q(container, '.entry .commentary > p').textContent).toBe('Fixture Father. On the witness.');
+    });
+
+    describe('About this text names the volume the passage being read came from', () => {
+        const vol = (sourceId: string, name: string, item: string) => ({ sourceId, name, url: `https://archive.org/details/${item}`, license: 'public-domain' });
+        const volumes = [
+            // A url that is a prefix of another item's name must not match it
+            vol('decoy', 'Decoy volume', 'catenaaureacomme0'),
+            vol('matt', 'Volume on St. Matthew', 'catenaaureacomme00thomuoft'),
+            vol('john', 'Volume on St. John', 'catenaaureacomme04thomuoft'),
+        ];
+        const sourceLine = (c: HTMLElement) => [...c.querySelectorAll('.resource .byline')][1].textContent!.replace(/\s+/g, ' ').trim();
+        const links = (c: HTMLElement) => [...c.querySelectorAll('.resource .byline a')].map((a) => a.getAttribute('href'));
+        beforeEach(() => {
+            manifest = asManifest([[DATASET, RESOURCE, 'Catena Aurea']]);
+            (manifest.resources[0] as { provenance: unknown }).provenance = volumes;
+        });
+
+        it('shows the one volume whose page the passage links to', async () => {
+            await receipt(DATASET);
+            const { container } = mount();
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            await openOutline(container);
+            expect(sourceLine(container)).toBe('Public domain · source: Volume on St. John');
+            expect(links(container)).toEqual(['https://archive.org/details/catenaaureacomme04thomuoft']);
+        });
+
+        it('lists every volume when the chapter has no passage, or the passage has no source', async () => {
+            await receipt(DATASET);
+            const { container, rerender } = mount({ chapter: 2 });
+            await vi.waitFor(() => expect(container.textContent).toContain('This commentary has nothing on John 2.'));
+            expect(sourceLine(container)).toBe('Public domain · sources: Decoy volume, Volume on St. Matthew, Volume on St. John');
+            expect(links(container)).toHaveLength(3);
+            await addEntry('fx-john-3-1', 'John.3.1', 'John.3.1', '> There was a man.\n\n**Fixture Father.** No source here.');
+            await rerender({ chapter: 3 });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['fx-john-3-1']));
+            await openOutline(container);
+            expect(sourceLine(container)).toBe('Public domain · sources: Decoy volume, Volume on St. Matthew, Volume on St. John');
+        });
+    });
+
+    it('tells apart two passages that hold the same range, on the bar, in the outline and at the foot', async () => {
+        await addEntry('catena-john-1-4_2', 'John.1.4', 'John.1.4', '> In him was life.\n\n**Fixture Father.** The second block on this verse.');
+        await receipt(DATASET);
+        const { container, rerender } = mount();
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        expect(container.querySelector('.passage-foot')!.textContent).toContain('Next: John 1:4 (1 of 2)');
+        await fireEvent.click(q(container, '.passage-next'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        expect(barText(container)).toBe('John 1:4 (1 of 2) 2/3, passage 2 of 3');
+        expect(q(container, '.entry').getAttribute('aria-label')).toBe('John 1:4 (1 of 2)');
+        expect(container.querySelector('.passage-foot')!.textContent).toContain('Next: John 1:4 (2 of 2)');
+        await rerender({ selectedVerses: [4] });
+        await new Promise((r) => setTimeout(r, 20));
+        expect(container.querySelector('.passage-foot')!.textContent).toContain('Also selected: John 1:4 (2 of 2)');
+        await openOutline(container);
+        expect([...container.querySelectorAll('.row-ref')].map((s) => s.textContent)).toEqual(['John 1:1-2', 'John 1:4 (1 of 2)', 'John 1:4 (2 of 2)']);
+        await fireEvent.click(q(container, '.outline-row[data-entry="catena-john-1-4_2"]'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4_2']));
+        expect(barText(container)).toBe('John 1:4 (2 of 2) 3/3, passage 3 of 3');
+        expect(q(container, '.passage-scroll').parentElement!.querySelector('[aria-live]')!.textContent).toBe('John 1:4 (2 of 2), passage 3 of 3');
+    });
+
+    it('lists a passage over a chapter end under both chapters', async () => {
+        await addEntry('fx-john-1-51-2-2', 'John.1.51', 'John.2.2', '> Hereafter ye shall see heaven open.\n\n**Fixture Father.** Over the end of the chapter.');
+        await receipt(DATASET);
+        const { container, rerender } = mount();
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        await openOutline(container);
+        expect(rows(container)).toEqual(['catena-john-1-1', 'catena-john-1-4', 'fx-john-1-51-2-2']);
+        expect(container.querySelector('.outline-row[data-entry="fx-john-1-51-2-2"] .row-ref')?.textContent).toBe('John 1:51-2:2');
+        await rerender({ chapter: 2, selectedVerses: [1] });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['fx-john-1-51-2-2']));
+        expect(barText(container)).toBe('John 1:51-2:2 1/1, passage 1 of 1');
+    });
+
+    it('counts only paragraphs as excerpts, not a heading or a second quote', async () => {
+        await addEntry('fx-john-1-7', 'John.1.7', 'John.1.7', '> The same came for a witness.\n\n## Verse 7\n\n**Gloss.** One.\n\n> A second quote.\n\n**Bede.** Two.');
+        await addEntry('fx-john-1-8', 'John.1.8', 'John.1.8', '> He was not that Light.\n\n## Verse 8\n\n> Only quoted.');
+        await receipt(DATASET);
+        const { container } = mount({ selectedVerses: [8] });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['fx-john-1-8']));
+        // A heading and a quote with no paragraph is no commentary
+        expect(q(container, '.no-excerpts').textContent).toBe('No commentary is recorded under this passage.');
+        await openOutline(container);
+        const count = (id: string) => q(container, `.outline-row[data-entry="${id}"] .row-count`).textContent;
+        expect(count('fx-john-1-7')).toBe('2 excerpts');
+        expect(count('fx-john-1-8')).toBe('0 excerpts');
+    });
+
+    it('cuts the lemma in an outline row on a word, so a row never carries a whole long lemma', async () => {
+        const long = `${'And he went into all the country about Jordan, preaching the baptism of repentance '.repeat(6)}for the remission of sins.`;
+        await addEntry('fx-john-1-9', 'John.1.9', 'John.1.9', `> ${long}\n\n**Gloss.** One.`);
+        await receipt(DATASET);
+        const { container } = mount();
+        await vi.waitFor(() => expect(refs(container)).toHaveLength(1));
+        await openOutline(container);
+        const row = q(container, '.outline-row[data-entry="fx-john-1-9"] .row-lemma').textContent!;
+        expect(row.endsWith('…')).toBe(true);
+        expect(row.length).toBeLessThanOrEqual(111);
+        expect(long.startsWith(row.slice(0, -1))).toBe(true);
+        expect(q(container, '.outline-row[data-entry="catena-john-1-1"] .row-lemma').textContent).toBe('In the beginning was the Word.');
+    });
+
+    describe('a lemma longer than two lines', () => {
+        // jsdom lays nothing out: a lemma of more than 40 characters stands in for one that overflows two lines
+        const full = (el: HTMLElement) => (el.classList.contains('lemma-text') ? ((el.textContent ?? '').length > 40 ? 120 : 40) : 0);
+        beforeEach(() => {
+            vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) { return full(this); });
+            vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.closest('.lemma.open') ? full(this) : Math.min(full(this), 40); });
+        });
+        afterEach(() => vi.restoreAllMocks());
+
+        it('has a toggle with a short name, laid over the text, and "Show less" when open; a short one has none', async () => {
+            await addEntry('fx-john-1-10', 'John.1.10', 'John.1.10', '> He was in the world, and the world was made by him, and the world knew him not.\n\n**Gloss.** One.');
+            await receipt(DATASET);
+            const { container } = mount();
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            expect(container.querySelector('.lemma button')).toBeNull();
+            await openOutline(container);
+            await fireEvent.click(q(container, '.outline-row[data-entry="fx-john-1-10"]'));
+            await vi.waitFor(() => expect(container.querySelector('.lemma-more')).not.toBeNull());
+            const more = q(container, '.lemma-more');
+            expect(more.getAttribute('aria-label')).toBe('Show all of the passage text');
+            expect(more.textContent).toBe('');
+            expect(more.getAttribute('aria-expanded')).toBe('false');
+            expect(more.getAttribute('aria-controls')).toBe(q(container, '.lemma-text').id);
+            more.focus();
+            await fireEvent.click(more);
+            await vi.waitFor(() => expect(container.querySelector('.lemma-less')).not.toBeNull());
+            expect(container.querySelector('.lemma-more')).toBeNull();
+            await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.lemma-less')));
+            expect(q(container, '.lemma-less').getAttribute('aria-expanded')).toBe('true');
+            expect(q(container, '.lemma').classList.contains('open')).toBe(true);
+            await fireEvent.click(q(container, '.lemma-less'));
+            await vi.waitFor(() => expect(container.querySelector('.lemma-more')).not.toBeNull());
+            expect(q(container, '.lemma').classList.contains('open')).toBe(false);
+            await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.lemma-more')));
+        });
+    });
+
+    describe('the second click of a double-click puts the selection back, and the panel with it', () => {
+        const top = { block: 2, offset: 15 };
+        const savedAt = (passageId: string, verses: number[]): CommentaryPlace => ({ resourceId: null, following: true, book: 'John', chapter: 1, passageId, answered: { book: 'John', chapter: 1, verses }, outline: false, top });
+
+        it('undoes a followed move, top included', async () => {
+            await receipt(DATASET);
+            const onSave = vi.fn<(p: CommentaryPlace) => void>();
+            const { container, rerender } = mount({ saved: savedAt('catena-john-1-4', []), onSave });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            await rerender({ selectedVerses: [1] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            await rerender({ selectedVerses: [], selectionReverts: 1 });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            await vi.waitFor(() => expect(onSave.mock.lastCall?.[0]).toMatchObject({ passageId: 'catena-john-1-4', top, answered: { verses: [] } }));
+        });
+
+        it('undoes a change that did not move the panel, so the verse selected again does not move it', async () => {
+            await receipt(DATASET);
+            const { container, rerender } = mount({ saved: savedAt('catena-john-1-1', [4]), selectedVerses: [4] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            await rerender({ selectedVerses: [] });
+            await new Promise((r) => setTimeout(r, 20));
+            expect(refs(container)).toEqual(['catena-john-1-1']);
+            await rerender({ selectedVerses: [4], selectionReverts: 1 });
+            await new Promise((r) => setTimeout(r, 30));
+            expect(refs(container)).toEqual(['catena-john-1-1']);
+        });
+
+        it('takes nothing back without a new count: Clear straight after a move keeps the passage, and a verse selected again is followed', async () => {
+            await receipt(DATASET);
+            const { container, rerender } = mount({ saved: savedAt('catena-john-1-4', []), selectionReverts: 3 });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            await rerender({ selectedVerses: [1] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            await rerender({ selectedVerses: [] });
+            await new Promise((r) => setTimeout(r, 30));
+            expect(refs(container)).toEqual(['catena-john-1-1']);
+            await rerender({ selectedVerses: [4] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        });
+
+        it('answers as usual when the count comes with other verses, or something else came between', async () => {
+            await receipt(DATASET);
+            const { container, rerender } = mount({ saved: savedAt('catena-john-1-4', []) });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            await rerender({ selectedVerses: [1] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            // Two clicks in two verses are no revert
+            await rerender({ selectedVerses: [1, 4], selectionReverts: 1 });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            await rerender({ selectedVerses: [] });
+            await rerender({ selectedVerses: [1] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            await fireEvent.click(q(container, '.passage-next'));
+            await fireEvent.click(q(container, '.passage-prev'));
+            await rerender({ selectedVerses: [], selectionReverts: 2 });
+            await new Promise((r) => setTimeout(r, 30));
+            expect(refs(container)).toEqual(['catena-john-1-1']);
+        });
     });
 
     it('reads nothing until the dataset receipt is present, even with rows in the table', async () => {
         const { container } = mount();
-        await vi.waitFor(() => expect(container.querySelector('.resource h3')).not.toBeNull());
+        await vi.waitFor(() => expect(container.querySelector('.passage-bar')).not.toBeNull());
+        await new Promise((r) => setTimeout(r, 30));
         expect(refs(container)).toEqual([]);
+        expect(container.querySelector('.passage-outline')).toBeNull();
         await receipt(DATASET);
-        await vi.waitFor(() => expect(refs(container)).toHaveLength(2));
+        await vi.waitFor(() => expect(refs(container)).toHaveLength(1));
     });
 
     it('offers a choice when more than one commentary is in the catalogue, and keeps their entries apart', async () => {
@@ -122,31 +648,49 @@ describe('CommentaryPanel (issue #366)', () => {
         await db.commentaryEntries.put(toCommentaryEntry({ id: 'haydock-john-1-1', startRef: 'John.1.1', endRef: 'John.1.1', content: 'Ver. 1. In the beginning.' }, 'haydock'));
         await receipt(DATASET);
         await receipt('commentary:haydock');
-        const { container } = mount();
-        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1', 'catena-john-1-4']));
+        const onResource = vi.fn<(title: string | null) => void>();
+        const { container } = mount({ selectedVerses: [4], onResource });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        expect(onResource.mock.calls).toEqual([['Catena Aurea']]);
+        await openOutline(container);
         const select = container.querySelector('select')!;
+        expect(container.querySelector('label.resource-pick')).not.toBeNull();
         expect([...select.options].map((o) => o.textContent)).toEqual(['Catena Aurea', 'Haydock']);
+        select.focus();
         select.value = 'haydock';
         select.dispatchEvent(new Event('change', { bubbles: true }));
-        await vi.waitFor(() => expect(refs(container)).toEqual(['haydock-john-1-1']));
+        // The outline stays, with the same selector still focused, and lists the other commentary's passages
+        await vi.waitFor(() => expect(rows(container)).toEqual(['haydock-john-1-1']));
+        expect(container.querySelector('select')).toBe(select);
+        expect(document.activeElement).toBe(select);
+        expect(select.value).toBe('haydock');
+        expect(q(container, '.resource h3').textContent).toBe('Haydock');
+        expect(onResource.mock.calls).toEqual([['Catena Aurea'], ['Haydock']]);
         expect(container.querySelector('.provenance-note')).toBeNull();
+        // It has nothing on verse 4, so it opens on its first passage
+        await fireEvent.click(q(container, '.passage-ref'));
+        await vi.waitFor(() => expect(refs(container)).toEqual(['haydock-john-1-1']));
+        expect(container.textContent).not.toContain('Chrysostom');
     });
 
-    it('says so plainly when the build carries no commentary', async () => {
+    it('says so plainly when the build carries no commentary, and tells the host there is none', async () => {
         manifest = asManifest([]);
-        const { container } = mount();
+        const onResource = vi.fn<(title: string | null) => void>();
+        const { container } = mount({ onResource });
         await vi.waitFor(() => expect(container.textContent).toContain('This build carries no commentary yet.'));
+        expect(onResource.mock.calls).toEqual([[null]]);
     });
 
     it('never shows one chapter\'s entries under another while the next chapter is still being read', async () => {
         await receipt(DATASET);
         const { container, rerender } = mount();
-        await vi.waitFor(() => expect(refs(container)).toHaveLength(2));
+        await vi.waitFor(() => expect(refs(container)).toHaveLength(1));
         let release!: () => void;
         chapterQuery = () => new Promise((resolve) => { release = () => resolve([]); });
         await rerender({ chapter: 2 });
         await vi.waitFor(() => expect(release).toBeTypeOf('function'));
         expect(refs(container)).toEqual([]);
+        expect(container.querySelector('.passage-outline')).toBeNull();
         expect(container.textContent).not.toContain('This commentary has nothing on');
         release();
         await vi.waitFor(() => expect(container.textContent).toContain('This commentary has nothing on John 2.'));
@@ -155,7 +699,7 @@ describe('CommentaryPanel (issue #366)', () => {
     it('says plainly when the chapter cannot be read, and shows nothing of the chapter before', async () => {
         await receipt(DATASET);
         const { container, rerender } = mount();
-        await vi.waitFor(() => expect(refs(container)).toHaveLength(2));
+        await vi.waitFor(() => expect(refs(container)).toHaveLength(1));
         chapterQuery = () => Promise.reject(new Error('IndexedDB is closed'));
         await rerender({ chapter: 2 });
         await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('The commentary on John 2 could not be read.'));

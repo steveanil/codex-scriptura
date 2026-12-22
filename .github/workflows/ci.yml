@@ -119,7 +119,7 @@ jobs:
       # there. Here they run against all of it, and with GOLDEN_REQUIRE_DATA
       # a corpus that is missing fails instead of skipping.
       - name: Golden tests against the pipeline output
-        run: pnpm exec vitest run packages/data-pipeline/src/golden
+        run: pnpm exec vitest run golden
         env:
           GOLDEN_REQUIRE_DATA: '1'
 

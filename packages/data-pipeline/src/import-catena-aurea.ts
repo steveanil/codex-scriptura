@@ -27,7 +27,7 @@ import { SOURCE_CHECKSUMS } from './core/source-checksums.js';
 import { parseCatenaPages, blockToEntry, allExcerpts, emptyReport, type Gospel, type CatenaParseReport, type ScanEnd } from './importers/catena-aurea.js';
 import { applyCorrections, loadCorrections, loadLineCorrections, type Correction, type LineCorrection } from './importers/catena-corrections.js';
 import { unicodeAnomalies, unicodeSummary } from './catena-unicode-report.js';
-import { excerptProvenance, type ProvenanceRecords } from './catena-provenance.js';
+import { excerptProvenance, questionRecordProblems, type ProvenanceRecords, type QuestionRecord } from './catena-provenance.js';
 
 /**
  * The 1841 scans, one per part, in reading order. `chapters` is the range
@@ -128,6 +128,25 @@ export function scanMapProblem(scans = CATENA_SCANS): string | null {
 }
 
 /**
+ * Corrections that could never be applied: a scan item the map does not
+ * have, or a chapter its part does not own (such a block is parsed but not
+ * emitted). Each is named, since skipping it would leave the page's reading
+ * unapplied without a word.
+ */
+export function correctionScopeProblems(corrections: Correction[], lineCorrections: LineCorrection[], scans = CATENA_SCANS): string[] {
+    const byItem = new Map(scans.map((s) => [s.item, s]));
+    const problems: string[] = [];
+    for (const c of corrections) {
+        const where = `${c.item} ${c.chapter}:${c.verseStart}-${c.verseEnd} occurrence ${c.occurrence} excerpt ${c.excerpt} (leaf ${c.leaf})`;
+        const scan = byItem.get(c.item);
+        if (!scan) problems.push(`correction for an item no scan has: ${where}`);
+        else if (c.chapter < scan.chapters[0] || c.chapter > scan.chapters[1]) problems.push(`correction for chapter ${c.chapter}, which ${c.item} does not own (${scan.gospel} ${scan.chapters[0]}-${scan.chapters[1]}): ${where}`);
+    }
+    for (const c of lineCorrections) if (!byItem.has(c.item)) problems.push(`line correction for an item no scan has: ${c.item} leaf ${c.leaf} "${c.find}"`);
+    return problems;
+}
+
+/**
  * Ids are unique across the assembled corpus. The only repeat allowed is
  * the edition's own: consecutive blocks of the same scan on the same
  * verse range (John 1:14 is two blocks), which get -2, -3 suffixes in
@@ -209,7 +228,10 @@ export function loadProvenanceRecords(): ProvenanceRecords {
         const file = path.resolve(import.meta.dirname, '..', 'corrections', name);
         return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf-8')) as T[]) : [];
     };
-    return { reviews: read('catena-aurea.page-reviews.json'), citationCorrections: read('catena-aurea.json'), questions: read('catena-aurea.questions.json') };
+    const questions = read<QuestionRecord>('catena-aurea.questions.json');
+    const wrong = questionRecordProblems(questions, CATENA_SCANS.map((s) => s.item));
+    if (wrong.length) throw new Error(`[catena] catena-aurea.questions.json:\n  ${wrong.join('\n  ')}`);
+    return { reviews: read('catena-aurea.page-reviews.json'), citationCorrections: read('catena-aurea.json'), questions };
 }
 
 export function importCatena(opts: ImportOptions = {}): { entries: RawCommentaryEntry[]; report: Record<string, CatenaParseReport>; review: ReviewIndex; transforms: Transform[]; retired: Transform[]; staleVerdicts: Transform[] } {
@@ -228,6 +250,10 @@ export function importCatena(opts: ImportOptions = {}): { entries: RawCommentary
     if (mapProblem) throw new Error(`[catena] scan map: ${mapProblem}`);
     const owns = (scan: (typeof CATENA_SCANS)[number], chapter: string) => chapter.startsWith(`${scan.gospel}.`) && Number(chapter.split('.')[1]) >= scan.chapters[0] && Number(chapter.split('.')[1]) <= scan.chapters[1];
     if (wanted) for (const c of wanted) if (!CATENA_SCANS.some((s) => owns(s, c))) throw new Error(`[catena] no scan owns ${c}`);
+    const corrections = opts.corrections ?? loadCorrections();
+    const lineCorrections = opts.lineCorrections ?? loadLineCorrections();
+    const unplaced = correctionScopeProblems(corrections, lineCorrections);
+    if (unplaced.length) throw new Error(`[catena] ${unplaced.length} corrections refused:\n  ${unplaced.join('\n  ')}`);
     let vocab: Vocabulary | undefined;
     let english: Lexicon | undefined;
     for (const scan of CATENA_SCANS) {
@@ -243,8 +269,6 @@ export function importCatena(opts: ImportOptions = {}): { entries: RawCommentary
         const pages = readScanPages(scan, opts.textsDir ?? textsDir, { vocab, log: record, forms, say: log });
         const counts = verseCountsFor(scan.gospel);
         const r = emptyReport();
-        const corrections = opts.corrections ?? loadCorrections();
-        const lineCorrections = opts.lineCorrections ?? loadLineCorrections();
         const parsed = applyCorrections(parseCatenaPages(pages, scan.item, counts, r, { lineCorrections, onLineCorrected: (l) => corrected.set(scan.item, [...(corrected.get(scan.item) ?? []), l]), end: scan.end, firstChapter: scan.chapters[0], vocabulary: vocab, log: record, english, forms }), corrections, scan.item);
         // A part's OCR may carry the neighbouring part's chapter at either end; only the chapters this part owns are its to emit
         const blocks = parsed

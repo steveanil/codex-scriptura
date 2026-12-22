@@ -8,6 +8,7 @@
     import { calloutIndex, focusCallout, footnoteKeydown, toggleFootnote, type OpenFootnote } from '$lib/utils/footnotes';
     import StudyRail from '$lib/components/StudyRail.svelte';
     import CommentaryPanel from '$lib/components/CommentaryPanel.svelte';
+    import type { CommentaryPlace } from '$lib/commentary-reading';
     import DatasetGate from '$lib/components/DatasetGate.svelte';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import { RAIL_DEFAULT_WIDTH, clampRailWidth, type RailTab } from '$lib/stores/studyRail.svelte';
@@ -242,7 +243,17 @@
     }
 
     function openCommentaryTab() {
-        rail.show({ id: 'commentary', kind: 'commentary', title: 'Commentary', qualifier: `${bookName} ${chapter}` });
+        rail.show({ id: 'commentary', kind: 'commentary', title: 'Commentary' });
+    }
+
+    // The commentary keeps its place in the tab (issue #537), and the panel
+    // is its only writer. The qualifier names the commentary; where it is
+    // reading is on the panel's own passage bar.
+    function saveCommentaryPlace(place: CommentaryPlace) {
+        rail.update<CommentaryPlace>('commentary', { payload: place });
+    }
+    function nameCommentary(title: string | null) {
+        rail.update('commentary', { qualifier: title ?? undefined });
     }
 
     // The Who's here tab follows the chapter: same tab, new qualifier and
@@ -253,7 +264,6 @@
         const badge = entityCount;
         untrack(() => {
             if (rail.has('entities')) rail.update('entities', { qualifier, badge });
-            if (rail.has('commentary')) rail.update('commentary', { qualifier });
         });
     });
 
@@ -391,6 +401,9 @@
     }
 
     // ─── Verse selection ──────────────────────────────────────
+    // Counts the second clicks of double-clicks, each of which puts the selection back as it was
+    // before the first click; the commentary undoes that pair rather than following it
+    let selectionReverts = $state(0);
     function toggleVerseSelection(v: number, event?: MouseEvent) {
         if (event?.shiftKey && lastSelectedVerse !== null) {
             const min = Math.min(lastSelectedVerse, v);
@@ -399,10 +412,11 @@
             for (let i = min; i <= max; i++) range.push(i);
             const merged = new Set([...pane.selectedVerses, ...range]);
             pane.selectedVerses = Array.from(merged).sort((a, b) => a - b);
-        } else if (pane.selectedVerses.includes(v)) {
-            pane.selectedVerses = pane.selectedVerses.filter(num => num !== v);
         } else {
-            pane.selectedVerses = [...pane.selectedVerses, v].sort((a, b) => a - b);
+            // Counted before the selection changes, so the panel sees both in one update
+            if (event && event.detail >= 2 && event.detail % 2 === 0) selectionReverts++;
+            if (pane.selectedVerses.includes(v)) pane.selectedVerses = pane.selectedVerses.filter(num => num !== v);
+            else pane.selectedVerses = [...pane.selectedVerses, v].sort((a, b) => a - b);
         }
         lastSelectedVerse = v;
     }
@@ -781,7 +795,16 @@
                         </a>
                     </div>
                 {:else if tab.kind === 'commentary'}
-                    <CommentaryPanel {bookId} {bookName} {chapter} selectedVerses={pane.selectedVerses} />
+                    <CommentaryPanel
+                        {bookId}
+                        {chapter}
+                        selectedVerses={pane.selectedVerses}
+                        {selectionReverts}
+                        readerSettled={!pane.loading}
+                        saved={tab.payload as CommentaryPlace | undefined}
+                        onSave={saveCommentaryPlace}
+                        onResource={nameCommentary}
+                    />
                 {:else if tab.kind === 'lineage'}
                     {@const p = tab.payload as LineagePayload}
                     <LineageRail rootId={p.rootId} onReroot={rerootLineage} />
@@ -803,6 +826,13 @@
         position: relative;
         /* The Study Rail sizes itself against this box, its pane */
         container: reader-body / inline-size;
+    }
+
+    .reader-column {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        position: relative;
     }
 
     .reader-column {

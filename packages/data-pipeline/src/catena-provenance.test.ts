@@ -76,4 +76,37 @@ describe('Catena excerpt provenance (issue #85)', () => {
         expect(() => of({ questions: [{ ...q, excerpt: 'Or thus' }, { ...q, excerpt: '.' }] })).toThrow(/is in 4 excerpts/);
         expect(() => of({ questions: [{ ...q, entry: 'catena-gone' }] })).toThrow(/not an entry of the corpus/);
     });
+
+    it('refuses two open questions on one excerpt, in either order, since its record can carry one', () => {
+        const finding = { kind: 'source fidelity', status: 'open', item: 'scan', leaf: 15, entry: entry.id, question: 'Is a line missing here?', excerpt: 'Or thus', concerns: 'text' as const, finding: `${entry.id}#3` };
+        const citation = { kind: 'attribution', status: 'open', item: 'scan', leaf: 16, entry: entry.id, question: 'Whose margin note is this?', excerpt: 'Aug. Tr. i.', concerns: 'citation' as const };
+        for (const questions of [[finding, citation], [citation, finding]]) {
+            expect(() => of({ questions })).toThrow(`${entry.id} excerpt 3 has two open questions, and its record can carry one: leaf ${questions[0].leaf}, "${questions[0].question}" and leaf ${questions[1].leaf}, "${questions[1].question}"`);
+        }
+    });
+});
+
+describe('question records', () => {
+    it('are refused when issue or leaf is not a number, or the item is not a scan part', async () => {
+        const { questionRecordProblems } = await import('./catena-provenance.js');
+        const q = { kind: 'source fidelity', status: 'open', issue: 429, item: 'scan', leaf: 55, entry: 'catena-matt-1-12-15', question: 'q' };
+        expect(questionRecordProblems([q, { ...q, issue: undefined }], ['scan'])).toEqual([]);
+        const wrong = questionRecordProblems([{ ...q, issue: '429' as unknown as number, leaf: '55' as unknown as number }, { ...q, item: 'scna' }], ['scan']);
+        expect(wrong).toEqual([
+            'question 1 (catena-matt-1-12-15, leaf 55): leaf "55" is not a leaf number; issue "429" is not an issue number',
+            'question 2 (catena-matt-1-12-15, leaf 55): item "scna" is not a scan part',
+        ]);
+    });
+});
+
+describe('references in the Catena gate and its records', () => {
+    const bad = { ...entry, startRef: 'John.1.1a' };
+
+    it('are read as strict OSIS verse ids, so a malformed one is an error rather than a wrong verse', async () => {
+        const { completenessProblems } = await import('./accept-catena-aurea.js');
+        const { verify } = await import('./verify-catena-oracle.js');
+        expect(() => excerptProvenance([bad], none)).toThrow('John.1.1a');
+        expect(() => completenessProblems([bad], [], () => ({ 1: 1 }))).toThrow('John.1.1a');
+        expect(() => verify([bad], '/nonexistent')).toThrow('John.1.1a');
+    });
 });

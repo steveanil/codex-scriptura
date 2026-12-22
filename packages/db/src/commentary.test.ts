@@ -60,4 +60,23 @@ describe('commentary (issue #83)', () => {
         await removeCommentaryData('calvin');
         expect((await getCommentaryForChapter('John', 3)).map((e) => e.id)).toEqual(['mh-c']);
     });
+
+    it('returns a passage that runs over a chapter end for both chapters, from one stored row (issue #541)', async () => {
+        await install('catena', [
+            raw('m-16-5', 'Matt.16.5', 'Matt.16.12'),
+            raw('m-15-39', 'Matt.15.39', 'Matt.16.4'),
+            raw('m-15-32', 'Matt.15.32', 'Matt.15.38'),
+        ]);
+        const ch15 = await getCommentaryForChapter('Matt', 15);
+        const ch16 = await getCommentaryForChapter('Matt', 16);
+        expect(ch15.map((e) => e.id)).toEqual(['m-15-32', 'm-15-39']);
+        expect(ch16.map((e) => e.id)).toEqual(['m-15-39', 'm-16-5']);
+        expect(ch15[1]).toEqual(ch16[0]);
+        expect(ch16[0]).toMatchObject({ startRef: 'Matt.15.39', endRef: 'Matt.16.4', chapters: ['Matt.15', 'Matt.16'] });
+        expect(await db.commentaryEntries.count()).toBe(3);
+        expect(await db.commentaryEntries.where('[resourceId+id]').equals(['catena', 'm-15-39']).count()).toBe(1);
+        expect(await getCommentaryForChapter('Matt', 14)).toEqual([]);
+        expect(await getCommentaryForChapter('Matt', 17)).toEqual([]);
+        expect(await getCommentaryForChapter('Matt', 16, 'catena')).toEqual(ch16);
+    });
 });

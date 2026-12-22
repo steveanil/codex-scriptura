@@ -86,6 +86,8 @@ export class PaneState {
         availableChapters: number[];
         listsFor: { translation: string; book: string } | null;
     } | null = null;
+    // The last landed passage that had verses: what the layout saves.
+    #reopenAt: PaneLocation | null = null;
     #annotations = new BookAnnotations();
     #disposed = false;
 
@@ -249,6 +251,11 @@ export class PaneState {
         // Landed. Only now does the chapter become what the pane shows (and
         // what a later failure goes back to): a move overtaken before this
         // point leaves the verses and the snapshot as they were.
+        // People and places belong to the chapter they were read for, so
+        // another chapter shows none until its own arrive, even if that read
+        // fails, and an empty chapter has none. The same chapter read again
+        // with its verses keeps them: nothing flickers.
+        if (loaded.length === 0 || this.#shown?.book !== this.book || this.#shown?.chapter !== this.chapter) this.enrichment = null;
         this.verses = loaded;
         this.#shown = {
             translation: this.translation,
@@ -258,6 +265,7 @@ export class PaneState {
             availableChapters: this.availableChapters,
             listsFor: this.#listsFor,
         };
+        if (loaded.length > 0) this.#reopenAt = { translation: this.translation, book: this.book, chapter: this.chapter };
         this.loading = false;
         this.#inFlight = false;
         // The move has landed: its chapter is on screen. The people and places
@@ -274,13 +282,15 @@ export class PaneState {
      * called again by the reader when those datasets finish installing
      * behind a live reader (issue #244), so the marks and the
      * Who's here panel light up without a reload. A result that lands after
-     * a newer chapter load has started is dropped.
+     * a newer chapter load has started is dropped, and so is one for verses
+     * that are no longer on screen (called mid-move, it reads the old chapter).
      */
     async refreshEnrichment(): Promise<void> {
         const isCurrent = this.#chapterLoad.current();
-        if (this.verses.length === 0) return;
-        const ent = await getEntitiesForChapter(this.verses.map((v) => v.osisId));
-        if (!isCurrent()) return;
+        const verses = this.verses;
+        if (verses.length === 0) return;
+        const ent = await getEntitiesForChapter(verses.map((v) => v.osisId));
+        if (!isCurrent() || this.verses !== verses) return;
         this.enrichment = ent;
     }
 
@@ -402,8 +412,20 @@ export class PaneState {
 
     // ─── Serialisation ────────────────────────────────────────
 
+    /**
+     * Where the pane should reopen: what the split layout saves. That is the
+     * last passage whose move landed, not the one the pane names, because a
+     * move names its target before its chapter is read, and a save can fire
+     * at any moment (scroll, a toggle, closing the tab). A move that then
+     * fails or is overtaken must not be what the pane reopens on, and
+     * neither may a chapter that landed with no verses (a book the
+     * translation lacks). Before anything with verses has landed it is the
+     * passage the pane was asked to open.
+     * A fresh plain object every call: it goes to IndexedDB.
+     */
     toLocation(): PaneLocation {
-        return { book: this.book, chapter: this.chapter, translation: this.translation };
+        const loc = this.#reopenAt ?? this;
+        return { book: loc.book, chapter: loc.chapter, translation: loc.translation };
     }
 }
 
@@ -441,9 +463,9 @@ export type SplitLayout = {
 export function persistSplitPanes(layout: SplitLayout): void {
     const data: PersistedPanes = {
         count: layout.locations.length,
-        // Locations come from toLocation() reading $state fields - plain
-        // strings/numbers, safe for IndexedDB's structured clone; the
-        // arrays are rebuilt fresh by the workspace on every call.
+        // Locations come from toLocation(), a fresh object of plain
+        // strings/numbers per call - safe for IndexedDB's structured clone;
+        // the arrays are rebuilt fresh by the workspace on every call.
         locations: layout.locations,
         weights: layout.weights,
         syncScroll: layout.syncScroll,

@@ -594,4 +594,6 @@
             height: 44px;
         }
     }
+    /* The smallest phones drop the decorative icon so the title and qualifier stay whole */
+    @media (max-width: 340px) { .rail-kind { display: none; } }
 </style>

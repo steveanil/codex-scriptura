@@ -6,6 +6,7 @@
     import type { Testament } from '$lib/search/fulltext';
     import { searchWord, searchWordByLemma } from '$lib/search/concordance';
     import { highlightSurfaces } from '$lib/search/highlight';
+    import { buildWordPattern } from '$lib/search/config';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import SearchStatus from './SearchStatus.svelte';
     import VerseResultCard from './VerseResultCard.svelte';
@@ -66,7 +67,7 @@
     // is reassigned (never mutated) so Svelte's $state tracks it.
     let groupedMode = $state(false);
     let lemmaGroups = $state<LemmaGroup[]>([]);
-    let groupedTotals = $state<{ hits: number; verses: number } | null>(null);
+    let groupedTotals = $state<{ hits: number; verses: number; shared: number } | null>(null);
     let expandedGroups = $state<Set<string>>(new Set());
     let lexiconExtras = $state<LexiconEntry[]>([]);
     let expandedExtraId = $state<string | null>(null);
@@ -173,15 +174,16 @@
                 if (gen !== generation) return;
                 const combined = mergeLemmaResults(perTranslation);
                 lemmaGroups = combined.groups;
-                groupedTotals = { hits: combined.totalHits, verses: combined.totalVerses };
+                groupedTotals = { hits: combined.totalHits, verses: combined.totalVerses, shared: combined.sharedHits };
                 if (combined.groups.length === 1) {
                     expandedGroups = new Set([groupKey(combined.groups[0])]);
                 }
-                // The retired Lexicon tab lives on here: gloss/transliteration
-                // matches (agape, elohim, "mercy") whose lemma didn't already
-                // appear as a group above.
+                // The retired Lexicon tab lives on here: gloss, transliteration
+                // and lemma matches ("mercy", agape, nephesh, λόγος) whose
+                // lemma didn't already appear as a group above.
                 const covered = new Set(combined.groups.map((g) => g.strongsId));
-                const lexResults = await searchLexicon(q);
+                const glossPattern = buildWordPattern(q, includeVariants);
+                const lexResults = await searchLexicon(q, glossPattern ? { gloss: glossPattern } : undefined);
                 if (gen !== generation) return;
                 lexiconExtras = lexResults.filter((e) => !covered.has(e.strongsNumber)).slice(0, 8);
                 return;
@@ -224,10 +226,11 @@
     function mergeLemmaResults(per: LemmaSearchResult[]): LemmaSearchResult {
         if (per.length === 1) return per[0];
         const map = new Map<string | null, LemmaGroup>();
-        let totalHits = 0, totalVerses = 0;
+        let totalHits = 0, totalVerses = 0, sharedHits = 0;
         for (const r of per) {
             totalHits += r.totalHits;
             totalVerses += r.totalVerses;
+            sharedHits += r.sharedHits;
             for (const g of r.groups) {
                 const existing = map.get(g.strongsId);
                 if (!existing) {
@@ -254,7 +257,7 @@
             (a.strongsId === null ? 1 : 0) - (b.strongsId === null ? 1 : 0) ||
             b.hitCount - a.hitCount,
         );
-        return { groups, totalHits, totalVerses };
+        return { groups, totalHits, totalVerses, sharedHits };
     }
 
     function resultHtml(result: ConcordanceSearchResult): string {
@@ -299,6 +302,9 @@
             {totalHits} occurrence{totalHits !== 1 ? 's' : ''} in {totalVerses} verse{totalVerses !== 1 ? 's' : ''}
         {/if}
     </p>
+    {#if !searching && groupedTotals && groupedTotals.shared > 0}
+        <p class="strongs-note">{groupedTotals.shared} occurrence{groupedTotals.shared !== 1 ? 's render' : ' renders'} more than one original word together and {groupedTotals.shared !== 1 ? 'are' : 'is'} counted under each.</p>
+    {/if}
 {/if}
 
 {#if searching}

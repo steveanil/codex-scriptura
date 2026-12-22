@@ -121,6 +121,14 @@ export function parseCommentaryMarkdown(content: string): CommentaryBlock[] {
     return blockTexts(content).map((b) => ({ type: b.type, children: parseInline(b.text) }));
 }
 
+/** The plain text of an entry's lemma: its first block when that block is a quote, else null. */
+export function commentaryLemma(content: string): string | null {
+    const first = parseCommentaryMarkdown(content)[0];
+    if (first?.type !== 'quote') return null;
+    const plain = (nodes: CommentaryInline[]): string => nodes.map((n) => (n.type === 'text' ? n.text : n.type === 'break' ? ' ' : plain(n.children))).join('');
+    return plain(first.children).replace(/\s+/g, ' ').trim();
+}
+
 // cyrb53: a 53-bit string hash, the same in the pipeline and the browser with no async crypto
 function hash53(text: string): string {
     let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
