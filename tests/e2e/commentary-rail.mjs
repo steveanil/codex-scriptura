@@ -316,12 +316,17 @@ await ctx.close();
 
 // ── Two commentaries ──
 const FIX = { resource: 'fixture-commentary', dataset: 'commentary:fixture', file: 'commentary-fixture.json' };
+const paragraphs = (about) => Array.from({ length: 16 }, (_, i) => `**Fixture Father.** ${about}, paragraph ${i}. ${'And they that did eat were four thousand men, beside women and children. '.repeat(5)}`).join('\n\n');
 const entries = [
     { id: 'fx-john-3-16', startRef: 'John.3.16', endRef: 'John.3.17', content: '> For God so loved the world.\n\n**Fixture Father.** (*Fix. Hom. i.*) A second commentary speaks here, in its own words.' },
     { id: 'fx-matt-5-1', startRef: 'Matt.5.1', endRef: 'Matt.5.2', content: '**Fixture Father.** On the mount.' },
     // Nothing covers Mark 2:4-5, so a selection can start on a verse with no passage whatever the Catena's gaps
     { id: 'fx-mark-2-1-3', startRef: 'Mark.2.1', endRef: 'Mark.2.3', content: '> And again he entered into Capernaum.\n\n**Fixture Father.** On the house.' },
     { id: 'fx-mark-2-6-8', startRef: 'Mark.2.6', endRef: 'Mark.2.8', content: '> But there were certain of the scribes.\n\n**Fixture Father.** On the scribes.' },
+    // One passage over a chapter end (#541's shape), long enough to scroll
+    { id: 'fx-matt-15-32-38', startRef: 'Matt.15.32', endRef: 'Matt.15.38', content: `> I have compassion on the multitude.\n\n${paragraphs('On the loaves')}` },
+    { id: 'fx-matt-15-39-16-4', startRef: 'Matt.15.39', endRef: 'Matt.16.4', content: `> And he sent away the multitude.\n\n${paragraphs('On the sign')}` },
+    { id: 'fx-matt-16-5-12', startRef: 'Matt.16.5', endRef: 'Matt.16.12', content: `> Beware of the leaven.\n\n${paragraphs('On the leaven')}` },
 ];
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-two-commentaries-'));
 ctx = await chromium.launchPersistentContext(profile, { executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome', headless: true, serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
@@ -395,6 +400,60 @@ await page.click('.commentary-panel .go-there').catch(() => {});
 await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry === 'fx-mark-2-6-8', null, { timeout: 5000 }).catch(() => {});
 check('with verses 4 (no passage) and 6 selected and Follow off, the line names Mark 2:6-8 and "Go there" goes there', gapLine === 'Selected: Mark 2:6-8. Go there' && (await entryIds(page))[0] === 'fx-mark-2-6-8', `"${gapLine}", on ${(await entryIds(page))[0]}`);
 await page.click('.commentary-panel .follow-toggle');
+await page.getByRole('button', { name: 'Clear', exact: true }).click();
+// A passage over a chapter end, read some paragraphs down, keeps the paragraph at the top by each way to the other chapter (#572)
+await page.click('#book-selector-toggle');
+await page.fill('.picker-input', 'Matt 15');
+await page.keyboard.press('Enter');
+const readerAt = (chapter) => page.waitForSelector(`.verse[data-osis="Matt.${chapter}.1"]`, { timeout: 20000 });
+await readerAt(15);
+const panelAt = (chapter) => page.waitForFunction((title) => document.querySelector('.commentary-panel .entry')?.dataset.entry === 'fx-matt-15-39-16-4' && document.querySelector('.commentary-panel .passage-ref').title === title, `Passages in Matthew ${chapter}`, { timeout: 10000 }).catch(() => {});
+/** The panel's chapter and passage, and the block at the top of its view with how far it is scrolled past. */
+const reading = () => page.locator('.commentary-panel .passage-scroll').evaluate((el) => {
+    const top = el.getBoundingClientRect().top;
+    const blocks = [...el.querySelectorAll('.entry .commentary > p')];
+    const block = blocks.findIndex((b) => b.getBoundingClientRect().bottom > top);
+    return { chapter: document.querySelector('.commentary-panel .passage-ref').title, id: el.querySelector('.entry')?.dataset.entry, block, offset: Math.round(top - (blocks[block]?.getBoundingClientRect().top ?? 0)) };
+});
+/** A real click on a verse's own text: the first line box the browser agrees is the verse's. */
+const clickVerse = async (n) => {
+    const at = await page.evaluate((n) => {
+        const verse = document.querySelector(`.verse[data-verse="${n}"]`);
+        verse.scrollIntoView({ block: 'center', behavior: 'instant' });
+        for (const r of verse.getClientRects()) for (let x = r.left + 30; x < r.right - 6; x += 10) {
+            const el = document.elementFromPoint(x, r.top + r.height / 2);
+            if (el?.closest('.verse') === verse && !el.closest('sup, .verse-num, a, button')) return { x, y: r.top + r.height / 2 };
+        }
+        return null;
+    }, n);
+    await page.mouse.click(at.x, at.y);
+};
+await clickVerse(39);
+await panelAt(15);
+const view = await page.locator('.commentary-panel .passage-scroll').boundingBox();
+await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
+await page.mouse.wheel(0, 1500);
+await page.waitForTimeout(400);
+const start = await reading();
+const wentTo = [];
+await page.click('#next-chapter');
+await readerAt(16);
+await panelAt(16);
+await page.waitForTimeout(300);
+wentTo.push(['Next chapter while following', 16, await reading()]);
+await page.click('.commentary-panel .follow-toggle');
+for (const [how, chapter, button, verse, press] of [['Go there', 15, '#prev-chapter', 39, '.go-there'], ['Follow on', 16, '#next-chapter', 1, '.follow-toggle']]) {
+    await page.click(button);
+    await readerAt(chapter);
+    await clickVerse(verse);
+    await page.waitForSelector('.commentary-panel .go-there');
+    await page.click(`.commentary-panel ${press}`);
+    await panelAt(chapter);
+    await page.waitForTimeout(300);
+    wentTo.push([how, chapter, await reading()]);
+}
+const lostPlace = wentTo.filter(([, chapter, r]) => !(r.chapter === `Passages in Matthew ${chapter}` && r.id === start.id && r.block === start.block && Math.abs(r.offset - start.offset) <= 2));
+check('a passage over a chapter end, read some paragraphs down, keeps its paragraph at the top through Next chapter while following, Go there and Follow on', start.id === 'fx-matt-15-39-16-4' && start.block > 2 && lostPlace.length === 0, `from ${JSON.stringify(start)}: ${wentTo.map(([how, , r]) => `${how} ${JSON.stringify(r)}`).join('; ')}`);
 await page.getByRole('button', { name: 'Clear', exact: true }).click();
 await page.click('#book-selector-toggle');
 await page.fill('.picker-input', 'John 4');
