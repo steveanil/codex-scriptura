@@ -241,10 +241,11 @@
     function persistSettings() {
         // A move that finishes after the reader is gone must not write onto the page now showing
         if (destroyed) return;
+        // A chapter with no verses is never the last location: a bare /read
+        // would reopen on nothing.
         preferences.update({
             ...(translationFellBack ? {} : { activeTranslation: pane0.translation }),
-            lastBook: pane0.book,
-            lastChapter: pane0.chapter
+            ...(pane0.verses.length > 0 ? { lastBook: pane0.book, lastChapter: pane0.chapter } : {}),
         });
         syncAddress();
         persistSplitLayout();
@@ -699,7 +700,17 @@
                 history.replaceState(history.state, '', url.toString());
             }
 
+            const addressNamedPassage = targetFromUrl(bootUrl, pane0) !== null;
             await pane0.start({ book: startAt.book, chapter: startAt.chapter, translation: resolved.id ?? DEFAULT_TRANSLATION });
+            // A passage the address named is where the person is now reading,
+            // so it becomes the last location once it lands (issue #531). Only
+            // the location: the split layout has not been restored yet, and a
+            // start overtaken by a newer move leaves the save to that move.
+            // A passage with no verses (a book the translation lacks) is
+            // never saved: a bare /read would reopen on nothing.
+            if (addressNamedPassage && !destroyed && !pane0.loadError && !pane0.loading && pane0.verses.length > 0) {
+                preferences.update({ lastBook: pane0.book, lastChapter: pane0.chapter });
+            }
             await navHistory.load();
 
             // Restore the split layout from the previous session. A pane's

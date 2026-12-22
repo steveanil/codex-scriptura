@@ -638,6 +638,85 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
     });
 });
 
+describe('ReaderWorkspace saves a passage the address names as the last location (issue #531)', () => {
+    const saved = { ...prefs.value };
+    beforeEach(() => {
+        prefs.value = { ...saved, lastBook: 'Gen', lastChapter: 2 };
+    });
+    afterEach(() => {
+        prefs.value = { ...saved };
+    });
+
+    /** Mount and wait for boot like `boot`, but keep the writes boot made. */
+    async function mount(path: string, expected: string[]) {
+        window.history.replaceState(null, '', path);
+        render(ReaderWorkspace);
+        await waitFor(() => expect(db.getKv).toHaveBeenCalledWith('splitPanes'));
+        await waitFor(() => expect(locations()).toEqual(expected));
+        await waitFor(() => expect(panes().map((p) => p.dataset.loading)).toEqual(expected.map(() => 'false')));
+        await settle();
+    }
+
+    it('a linked chapter is saved once it lands, and nothing else is written', async () => {
+        await mount('/read?book=Ps&chapter=3', ['KJV:Ps.3']);
+        expect(prefs.update).toHaveBeenCalledTimes(1);
+        expect(prefs.update).toHaveBeenCalledWith({ lastBook: 'Ps', lastChapter: 3 });
+    });
+
+    it('a bare /read opens the last location and writes nothing', async () => {
+        await mount('/read', ['KJV:Gen.2']);
+        expect(prefs.update).not.toHaveBeenCalled();
+    });
+
+    it('a bare /read with a fixed startup passage writes nothing', async () => {
+        const startup = { mode: 'fixed', book: 'Ps', chapter: 1 };
+        prefs.value = { ...prefs.value, startup };
+        await mount('/read', ['KJV:Ps.1']);
+        expect(prefs.update).not.toHaveBeenCalled();
+        expect(prefs.value.startup).toBe(startup);
+    });
+
+    it('a linked chapter whose read fails is not saved', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        db.getChapter.mockRejectedValueOnce(new Error('disk'));
+        await mount('/read?book=Ps&chapter=3', ['KJV:Ps.3']);
+        expect(prefs.update).not.toHaveBeenCalled();
+        error.mockRestore();
+    });
+
+    it('a saved two-pane layout survives a linked chapter being saved', async () => {
+        kv.set('splitPanes', {
+            count: 2,
+            locations: [{ book: 'Gen', chapter: 2, translation: 'KJV' }, { book: 'Exod', chapter: 1, translation: 'WEB' }],
+        });
+        await mount('/read?book=Ps&chapter=3', ['KJV:Ps.3', 'WEB:Exod.1']);
+        expect(prefs.update).toHaveBeenCalledWith({ lastBook: 'Ps', lastChapter: 3 });
+        expect(splitWrites()).toEqual([]);
+    });
+
+    it('a chapter the book does not have saves the chapter that landed', async () => {
+        await mount('/read?book=Exod&chapter=9', ['KJV:Exod.1']);
+        expect(prefs.update).toHaveBeenCalledTimes(1);
+        expect(prefs.update).toHaveBeenCalledWith({ lastBook: 'Exod', lastChapter: 1 });
+    });
+
+    it('a linked book the translation does not have is shown empty and not saved', async () => {
+        await mount('/read?book=Matt&chapter=5', ['KJV:Matt.5']);
+        expect(db.getChapter).toHaveBeenCalledWith('KJV', 'Matt', 5);
+        expect(prefs.update).not.toHaveBeenCalled();
+    });
+
+    it('a link followed inside the reader to a book the translation does not have keeps the saved location', async () => {
+        await mount('/read', ['KJV:Gen.2']);
+        window.history.pushState(null, '', '/read?book=Matt&chapter=5');
+        await routing.afterNavigate!({ to: { url: new URL('http://localhost/read?book=Matt&chapter=5') }, type: 'link' });
+        await settle();
+        expect(locations()).toEqual(['KJV:Matt.5']);
+        expect(prefs.update).toHaveBeenCalled();
+        for (const [partial] of prefs.update.mock.calls) expect(partial).not.toHaveProperty('lastBook');
+    });
+});
+
 describe('ReaderWorkspace restores a saved scroll only on its own chapter (issue #511)', () => {
     const lead = { book: 'Ps', chapter: 3, translation: 'KJV' };
 
