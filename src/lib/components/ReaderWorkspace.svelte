@@ -135,7 +135,7 @@
     $effect(() => {
         if (ui.commentaryRequest > handledCommentaryRequest) {
             handledCommentaryRequest = ui.commentaryRequest;
-            untrack(() => paneRefAt(0)?.openCommentaryTab());
+            untrack(() => paneRefAt(0)?.openCommentaryAndFocus());
         }
     });
 

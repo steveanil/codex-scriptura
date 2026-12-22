@@ -246,6 +246,25 @@
         rail.show({ id: 'commentary', kind: 'commentary', title: 'Commentary' });
     }
 
+    /**
+     * For a caller outside the rail (the command palette, issue #570), whose
+     * own control is gone once it closes: open the tab, then move focus into
+     * it. The passage bar's reference names what is shown; the panel draws it
+     * once its catalog is read, so wait for it a little before falling back
+     * to the rail's first control.
+     */
+    export async function openCommentaryAndFocus() {
+        openCommentaryTab();
+        const body = scrollEl?.closest('.reader-body');
+        for (let i = 0; body && i < 60; i++) {
+            await tick();
+            const ref = body.querySelector<HTMLElement>('.study-rail .commentary-panel .passage-ref');
+            if (ref) return ref.focus();
+            await new Promise((r) => setTimeout(r, 50));
+        }
+        body?.querySelector<HTMLElement>('.study-rail .rail-body :is(button, a[href]), .study-rail .rail-close')?.focus();
+    }
+
     // The commentary keeps its place in the tab (issue #537), and the panel
     // is its only writer. The qualifier names the commentary; where it is
     // reading is on the panel's own passage bar.

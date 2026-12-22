@@ -34,9 +34,12 @@
         run?: () => void;
     };
 
-    // Words that find "Open commentary": its own name and the installed
-    // commentaries' titles, so the client still names no commentary itself
-    let commentaryWords = $state<string[]>(['open', 'commentary']);
+    // Words that find "Open commentary": its own name and the words of the
+    // installed commentaries' titles, so the client still names no commentary
+    // itself. Five letters at least on both sides, so a short query keeps what
+    // Enter did before (a verse, a book) and "the" in a title matches nothing.
+    let commentaryWords = $state<string[]>(['commentary']);
+    const strongWord = (w: string) => w.length >= 5 && commentaryWords.some((k) => k.startsWith(w));
 
     let navResults = $state<PaletteResult[]>([]);
     let verseResults = $state<PaletteResult[]>([]);
@@ -84,7 +87,10 @@
         requestAnimationFrame(() => inputEl?.focus());
         buildIndex();
         getInstalledCommentaries()
-            .then((list) => { commentaryWords = ['open', 'commentary', ...list.flatMap((c) => c.resource.title.toLowerCase().split(/\s+/))]; })
+            .then((list) => {
+                commentaryWords = ['commentary', ...list.flatMap((c) => c.resource.title.toLowerCase().split(/\s+/)).filter((w) => w.length >= 5)];
+                if (query.trim()) computeResults();
+            })
             .catch(() => {});
     }
 
@@ -178,8 +184,15 @@
 
         // 3. Open commentary: the rail's own menu item, so only where a reader is
         const words = qlc.split(/\s+/);
-        if (page.url.pathname === '/read' && q.length >= 3 && words.every((w) => commentaryWords.some((k) => k.startsWith(w)))) {
-            nav.push({ id: 'open-commentary', type: 'navigate', label: 'Open commentary', sublabel: 'In the Study rail, on the chapter you are reading', url: '', run: () => ui.openCommentary() });
+        if (page.url.pathname === '/read' && words.some(strongWord) && words.every((w) => w === 'open' || strongWord(w))) {
+            // The reader opens it in pane 0, the pane the address describes
+            const book = page.url.searchParams.get('book');
+            const chapter = page.url.searchParams.get('chapter');
+            const where = book && chapter ? `${findBook(book)?.name ?? book} ${chapter}` : null;
+            const sublabel = ui.splitRail
+                ? `In the first pane's Study rail${where ? `, on ${where}` : ''}`
+                : `In the Study rail, on ${where ?? 'the chapter you are reading'}`;
+            nav.push({ id: 'open-commentary', type: 'navigate', label: 'Open commentary', sublabel, url: '', run: () => ui.openCommentary() });
         }
 
         navResults = nav;

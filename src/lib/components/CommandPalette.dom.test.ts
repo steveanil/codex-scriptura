@@ -4,8 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import type { Annotation } from '@codex-scriptura/core';
 
 const prefs = vi.hoisted(() => ({ value: { activeTranslation: 'KJV' } }));
+// Verse ids the fake index answers every query with (none unless a test sets them)
+const verseHits = vi.hoisted(() => ({ ids: [] as string[] }));
 const manager = vi.hoisted(() => ({
-    getOrBuildIndex: vi.fn(async () => ({ search: () => [] })),
+    getOrBuildIndex: vi.fn(async () => ({ search: () => verseHits.ids.map((id) => ({ id })) })),
     releaseIndex: vi.fn(),
 }));
 
@@ -18,7 +20,7 @@ vi.mock('$lib/search/index-manager', () => manager);
 // Just the query chain the note lookup uses
 const notes = vi.hoisted(() => ({ rows: [] as Annotation[] }));
 const fakeDb = vi.hoisted(() => ({
-    verses: { bulkGet: async () => [] },
+    verses: { bulkGet: async (ids: string[]) => ids.map((id) => { const [book, chapter, verse] = id.split('.'); return { book, chapter: +chapter, verse: +verse, text: `text of ${id}` }; }) },
     annotations: {
         where: () => ({
             equals: (type: string) => ({
@@ -32,9 +34,15 @@ const fakeDb = vi.hoisted(() => ({
 vi.mock('@codex-scriptura/db', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@codex-scriptura/db')>()),
     db: fakeDb,
-    getInstalledCommentaries: async () => installed.list,
+    getInstalledCommentaries: () => installed.load(),
 }));
-const installed = vi.hoisted(() => ({ list: [] as Array<{ datasetId: string; resource: { title: string } }> }));
+const installed = vi.hoisted(() => {
+    const state = {
+        list: [] as Array<{ datasetId: string; resource: { title: string } }>,
+        load: async () => state.list,
+    };
+    return state;
+});
 
 import CommandPalette from './CommandPalette.svelte';
 import { ui } from '$lib/stores/ui.svelte';
@@ -104,11 +112,16 @@ describe('CommandPalette note search (issue #47)', () => {
 });
 
 describe('CommandPalette Open commentary (issue #570)', () => {
+    const CATENA = [{ datasetId: 'commentary:catena-aurea', resource: { title: 'Catena Aurea' } }];
     beforeEach(() => {
-        appState.page.url = new URL('http://localhost/read?book=Gen&chapter=1');
-        installed.list = [{ datasetId: 'commentary:catena-aurea', resource: { title: 'Catena Aurea' } }];
+        appState.page.url = new URL('http://localhost/read?book=John&chapter=3');
+        installed.list = CATENA;
+        installed.load = async () => installed.list;
+        verseHits.ids = [];
+        ui.splitRail = false;
         nav.goto.mockClear();
     });
+    afterEach(() => { verseHits.ids = []; ui.splitRail = false; });
 
     async function typeQuery(value: string) {
         render(CommandPalette);
@@ -119,16 +132,46 @@ describe('CommandPalette Open commentary (issue #570)', () => {
         return input;
     }
     const offered = () => screen.queryByText('Open commentary') !== null;
+    const first = () => document.querySelector('.result-item .result-label')?.textContent ?? null;
 
-    it.each(['commentary', 'Commentary', 'comm', 'open comm', 'catena', 'aurea', 'catena aurea'])('offers it for "%s" in the reader', async (q) => {
+    it.each(['comme', 'commentary', 'Commentary', 'open commentary', 'caten', 'catena', 'aurea', 'catena aurea'])('offers it for "%s" in the reader', async (q) => {
         await typeQuery(q);
         await waitFor(() => expect(offered()).toBe(true));
     });
 
-    it.each(['co', 'commentator', 'catenary', 'genesis', 'open book'])('does not offer it for "%s"', async (q) => {
+    // What index 0 was before the entry existed: a verse hit for the short words, the reference or book otherwise
+    it.each([
+        ['com', 'Genesis 1:1'],
+        ['cat', 'Genesis 1:1'],
+        ['ope', 'Genesis 1:1'],
+        ['open', 'Genesis 1:1'],
+        ['the', 'Genesis 1:1'],
+        ['John 3:16', 'John 3:16'],
+        ['Col', 'Colossians'],
+        ['Cor', 'Genesis 1:1'],
+        ['commentator', 'Genesis 1:1'],
+        ['catenary', 'Genesis 1:1'],
+        ['open book', 'Genesis 1:1'],
+    ])('does not offer it for "%s", and index 0 stays %s', async (q, top) => {
+        verseHits.ids = ['Gen.1.1'];
         await typeQuery(q);
+        await waitFor(() => expect(first()).toBe(top));
         await new Promise((r) => setTimeout(r, 150));
         expect(offered()).toBe(false);
+        expect(first()).toBe(top);
+    });
+
+    it('a title word shorter than five letters finds nothing', async () => {
+        installed.list = [{ datasetId: 'commentary:x', resource: { title: 'Commentary on the Gospel of Matthew' } }];
+        for (const q of ['the', 'gos', 'mat']) {
+            cleanup();
+            await typeQuery(q);
+            await new Promise((r) => setTimeout(r, 150));
+            expect(offered(), q).toBe(false);
+        }
+        cleanup();
+        await typeQuery('matth');
+        await waitFor(() => expect(offered()).toBe(true));
     });
 
     it('finds no commentary title when none is installed', async () => {
@@ -138,11 +181,30 @@ describe('CommandPalette Open commentary (issue #570)', () => {
         expect(offered()).toBe(false);
     });
 
+    it('offers it once the installed titles arrive after the query was typed', async () => {
+        let release!: () => void;
+        installed.load = () => new Promise((resolve) => { release = () => resolve(CATENA); });
+        await typeQuery('catena');
+        await new Promise((r) => setTimeout(r, 150));
+        expect(offered()).toBe(false);
+        release();
+        await waitFor(() => expect(offered()).toBe(true));
+    });
+
     it('is not offered away from the reader, where the rail menu does not exist either', async () => {
         appState.page.url = new URL('http://localhost/search?q=love');
         await typeQuery('commentary');
         await new Promise((r) => setTimeout(r, 150));
         expect(offered()).toBe(false);
+    });
+
+    it('names the chapter it opens on, and the first pane when the reader is split', async () => {
+        await typeQuery('commentary');
+        await waitFor(() => expect(screen.getByText('In the Study rail, on John 3')).toBeTruthy());
+        cleanup();
+        ui.splitRail = true;
+        await typeQuery('commentary');
+        await waitFor(() => expect(screen.getByText("In the first pane's Study rail, on John 3")).toBeTruthy());
     });
 
     it('Enter asks the reader to open the Commentary tab and navigates nowhere', async () => {
