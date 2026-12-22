@@ -45,6 +45,6 @@ export async function searchWordByLemma(
     testament: Testament = 'all',
 ): Promise<LemmaSearchResult> {
     const pattern = buildWordPattern(word, includeVariants);
-    if (!pattern) return { groups: [], totalHits: 0, totalVerses: 0 };
+    if (!pattern) return { groups: [], totalHits: 0, totalVerses: 0, sharedHits: 0 };
     return lemmaGroupSearch(await candidateVerseIds(translationId, word, includeVariants, testament), pattern);
 }

@@ -84,6 +84,54 @@ export async function strongsSearch(
 // ─── Word-Aligned Lemma Search (issue #27) ─────────────────
 
 /**
+ * Function words whose Strong's number rides on a content word's span (the Greek article, the Hebrew object marker).
+ * Add an entry only with a measurement of the alignment data behind it.
+ * Each maps to the English words that render it, so a query for one of those words inside such a span goes to the rider.
+ */
+export const RIDER_RENDERINGS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+    ['G3588', new Set(['the'])],
+    // The object marker is not translated
+    ['H853', new Set<string>()],
+]);
+
+const WORD = /[\p{L}\p{N}]+(?:['’ʼ][\p{L}\p{N}]+)*/gu;
+
+/**
+ * The IDs one occurrence (matched text starting at `start`) is credited to.
+ * Each covering span is judged on the words of the occurrence inside it: a
+ * span of riders only keeps them all when one of those words is covered by
+ * rider-only spans alone; otherwise a rider counts when one of those words
+ * renders it, and the span's other IDs count when one of those
+ * words is not a rendering of a rider on the span. Span order is kept.
+ */
+function creditedIds(text: string, start: number, covering: AlignedSpan[]): string[] {
+    const words = Array.from(text.matchAll(WORD), w => ({
+        start: start + (w.index ?? 0),
+        end: start + (w.index ?? 0) + w[0].length,
+        word: w[0].toLowerCase(),
+    }));
+    const overlaps = (w: { start: number; end: number }, s: AlignedSpan) => w.start < s.end && w.end > s.start;
+    const ridersOnly = (s: AlignedSpan) => s.strongs.every(sid => RIDER_RENDERINGS.has(sid));
+    const ids = new Set<string>();
+    for (const span of covering) {
+        if (ridersOnly(span)) {
+            // Only for a word nothing else covers: "another’s" split as "another" (G3588) + "s" (G2962) is not the article
+            const alone = words.some(w => overlaps(w, span) && covering.every(s => !overlaps(w, s) || ridersOnly(s)));
+            if (alone) for (const sid of span.strongs) ids.add(sid);
+            continue;
+        }
+        const inSpan = words.filter(w => overlaps(w, span)).map(w => w.word);
+        const renders = (sid: string) => inSpan.some(w => RIDER_RENDERINGS.get(sid)?.has(w));
+        const riders = span.strongs.filter(sid => RIDER_RENDERINGS.has(sid));
+        const content = inSpan.some(w => !riders.some(sid => RIDER_RENDERINGS.get(sid)?.has(w)));
+        for (const sid of span.strongs) {
+            if (RIDER_RENDERINGS.has(sid) ? renders(sid) : content) ids.add(sid);
+        }
+    }
+    return [...ids];
+}
+
+/**
  * Parse a VerseRecord.align JSON string into typed spans.
  * Returns an empty array for absent or malformed alignment.
  */
@@ -105,9 +153,25 @@ export function parseAlignment(align: string | undefined): AlignedSpan[] {
  * phileo (G5368), ahab (H157)…, each carrying its lexicon entry.
  *
  * Occurrences not covered by any span (translator-supplied words, untagged
- * stretches) collect in a trailing group with strongsId null. An occurrence
- * whose span carries several Strong's IDs (e.g. an H853 particle riding on
- * the noun) is attributed to each ID, but totalHits counts it once.
+ * stretches) collect in a trailing group with strongsId null. Otherwise each
+ * covering span is judged on the words of the occurrence that fall inside
+ * it (see creditedIds), and the occurrence counts for every ID any span
+ * credits. For a single word this gives three cases with riders
+ * (RIDER_RENDERINGS):
+ *   1. Only riders are on the span ("the" under G3588): it counts for them.
+ *   2. The word renders a rider on the span ("the" under G3588 G26): it
+ *      counts for that rider only.
+ *   3. Otherwise ("love" under G3588 G26): it counts for the other IDs only.
+ * A phrase is credited the same way word by word, so "the Word" counts for
+ * the article and the noun whether the translation aligns them as one span
+ * or as two. Any other English word of a mixed span (a preposition, say)
+ * goes to the content word, because a span does not say which English word
+ * answers to which ID.
+ *
+ * An occurrence still covered by several IDs (a real compound such as
+ * "twelve", H8147 H6240) is attributed to each of them. totalHits counts
+ * it once; sharedHits counts the occurrences attributed to more than one
+ * group.
  *
  * Like wordSearch this reads only the candidate verses the caller found.
  * Their order decides ties between equally large groups, so pass them
@@ -144,6 +208,7 @@ export async function lemmaGroupSearch(
 
     let totalHits = 0;
     let totalVerses = 0;
+    let sharedHits = 0;
 
     for (const verse of candidates) {
         if (!verse) continue;
@@ -161,9 +226,10 @@ export async function lemmaGroupSearch(
             if (covering.length === 0) {
                 bump(null, verse, surface);
             } else {
-                const ids = new Set<string>();
-                for (const s of covering) for (const sid of s.strongs) ids.add(sid);
-                for (const sid of ids) bump(sid, verse, surface);
+                const credited = creditedIds(m[0], start, covering);
+                if (credited.length === 0) bump(null, verse, surface);
+                if (credited.length > 1) sharedHits++;
+                for (const sid of credited) bump(sid, verse, surface);
             }
         }
         if (verseHit) totalVerses++;
@@ -195,7 +261,7 @@ export async function lemmaGroupSearch(
         b.hitCount - a.hitCount
     );
 
-    return { groups: result, totalHits, totalVerses };
+    return { groups: result, totalHits, totalVerses, sharedHits };
 }
 
 /**
