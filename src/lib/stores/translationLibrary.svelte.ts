@@ -5,9 +5,10 @@
 // source of truth for "what is installed" and for per-translation
 // download/remove progress.
 
-import { getTranslations, getInstalledTranslationIds, getBookList, getResources } from '@codex-scriptura/db';
+import { getInstalledTranslationIds, getBookList, getResources } from '@codex-scriptura/db';
 import type { ResourceDescriptor, Translation } from '@codex-scriptura/core';
 import { installTranslation, removeTranslation } from '../seed';
+import { readCatalog } from '../translation-capabilities';
 import { datasetStatus } from './datasetStatus.svelte';
 
 export type LibraryEntryState = {
@@ -28,7 +29,7 @@ function createTranslationLibrary() {
 
     async function refresh(): Promise<void> {
         const [translations, installed, descriptors] = await Promise.all([
-            getTranslations(),
+            readCatalog(),
             getInstalledTranslationIds(),
             getResources(),
         ]);

@@ -1,6 +1,6 @@
 <script lang="ts">
     import { untrack } from 'svelte';
-    import { strongsSearch, parseStrongsQuery, getLexiconEntry, searchLexicon, getTranslations } from '@codex-scriptura/db';
+    import { strongsSearch, parseStrongsQuery, getLexiconEntry, searchLexicon } from '@codex-scriptura/db';
     import { compareCanonical, strongsIndexDatasetId } from '@codex-scriptura/core';
     import type { Translation, ConcordanceSearchResult, LexicalMatch, LexiconEntry, LemmaGroup, LemmaSearchResult } from '@codex-scriptura/core';
     import type { Testament } from '$lib/search/fulltext';
@@ -9,6 +9,7 @@
     import { buildWordPattern } from '$lib/search/config';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import { strongsSearchNote, wordStudyNote } from '$lib/search/capabilityNotes';
+    import { readCatalog } from '$lib/translation-capabilities';
     import SearchStatus from './SearchStatus.svelte';
     import VerseResultCard from './VerseResultCard.svelte';
 
@@ -146,7 +147,7 @@
             const fellBack = chosen.length === 0;
             if (fellBack) chosen = tagged;
             const downloadable = chosen.length === 0
-                ? (await getTranslations()).filter((t) => t.strongs).map((t) => t.id)
+                ? (await readCatalog()).filter((t) => t.strongs).map((t) => t.id)
                 : [];
             if (gen !== generation) return;
             strongsNote = strongsSearchNote(selected, chosen, fellBack, downloadable);

@@ -1,11 +1,12 @@
 <script lang="ts">
     import { onDestroy, onMount, tick, untrack } from 'svelte';
     import { resolveActiveTranslation } from '$lib/utils/activeTranslation';
+    import { readInstalledTranslations } from '$lib/translation-capabilities';
     import { page } from '$app/state';
     import { afterNavigate } from '$app/navigation';
     import { toast } from '$lib/stores/toast.svelte';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
-    import { getInstalledTranslations, getSavedSearches, saveSearch, deleteSavedSearch, parseStrongsQuery, getTopicById } from '@codex-scriptura/db';
+    import { getSavedSearches, saveSearch, deleteSavedSearch, parseStrongsQuery, getTopicById } from '@codex-scriptura/db';
     import type { Translation, SavedSearch } from '@codex-scriptura/core';
     import type { Testament } from '$lib/search/fulltext';
     import { SearchIndexSet } from '$lib/search/index-set.svelte';
@@ -301,7 +302,7 @@
     onMount(async () => {
         // Installed translations only (issue #238) - catalog-only records
         // (not yet downloaded via the Translation Manager) can't be searched.
-        availableTranslations = await getInstalledTranslations();
+        availableTranslations = await readInstalledTranslations();
         savedSearches = await getSavedSearches();
         // Default selection: KJV when installed, else the first installed.
         const defaultId = resolveActiveTranslation(undefined, availableTranslations.map((t) => t.id)).id;

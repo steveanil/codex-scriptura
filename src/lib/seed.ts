@@ -339,8 +339,9 @@ async function upsertCatalog(catalog: TranslationCatalogEntry[]): Promise<void> 
         try {
             const existing = await db.translations.get(m.id);
             await db.translations.put(catalogRecord(m, existing?.verseCount ?? 0));
-        } catch {
-            // metadata refresh is best-effort
+        } catch (err) {
+            // Best effort: the reader opens on the record it has
+            console.warn(`[seed] The catalog record of ${m.id} could not be refreshed:`, err);
         }
     }
 }
