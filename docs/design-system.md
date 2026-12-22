@@ -191,6 +191,22 @@ Two zones, and a rule for what goes where:
   would fall inside an entity mark or a divergence span sits just after it.
 - Every icon-only control in the bar carries a `title` and an `aria-label`.
 
+### Selection toolbar
+
+Selected verses bring up `SelectionToolbar.svelte` in the pane's text
+column (`.reader-column`, the box around `.reader-content`), never over
+the Study Rail: centred on the column, `--space-6` above its foot
+(`--space-4` on phones, which keeps it 16px clear of the tab bar) and at
+least `--space-4` in from each side. A split shows one per pane, each
+acting on its own pane's selection (#473). It stacks above the text and
+under the rail's menu, the passage picker, the Layers menu, the phone
+sheet and dialogs. It fits by the column's width through container
+queries, never by scrolling sideways on desktop: labelled where it fits,
+then icons only (each action keeps its word as its accessible name, and
+a `title`), then two rows, count and colours above the actions, with
+`--radius-lg` in place of the pill. Phones keep the one labelled row that
+scrolls sideways. The theme popover sits above it in the same column.
+
 ### Decoration grammar
 
 Where the toggle lives is the easy half. The hard half is what several
