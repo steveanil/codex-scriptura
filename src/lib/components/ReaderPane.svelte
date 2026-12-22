@@ -548,6 +548,17 @@
         };
     });
 
+    // A pane too narrow for text and rail lays the rail over the text and hides
+    // the text (StudyRail's container query). Hiding it drops the focus it held
+    // to the page, so give that focus to the rail now covering the text.
+    function keepFocusInPane(e: FocusEvent) {
+        if (e.relatedTarget) return;
+        const column = e.currentTarget as HTMLElement;
+        if (getComputedStyle(column).visibility !== 'hidden') return;
+        if (document.activeElement && document.activeElement !== document.body) return;
+        column.parentElement?.querySelector<HTMLElement>(':scope > .study-rail')?.focus({ preventScroll: true });
+    }
+
     // The dash-joined word the selection sits in: a double-click on "Beth"
     // selects only that much of "Beth–el". Undefined when it cannot be measured.
     function selectedToken(verseEl: Element, selection: Selection): string | undefined {
@@ -570,7 +581,7 @@
 <!-- Main Body: verse text + entity panel -->
 <div class="reader-body">
     <!-- The text column: .reader-content scrolls, this box does not, so the selection toolbar can sit on it -->
-    <div class="reader-column">
+    <div class="reader-column" onfocusout={keepFocusInPane}>
     <div class="reader-content" bind:this={scrollEl} onscroll={handleContentScroll}>
         {#if loading}
             <div class="reader-loading">

@@ -263,6 +263,54 @@ try {
         await setPanes(1);
     }
 
+    // Focus in the text when the rail comes to lie over it moves to the rail, not to the page
+    {
+        const focusNow = () => page.evaluate(() => {
+            const e = document.activeElement;
+            if (!e || e === document.body) return { where: 'the page (body)', ok: false };
+            const pw = e.closest('.pane-wrapper');
+            const inRail = !!e.closest('.study-rail') && pw === document.querySelector('.pane-wrapper');
+            return { where: `${e.tagName.toLowerCase()}.${[...e.classList][0] ?? ''}`, ok: inRail && e.checkVisibility({ visibilityProperty: true }) };
+        });
+        /** Tab from pane 0's rail toggle until focus is in pane 0's text. */
+        async function tabIntoText() {
+            const solo = await page.locator('.pane-extra').count() === 0;
+            await (solo ? page.locator('#study-rail-toggle') : pane(0).locator('.pane-header .rail-toggle-btn')).focus();
+            for (let k = 0; k < 40; k++) {
+                await page.keyboard.press('Tab');
+                if (await page.evaluate(() => !!document.activeElement?.closest('.reader-column') && document.activeElement.closest('.pane-wrapper') === document.querySelector('.pane-wrapper'))) return true;
+            }
+            return false;
+        }
+
+        await setSoloWidth(360);
+        await clickClose(0);
+        await setPanes(1);
+        await page.setViewportSize({ width: 1100, height: 800 });
+        await settle();
+        await openRail(0);
+        const inText = await tabIntoText();
+        await page.keyboard.press('Control+\\');
+        await page.waitForFunction(() => document.querySelectorAll('.pane-wrapper .reader-content').length >= 2, null, { timeout: 30000 });
+        await settle(800);
+        const covered = Math.abs((await measure(0)).rail.width - (await measure(0)).body.width) < 1;
+        const f1 = await focusNow();
+        check('1100: focus in the text, Ctrl+\\ opens a pane and the rail covers the text: focus is on pane 1\'s rail', inText && covered && f1.ok, inText ? `${covered ? 'covered' : 'not covered'}, focus on ${f1.where}` : 'Tab never reached the text');
+
+        await clickClose(0);
+        await setPanes(2);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await settle();
+        await openRail(0);
+        const inText2 = await tabIntoText();
+        await page.setViewportSize({ width: 1024, height: 800 });
+        await settle(800);
+        const f2 = await focusNow();
+        check('two panes: focus in the text, the window narrows until the rail covers it: focus is on pane 1\'s rail', inText2 && f2.ok, inText2 ? `focus on ${f2.where}` : 'Tab never reached the text');
+        await clickClose(0);
+        await setPanes(1);
+    }
+
     // Dragging the handle to the window's left edge stops at the bound
     {
         await setSoloWidth(360);

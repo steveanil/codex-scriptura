@@ -117,6 +117,7 @@
     class:sheet-full={sheetStop === 'full'}
     style="width: {width}px"
     aria-label="Study rail"
+    tabindex="-1"
 >
     <button
         class="sheet-handle"
