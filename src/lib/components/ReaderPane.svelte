@@ -246,24 +246,35 @@
         rail.show({ id: 'commentary', kind: 'commentary', title: 'Commentary' });
     }
 
+    let commentaryFocusWanted = $state(false);
     /**
      * For a caller outside the rail (the command palette, issue #570), whose
      * own control is gone once it closes: open the tab, then move focus into
-     * it. The passage bar's reference names what is shown; the panel draws it
-     * once its catalog is read, so wait for it a little before falling back
-     * to the rail's first control.
+     * it. The panel takes the focus when it has drawn its passage bar, however
+     * long that is, unless the reader has moved on by then.
      */
-    export async function openCommentaryAndFocus() {
+    export function openCommentaryAndFocus() {
         openCommentaryTab();
-        const body = scrollEl?.closest('.reader-body');
-        for (let i = 0; body && i < 60; i++) {
-            await tick();
-            const ref = body.querySelector<HTMLElement>('.study-rail .commentary-panel .passage-ref');
-            if (ref) return ref.focus();
-            await new Promise((r) => setTimeout(r, 50));
-        }
-        body?.querySelector<HTMLElement>('.study-rail .rail-body :is(button, a[href]), .study-rail .rail-close')?.focus();
+        commentaryFocusWanted = true;
     }
+    function commentaryFocusSettled(taken: boolean) {
+        commentaryFocusWanted = false;
+        // No passage bar to take it, so the rail's own button does
+        if (!taken) scrollEl?.closest('.reader-body')?.querySelector<HTMLElement>('.study-rail .rail-close')?.focus();
+    }
+    // Moving on is a press or a focus anywhere, or the commentary no longer in
+    // front. A key press is not: a screen reader's own keys would count.
+    $effect(() => {
+        if (!commentaryFocusWanted) return;
+        const drop = () => { commentaryFocusWanted = false; };
+        if (activeTab?.kind !== 'commentary') return drop();
+        window.addEventListener('pointerdown', drop, true);
+        window.addEventListener('focusin', drop, true);
+        return () => {
+            window.removeEventListener('pointerdown', drop, true);
+            window.removeEventListener('focusin', drop, true);
+        };
+    });
 
     // The commentary keeps its place in the tab (issue #537), and the panel
     // is its only writer. The qualifier names the commentary; where it is
@@ -860,6 +871,8 @@
                         saved={tab.payload as CommentaryPlace | undefined}
                         onSave={saveCommentaryPlace}
                         onResource={nameCommentary}
+                        focusWanted={commentaryFocusWanted}
+                        onFocusSettled={commentaryFocusSettled}
                     />
                 {:else if tab.kind === 'lineage'}
                     {@const p = tab.payload as LineagePayload}

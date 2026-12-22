@@ -33,6 +33,8 @@
         saved,
         onSave,
         onResource,
+        focusWanted = false,
+        onFocusSettled,
     }: {
         bookId: string;
         chapter: number;
@@ -46,6 +48,10 @@
         onSave?: (place: CommentaryPlace) => void;
         /** The current commentary's title, or null when there is none; said once the catalogue is read and on every change after. */
         onResource?: (title: string | null) => void;
+        /** True while the host wants keyboard focus in here: the passage reference takes it as soon as there is one. */
+        focusWanted?: boolean;
+        /** The answer to `focusWanted`: true when the passage reference took focus, false when the list failed or is empty and there is none. */
+        onFocusSettled?: (taken: boolean) => void;
     } = $props();
     const uid = $props.id();
 
@@ -217,6 +223,16 @@
 
     let refButton = $state<HTMLButtonElement>();
     const focusRef = () => tick().then(() => refButton?.focus());
+    $effect(() => {
+        if (!focusWanted || (catalog === null && !catalogFailed)) return;
+        const hasBar = !catalogFailed && current !== null;
+        // The bar is drawn but not bound yet; this runs again when it is
+        if (hasBar && !refButton) return;
+        untrack(() => {
+            if (hasBar) refButton?.focus();
+            onFocusSettled?.(hasBar);
+        });
+    });
     function go(id: string, focus = false) {
         last = null;
         set(choosePassage(place, id));

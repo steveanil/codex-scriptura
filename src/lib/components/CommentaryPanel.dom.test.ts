@@ -9,7 +9,8 @@ import type { CommentaryPlace } from '$lib/commentary-reading';
 import CommentaryPanel from './CommentaryPanel.svelte';
 
 vi.mock('$lib/seed', () => ({ retryDataset: vi.fn() }));
-let manifest: DatasetManifest | null = null;
+// A promise here holds the list back until the test settles it
+let manifest: DatasetManifest | null | Promise<DatasetManifest | null> = null;
 vi.mock('$lib/data-manifest', async (original) => ({ ...(await original<typeof import('$lib/data-manifest')>()), getDataManifest: async () => manifest }));
 // A test can stand in for the chapter query to hold it pending or make it fail; otherwise the real one runs
 let chapterQuery: typeof GetChapter | null = null;
@@ -713,5 +714,66 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('The commentary list could not be read.'));
         expect(container.textContent).not.toContain('Loading the commentary list');
         spy.mockRestore();
+    });
+
+    // The host asks (issue #570); the panel answers when it knows whether there is a passage bar
+    describe('asked for focus', () => {
+        let list: { arrives: (m: DatasetManifest | null) => void; fails: (why: Error) => void };
+        const hold = () => { manifest = new Promise((arrives, fails) => { list = { arrives, fails }; }); };
+        const settle = () => new Promise((r) => setTimeout(r, 20));
+
+        it('waits for the list, then gives it to the passage reference and says so once', async () => {
+            await receipt(DATASET);
+            hold();
+            const onFocusSettled = vi.fn();
+            const { container } = mount({ focusWanted: true, onFocusSettled });
+            await settle();
+            expect(container.textContent).toContain('Loading the commentary list');
+            expect(onFocusSettled).not.toHaveBeenCalled();
+            expect(document.activeElement).toBe(document.body);
+            list.arrives(asManifest([[DATASET, RESOURCE, 'Catena Aurea']]));
+            await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.passage-ref')));
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            expect(onFocusSettled.mock.calls).toEqual([[true]]);
+        });
+
+        it('gives it at once when it is asked with the passage already on show', async () => {
+            await receipt(DATASET);
+            const onFocusSettled = vi.fn();
+            const { container, rerender } = mount({ onFocusSettled });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            expect(document.activeElement).toBe(document.body);
+            await rerender({ focusWanted: true });
+            expect(document.activeElement).toBe(q(container, '.passage-ref'));
+            expect(onFocusSettled.mock.calls).toEqual([[true]]);
+        });
+
+        it('takes none when the request was withdrawn before the list came', async () => {
+            await receipt(DATASET);
+            hold();
+            const onFocusSettled = vi.fn();
+            const { container, rerender } = mount({ focusWanted: true, onFocusSettled });
+            await settle();
+            await rerender({ focusWanted: false });
+            list.arrives(asManifest([[DATASET, RESOURCE, 'Catena Aurea']]));
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            expect(document.activeElement).toBe(document.body);
+            expect(onFocusSettled).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['could not be read', () => list.fails(new Error('IndexedDB is closed')), 'The commentary list could not be read.'],
+            ['is empty', () => list.arrives(asManifest([])), 'This build carries no commentary yet.'],
+        ])('says there is nothing to focus when the list %s', async (_, end, message) => {
+            hold();
+            const onFocusSettled = vi.fn();
+            const { container } = mount({ focusWanted: true, onFocusSettled });
+            await settle();
+            expect(onFocusSettled).not.toHaveBeenCalled();
+            end();
+            await vi.waitFor(() => expect(container.textContent).toContain(message));
+            await vi.waitFor(() => expect(onFocusSettled.mock.calls).toEqual([[false]]));
+            expect(document.activeElement).toBe(document.body);
+        });
     });
 });
