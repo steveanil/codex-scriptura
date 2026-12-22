@@ -117,7 +117,6 @@
     class:sheet-full={sheetStop === 'full'}
     style="width: {width}px"
     aria-label="Study rail"
-    tabindex="-1"
 >
     <button
         class="sheet-handle"
@@ -268,10 +267,13 @@
         background: var(--color-bg-elevated);
         border-left: 1px solid var(--color-border);
     }
-    /* The rail takes focus when it comes to cover the text it held. The
-       global ring sits outside the box, which the pane clips, so draw it inside. */
-    .study-rail:focus-visible {
-        box-shadow: inset 0 0 0 2px var(--color-accent);
+    /* A panel's scroller takes focus when the rail comes to cover the text
+       that held it (ReaderPane). The global ring sits outside the box, which
+       the rail clips, so draw it inside. Never on the phone sheet. */
+    @media (min-width: 769px) {
+        .study-rail :global([data-rail-focus]:focus-visible) {
+            box-shadow: inset 0 0 0 2px var(--color-accent);
+        }
     }
     .study-rail.resizing {
         user-select: none;

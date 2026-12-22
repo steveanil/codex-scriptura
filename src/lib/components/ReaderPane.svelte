@@ -556,7 +556,31 @@
         const column = e.currentTarget as HTMLElement;
         if (getComputedStyle(column).visibility !== 'hidden') return;
         if (document.activeElement && document.activeElement !== document.body) return;
-        column.parentElement?.querySelector<HTMLElement>(':scope > .study-rail')?.focus({ preventScroll: true });
+        const body = column.parentElement?.querySelector<HTMLElement>(':scope > .study-rail .rail-body');
+        if (body) focusRailContent(body);
+    }
+
+    // The panel's own scroller takes it, so the keys that scroll still scroll.
+    // It is focusable only while it holds this focus: made permanent, a click
+    // in the text would focus it and the keys would start from there instead.
+    function focusRailContent(body: HTMLElement) {
+        let target = body;
+        const walker = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            const el = n as HTMLElement;
+            if (el.clientHeight > 0 && /auto|scroll/.test(getComputedStyle(el).overflowY)) {
+                target = el;
+                break;
+            }
+        }
+        const added = !target.hasAttribute('tabindex');
+        if (added) target.setAttribute('tabindex', '-1');
+        target.dataset.railFocus = '';
+        target.addEventListener('blur', () => {
+            if (added) target.removeAttribute('tabindex');
+            delete target.dataset.railFocus;
+        }, { once: true });
+        target.focus({ preventScroll: true });
     }
 
     // The dash-joined word the selection sits in: a double-click on "Beth"
