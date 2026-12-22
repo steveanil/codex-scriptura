@@ -121,3 +121,15 @@ describe('a passage joined over a chapter end (issue #541)', () => {
         expect(excerptProvenance([joined], { ...none, citationCorrections: [{ ...fix, chapter: 15, verseStart: 39 }] }).get(joined.id)![1].citation).toBe('unverified');
     });
 });
+
+describe('the occurrence a citation correction names, beside a passage joined over a chapter end (issue #541)', () => {
+    it('counts the joined passage as the first block of its second range, so a repeat of that range is the second', () => {
+        const at = (id: string, startRef: string, endRef: string, leaf: number): TracedEntry => ({ id, startRef, endRef, content: `> A lemma.\n\n**Augustine.** (*Aug. Ev. ${leaf}.*) The excerpt read on leaf ${leaf}.`, source: { item: 'scan', leafStart: leaf, leafEnd: leaf }, item: 'scan', excerptLeaves: [leaf] });
+        // Parsed as 15:39, 16:1-4, 16:1-4, 16:5-12; the join made the first two one passage
+        const entries = [at('catena-matt-15-39-16-4', 'Matt.15.39', 'Matt.16.4', 180), at('catena-matt-16-1-4', 'Matt.16.1', 'Matt.16.4', 181), at('catena-matt-16-5-12', 'Matt.16.5', 'Matt.16.12', 182)];
+        const fix = (occurrence: number, leaf: number) => ({ item: 'scan', chapter: 16, verseStart: 1, verseEnd: 4, occurrence, excerpt: 1, citation: `Aug. Ev. ${leaf}.`, leaf, note: 'Margin read on the page image, 2026-12-21.' });
+        const status = (corrections: ReturnType<typeof fix>[]) => { const got = excerptProvenance(entries, { ...none, citationCorrections: corrections }); return entries.map((e) => got.get(e.id)![0].citation); };
+        expect(status([fix(2, 181)])).toEqual(['unverified', 'checked', 'unverified']);
+        expect(status([fix(1, 180)])).toEqual(['checked', 'unverified', 'unverified']);
+    });
+});
