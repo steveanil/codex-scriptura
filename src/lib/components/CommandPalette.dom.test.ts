@@ -9,7 +9,10 @@ const manager = vi.hoisted(() => ({
     releaseIndex: vi.fn(),
 }));
 
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+const nav = vi.hoisted(() => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', () => nav);
+const appState = vi.hoisted(() => ({ page: { url: new URL('http://localhost/read?book=Gen&chapter=1') } }));
+vi.mock('$app/state', () => appState);
 vi.mock('$lib/stores/preferences.svelte', () => ({ preferences: prefs }));
 vi.mock('$lib/search/index-manager', () => manager);
 // Just the query chain the note lookup uses
@@ -29,9 +32,12 @@ const fakeDb = vi.hoisted(() => ({
 vi.mock('@codex-scriptura/db', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@codex-scriptura/db')>()),
     db: fakeDb,
+    getInstalledCommentaries: async () => installed.list,
 }));
+const installed = vi.hoisted(() => ({ list: [] as Array<{ datasetId: string; resource: { title: string } }> }));
 
 import CommandPalette from './CommandPalette.svelte';
+import { ui } from '$lib/stores/ui.svelte';
 
 beforeEach(() => {
     prefs.value.activeTranslation = 'KJV';
@@ -94,5 +100,58 @@ describe('CommandPalette note search (issue #47)', () => {
         await fireEvent.input(input, { target: { value: 'loved world' } });
         await waitFor(() => expect(document.querySelectorAll('.note-icon')).toHaveLength(1));
         expect(screen.getByText('loved the world')).toBeTruthy();
+    });
+});
+
+describe('CommandPalette Open commentary (issue #570)', () => {
+    beforeEach(() => {
+        appState.page.url = new URL('http://localhost/read?book=Gen&chapter=1');
+        installed.list = [{ datasetId: 'commentary:catena-aurea', resource: { title: 'Catena Aurea' } }];
+        nav.goto.mockClear();
+    });
+
+    async function typeQuery(value: string) {
+        render(CommandPalette);
+        await toggle();
+        const input = await screen.findByPlaceholderText(/Search verses, books, or notes/);
+        await new Promise((r) => setTimeout(r, 0)); // the installed titles load on open
+        await fireEvent.input(input, { target: { value } });
+        return input;
+    }
+    const offered = () => screen.queryByText('Open commentary') !== null;
+
+    it.each(['commentary', 'Commentary', 'comm', 'open comm', 'catena', 'aurea', 'catena aurea'])('offers it for "%s" in the reader', async (q) => {
+        await typeQuery(q);
+        await waitFor(() => expect(offered()).toBe(true));
+    });
+
+    it.each(['co', 'commentator', 'catenary', 'genesis', 'open book'])('does not offer it for "%s"', async (q) => {
+        await typeQuery(q);
+        await new Promise((r) => setTimeout(r, 150));
+        expect(offered()).toBe(false);
+    });
+
+    it('finds no commentary title when none is installed', async () => {
+        installed.list = [];
+        await typeQuery('catena');
+        await new Promise((r) => setTimeout(r, 150));
+        expect(offered()).toBe(false);
+    });
+
+    it('is not offered away from the reader, where the rail menu does not exist either', async () => {
+        appState.page.url = new URL('http://localhost/search?q=love');
+        await typeQuery('commentary');
+        await new Promise((r) => setTimeout(r, 150));
+        expect(offered()).toBe(false);
+    });
+
+    it('Enter asks the reader to open the Commentary tab and navigates nowhere', async () => {
+        const before = ui.commentaryRequest;
+        const input = await typeQuery('commentary');
+        await waitFor(() => expect(offered()).toBe(true));
+        await fireEvent.keyDown(input, { key: 'Enter' });
+        expect(ui.commentaryRequest).toBe(before + 1);
+        expect(nav.goto).not.toHaveBeenCalled();
+        expect(screen.queryByPlaceholderText(/Search verses, books, or notes/)).toBeNull();
     });
 });

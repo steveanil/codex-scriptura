@@ -44,8 +44,16 @@ export class UIState {
     // in the sidebar (issue #322); same counter idiom as notePrefill.
     noteEditRequest = $state<{ id: string; request: number }>({ id: '', request: 0 });
 
+    // One-shot request from the command palette to open the reader's
+    // Commentary tab (issue #570); same counter idiom as commandPaletteRequest.
+    commentaryRequest = $state(0);
+
     openCommandPalette() {
         this.commandPaletteRequest++;
+    }
+
+    openCommentary() {
+        this.commentaryRequest++;
     }
 
     /** Open the annotation sidebar with the note editor pre-populated and anchored to explicit OSIS ids. */
