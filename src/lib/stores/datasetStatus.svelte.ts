@@ -41,6 +41,11 @@ function createDatasetStatusStore() {
         return queue.find((q) => q.id === id);
     }
 
+    /** Being replaced while its installed copy stays in use: `state` says installed, the progress displays say how far along. */
+    function isUpdating(q: DatasetProgress): boolean {
+        return installed.has(q.id) && q.fraction !== null && q.fraction < 1 && !(q.id in failed);
+    }
+
     return {
         get installed() { return installed; },
         get resourceCatalogStale() { return resourceCatalogStale; },
@@ -49,13 +54,17 @@ function createDatasetStatusStore() {
         get failed() { return failed; },
         /** The dataset currently downloading, if any. */
         get active(): DatasetProgress | undefined {
-            return queue.find((q) => q.fraction !== null && q.fraction < 1 && !installed.has(q.id));
+            return queue.find((q) => isUpdating(q) || (q.fraction !== null && q.fraction < 1 && !installed.has(q.id)));
         },
         /** True once the boot-critical datasets are in and the reader may open. */
         get criticalDone() { return phase === 'enhancing' || phase === 'done'; },
         /** Datasets still to come this boot (queued or in flight). */
         get remaining(): DatasetProgress[] {
-            return queue.filter((q) => !installed.has(q.id) && !(q.id in failed));
+            return queue.filter((q) => isUpdating(q) || (!installed.has(q.id) && !(q.id in failed)));
+        },
+        isUpdating(id: string): boolean {
+            const q = entry(id);
+            return q !== undefined && isUpdating(q);
         },
 
         watch,

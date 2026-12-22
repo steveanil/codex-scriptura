@@ -477,7 +477,7 @@ describe('commentary datasets (issue #83)', () => {
 describe("Strong's postings install beside their translation (issue #166)", () => {
     const tagged = (n: number, text: string, lemmas: string) => ({ ...verse('DBY', n), text, lemmas });
     const dbyV1 = entry('translation:dby', ['dby-verses.json'], 1, { translation: { ...translationMeta('DBY', 'Darby Translation'), strongs: true } });
-    const dbyV2 = { ...dbyV1, version: 'd2d2'.padEnd(12, '0'), contentHash: hash('d2d2') };
+    const dbyV2 = { ...dbyV1, version: 'd2d2'.padEnd(12, '0'), contentHash: hash('d2d2'), recordCount: 2 };
     const indexFor = (parent: DatasetManifestEntry, seed: string) =>
         entry('strongs-index:dby', ['strongs-index-dby.json'], 1, { version: seed.padEnd(12, '0'), contentHash: hash(seed), derivedFrom: { id: parent.id, contentHash: parent.contentHash } });
 
@@ -520,11 +520,11 @@ describe("Strong's postings install beside their translation (issue #166)", () =
                 await seedCritical();
                 requested.length = 0;
                 const enhancing = seedEnhancements();
-                // The replacement's first transaction has run: v1 verses and v1 postings left together
+                // While v2 downloads, v1 stays: its verses and its postings, together
                 await vi.waitFor(() => expect(requested).toContain('dby-verses.json'));
                 expect(requested).not.toContain('strongs-index-dby.json');
-                expect(await getInstalledDataset('strongs-index:dby')).toBeUndefined();
-                expect(await db.strongsPostings.where('translationId').equals('DBY').count()).toBe(0);
+                expect((await getInstalledDataset('translation:dby'))?.version).toBe(dbyV1.version);
+                expect((await strongsSearch('DBY', 'H7225')).map((r) => r.verse.osisId)).toEqual(['Gen.1.1']);
                 releaseVerses();
                 // v2 verses and receipt are in, the v2 postings are still downloading
                 await vi.waitFor(() => expect(requested).toContain('strongs-index-dby.json'));

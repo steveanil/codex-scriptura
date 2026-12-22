@@ -2,9 +2,10 @@ import 'fake-indexeddb/auto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatasetManifest, DatasetManifestEntry, RawVerse, ResourceDescriptor, StrongsPosting, TranslationMeta } from '@codex-scriptura/core';
 import { strongsIndexDatasetId, translationDatasetId } from '@codex-scriptura/core';
-import { db, getInstalledDataset } from '@codex-scriptura/db';
+import { db, getInstalledDataset, strongsSearch } from '@codex-scriptura/db';
 import { resetDataManifest } from './data-manifest';
 import { seedCritical, seedEnhancements } from './seed';
+import { datasetStatus } from './stores/datasetStatus.svelte';
 import { seedStatus } from './stores/seedStatus.svelte';
 import { translationLibrary } from './stores/translationLibrary.svelte';
 
@@ -58,7 +59,7 @@ function deployOf(id: string, { release, flags, parts, postings }: Copy): Deploy
     };
 }
 
-const verse = (n: number, text: string, extra: Partial<RawVerse> = {}): RawVerse => ({ osisId: `Gen.1.${n}`, book: 'Gen', chapter: 1, verse: n, text, ...extra });
+const verse = (n: number, text: string, extra: Partial<RawVerse> = {}): RawVerse => ({ translation: '', osisId: `Gen.1.${n}`, book: 'Gen', chapter: 1, verse: n, text, ...extra });
 const OLD_VERSES = [
     verse(1, 'In the beginning God', { lemmas: 'H7225 H8064', align: '[[7,16,"H7225"],[17,20,"H8064"]]' }),
     verse(2, 'And the earth was waste', { lemmas: 'H8064 H1961', align: '[[8,13,"H8064"]]' }),
@@ -114,6 +115,7 @@ beforeAll(() => {
 });
 beforeEach(async () => {
     warn.mockReset().mockImplementation(() => {});
+    fakeFetch.mockClear();
     await Promise.all(db.tables.map((t) => t.clear()));
 });
 afterEach(() => { seedStatus.failures.length = 0; });
@@ -147,5 +149,113 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s with numbers, starti
         expect(warn.mock.calls.filter(([message]) => String(message).includes(`catalog record of ${id} `))).toHaveLength(1);
         expect(await db.translations.get(id)).toMatchObject({ strongs: true, aligned: true });
         expect(await capabilities(id)).toEqual(WITHDRAWN);
+    });
+});
+
+/** The corrected copy: the same verses without numbers, one more of them, in two parts and with no postings. */
+const NEW_VERSES = [...OLD_VERSES.map(({ osisId, verse: n, text }) => ({ ...verse(n, `${text}.`), osisId })), verse(4, 'And God saw the light.')];
+const corrected: Copy = { release: 'new', flags: { strongsWithdrawn: true }, parts: [NEW_VERSES.slice(0, 2), NEW_VERSES.slice(2)] };
+
+type Fault = { over?: (d: Deploy, id: string) => void; statuses?: (id: string) => Record<string, number>; breakWrites?: () => () => void; reason: RegExp };
+const part = (id: string, n: number) => `${id.toLowerCase()}-verses-new-part${n}.json`;
+
+/** Everything that can go wrong between a new manifest and a finished replacement. */
+const FAULTS: Record<string, Fault> = {
+    'the second file answers HTTP 503': { statuses: (id) => ({ [part(id, 2)]: 503 }), reason: /part2\.json is missing or not JSON/ },
+    'every file answers HTTP 503': { statuses: (id) => ({ [part(id, 1)]: 503, [part(id, 2)]: 503 }), reason: /part1\.json is missing or not JSON/ },
+    'the host answers with the app page instead of a file': { over: (d, id) => { delete d[part(id, 2)]; }, reason: /part2\.json is missing or not JSON/ },
+    'the files hold fewer verses than the manifest says': { over: (d, id) => { d[part(id, 2)] = NEW_VERSES.slice(2, 3); }, reason: /holds 3 records and the manifest says 4/ },
+    'a later verse has no text': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], { ...NEW_VERSES[3], text: '' }]; }, reason: /record 4 \(Gen\.1\.4\) is not a complete verse/ },
+    'a later record is not a verse at all': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], null]; }, reason: /TypeError/ },
+    'a verse arrives twice': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], NEW_VERSES[2]]; }, reason: /Gen\.1\.3 is in it twice/ },
+    'the database fails half way through the swap': {
+        breakWrites: () => {
+            const write = db.verses.bulkPut.bind(db.verses) as (items: readonly unknown[]) => PromiseLike<unknown>;
+            const failing = vi.spyOn(db.verses, 'bulkPut').mockImplementation((async (items: readonly unknown[]) => { await write(items.slice(0, 2)); throw new Error('the disk is full'); }) as never);
+            return () => failing.mockRestore();
+        },
+        reason: /the disk is full/,
+    },
+};
+
+describe.each(['ASV', 'BSB'])('a device holding only the %s, when its update goes wrong', (id) => {
+    it.each(Object.entries(FAULTS))('%s: the old text opens, online and offline, and the next start updates it', async (_what, fault) => {
+        await installOnly(id);
+        const before = await held(id);
+        const update = deployOf(id, corrected);
+        fault.over?.(update, id);
+        const repair = fault.breakWrites?.();
+
+        // The start with the failing update opens, and says the installed copy is still in use
+        await start(update, fault.statuses?.(id));
+        repair?.();
+        expect(await held(id)).toEqual(before);
+        expect(seedStatus.failures).toEqual([{ dataset: `${id} text`, message: expect.stringMatching(fault.reason), kept: true }]);
+        expect(datasetStatus.phase).toBe('enhancing');
+        expect(await capabilities(id)).toEqual(WITHDRAWN);
+        expect((await db.translations.get(id))?.verseCount).toBe(3);
+
+        // A later start without a network opens on the same copy
+        await start({});
+        expect(await held(id)).toEqual(before);
+        expect(translationLibrary.isInstalled(id)).toBe(true);
+        expect(await capabilities(id)).toEqual(WITHDRAWN);
+
+        // And the next one that reaches the deploy replaces the text, with its postings and search index
+        await start(deployOf(id, corrected));
+        await seedEnhancements();
+        expect(seedStatus.failures).toEqual([]);
+        const after = await held(id);
+        expect(after.verses.map((v) => [v.text, v.lemmas, v.align])).toEqual(NEW_VERSES.map((v) => [v.text, undefined, undefined]));
+        expect(after.receipt).toMatchObject({ recordCount: 4 });
+        expect(after.receipt?.contentHash).not.toBe(before.receipt?.contentHash);
+        expect([after.postings, after.indexes, after.postingsReceipt]).toEqual([[], [], undefined]);
+        expect(await capabilities(id)).toEqual(WITHDRAWN);
+    });
+});
+
+describe('a tagged translation whose update fails', () => {
+    // The next KJV: the same verses with one added, and postings built from that copy
+    const next: Copy = {
+        release: 'new', flags: { strongs: true, aligned: true },
+        parts: [[...OLD_VERSES, verse(4, 'And God saw the light', { lemmas: 'H7220', align: '[[8,11,"H7220"]]' })]],
+        postings: [...OLD_POSTINGS, { strongsId: 'H7220', osisIds: ['Gen.1.4'] }],
+    };
+    const answer = async (strongsId: string) => (await strongsSearch('KJV', strongsId)).map((r) => r.verse.osisId);
+
+    it("keeps its old postings beside its old verses and still answers a Strong's search, until the update succeeds", async () => {
+        await installOnly('KJV');
+        const before = await held('KJV');
+
+        await start(deployOf('KJV', next), { 'kjv-verses-new-part1.json': 503 });
+        await seedEnhancements();
+        expect(await held('KJV')).toEqual(before);
+        expect(await answer('H8064')).toEqual(['Gen.1.1', 'Gen.1.2', 'Gen.1.3']);
+        expect(await capabilities('KJV')).toEqual({ strongs: true, aligned: true, strongsWithdrawn: undefined });
+        // The new postings belong to a text this device does not have yet
+        expect(fakeFetch.mock.calls.map(([url]) => String(url))).not.toContain('/data/strongs-index-kjv-new.json');
+
+        await start(deployOf('KJV', next));
+        await seedEnhancements();
+        expect(await answer('H7220')).toEqual(['Gen.1.4']);
+        expect(seedStatus.failures).toEqual([]);
+    });
+});
+
+describe('what the boot screen says during an update', () => {
+    it('the translation being replaced is in use and shown as on its way, not as ready', async () => {
+        await installOnly('ASV');
+        await vi.waitFor(() => expect(datasetStatus.isInstalled('translation:asv')).toBe(true));
+        const seen: unknown[] = [];
+        fakeFetch.mockImplementationOnce(async () => new Response(JSON.stringify(deployOf('ASV', corrected)['manifest.json'])));
+        fakeFetch.mockImplementationOnce(async () => {
+            await new Promise((r) => setTimeout(r, 0));
+            seen.push([datasetStatus.state('translation:asv'), datasetStatus.isUpdating('translation:asv'), datasetStatus.active?.id, datasetStatus.remaining[0]?.id]);
+            return new Response(JSON.stringify(corrected.parts[0]));
+        });
+        await start(deployOf('ASV', corrected));
+        expect(seen).toEqual([['installed', true, 'translation:asv', 'translation:asv']]);
+        expect(datasetStatus.isUpdating('translation:asv')).toBe(false);
+        expect(datasetStatus.remaining.map((d) => d.id)).not.toContain('translation:asv');
     });
 });

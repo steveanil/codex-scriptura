@@ -211,7 +211,7 @@ Auto-saved. A sticky section rail on the left (scroll-spied; a chip row on phone
 - Installable PWA (standalone display); everything except place-map tiles and the commentary's links out to scanned pages works offline once seeded/downloaded.
 - Service worker precaches the app shell only (seed data is fetched once into IndexedDB, never cached); navigations are network-first with an offline shell fallback; deploys take effect immediately.
 - Boot: the reader opens as soon as the manifest and the active translation are installed; the first-run screen lists every dataset with its size and a progress bar, and after that a quiet strip above the reader shows what is still arriving. Multi-tab upgrade notice; a failure before the reader is up shows a retry screen.
-- Datasets install one at a time and each is either complete or absent (an interrupted install restarts next boot). One failure shows a dismissible banner with Retry instead of blocking boot, and a feature that needs the missing dataset shows a skeleton, a retry or an empty state in its place until it lands.
+- Datasets install one at a time and each is either complete or absent (an interrupted install restarts next boot). An installed translation stays readable until its update has arrived whole and been checked; an update that fails or is interrupted leaves the old text in use, the banner says so, and the next start tries again. One failure shows a dismissible banner with Retry instead of blocking boot, and a feature that needs the missing dataset shows a skeleton, a retry or an empty state in its place until it lands.
 - **What's New** - auto-opens once after an update (silent on true first run), sidebar badge until seen, last 5 entries, reopenable from the sidebar or Settings.
 
 ---

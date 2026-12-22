@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi, type MockInstance } from 'vitest';
 import Dexie from 'dexie';
 import type { DatasetManifestEntry, InstalledDataset } from '@codex-scriptura/core';
 
@@ -223,7 +223,9 @@ describe('reconciliation', () => {
         expect((await m.db.translations.get('KJV'))?.verseCount).toBe(1);
     });
 
-    it('a failed translation replacement leaves no identity and no stale cache; the catalog record waits for the last part', async () => {
+    it('a translation install that fails with no installed copy leaves no identity and no stale cache; the catalog record waits for the last part', async () => {
+        // Rows without a receipt: an earlier install that never finished
+        await m.forgetDataset('translation:kjv');
         await m.db.searchIndexes.put({ id: 'minisearch:KJV', translationId: 'KJV', serializedIndex: '{}', verseCount: 1, createdAt: 1 });
         const kjv = { id: 'KJV', name: 'KJV', abbreviation: 'KJV', language: 'en', license: 'PD', description: '', verseCount: 0 };
         const e = entry('translation:kjv', 'kjv3', 2);
@@ -252,6 +254,89 @@ describe('reconciliation', () => {
         expect((await m.db.translations.get('KJV'))?.verseCount).toBe(2);
     });
 
+    describe('an installed translation is replaced whole or not at all (issue #562)', () => {
+        const asv = { id: 'ASV', name: 'ASV', abbreviation: 'ASV', language: 'en', license: 'PD', description: '', verseCount: 0 };
+        const verse = (n: number, text: string) => ({ id: `ASV.Gen.1.${n}`, translationId: 'ASV', book: 'Gen', chapter: 1, verse: n, osisId: `Gen.1.${n}`, text });
+        type Verse = ReturnType<typeof verse>;
+        const NEW = [verse(1, 'new 1'), verse(2, 'new 2'), verse(3, 'new 3')];
+        async function* inParts(...parts: Verse[][]) {
+            for (const [index, records] of parts.entries()) yield { records, index, count: parts.length };
+        }
+        const held = async () => ({
+            verses: (await m.db.verses.where('translationId').equals('ASV').toArray()).map((v) => v.text),
+            index: await m.db.searchIndexes.get('minisearch:ASV'),
+            postings: await m.db.strongsPostings.where('translationId').equals('ASV').toArray(),
+            receipts: [await m.getInstalledDataset('translation:asv'), await m.getInstalledDataset('strongs-index:asv')],
+            catalog: await m.db.translations.get('ASV'),
+        });
+        const update = (records: AsyncIterable<{ records: Verse[]; index: number; count: number }>, recordCount = 3, onProgress?: (f: number) => void) =>
+            m.installDatasetStream(entry('translation:asv', 'a2', recordCount), m.translationInstallPlan(asv), records, onProgress, 'asv');
+        let before: Awaited<ReturnType<typeof held>>;
+
+        beforeEach(async () => {
+            await m.removeTranslationData('ASV');
+            await m.installTranslationDataset(entry('translation:asv', 'a1', 2), asv, [verse(1, 'old 1'), verse(2, 'old 2')]);
+            await m.installDatasetStream(entry('strongs-index:asv', 'ia1', 1), m.strongsIndexPlan('ASV'), m.singlePart([{ strongsId: 'H430', osisIds: ['Gen.1.1'] }]));
+            await m.db.searchIndexes.put({ id: 'minisearch:ASV', translationId: 'ASV', serializedIndex: '{}', key: 'old', createdAt: 1 });
+            before = await held();
+            expect(before.verses).toEqual(['old 1', 'old 2']);
+        });
+        afterAll(async () => {
+            await m.removeTranslationData('ASV');
+            await m.db.translations.delete('ASV');
+        });
+
+        it.each<[string, () => Promise<unknown>, RegExp]>([
+            ['the download stops after the first part', () => update((async function* () { yield { records: NEW.slice(0, 2), index: 0, count: 2 }; throw new Error('network dropped'); })()), /network dropped/],
+            ['a record is missing', () => update(inParts(NEW.slice(0, 2))), /translation:asv.*holds 2 records and the manifest says 3/],
+            ['there is a record too many', () => update(inParts(NEW), 2), /translation:asv.*holds 3 records and the manifest says 2/],
+            ['a later verse has no text', () => update(inParts(NEW.slice(0, 2), [verse(3, '')])), /translation:asv.*record 3 \(Gen\.1\.3\) is not a complete verse/],
+            ['a later verse has a number that is not one', () => update(inParts([NEW[0], { ...NEW[1], verse: '2' as unknown as number }, NEW[2]])), /translation:asv.*record 2 \(Gen\.1\.2\) is not a complete verse/],
+            ['a verse is in it twice', () => update(inParts([NEW[0], NEW[1]], [NEW[1]])), /translation:asv.*Gen\.1\.2 is in it twice/],
+        ])('kept exactly as it was when %s', async (_what, attempt, reason) => {
+            await expect(attempt()).rejects.toThrow(reason);
+            expect(await held()).toEqual(before);
+            expect(await m.getInstalledTranslationIds()).toContain('ASV');
+        });
+
+        it.each<[string, () => MockInstance]>([
+            ['a write fails half way through the verses', () => {
+                const write = m.db.verses.bulkPut.bind(m.db.verses) as (items: readonly unknown[]) => PromiseLike<unknown>;
+                return vi.spyOn(m.db.verses, 'bulkPut').mockImplementation((async (items: readonly unknown[]) => { await write(items.slice(0, 2)); throw new Error('disk full'); }) as never);
+            }],
+            ['the receipt, the last write, fails', () => vi.spyOn(m.db.datasets, 'put').mockImplementation((async () => { throw new Error('disk full'); }) as never)],
+        ])('kept exactly as it was when %s', async (_what, fail) => {
+            const failing = fail();
+            try {
+                await expect(update(inParts(NEW))).rejects.toThrow('disk full');
+                expect(failing).toHaveBeenCalledTimes(1);
+            } finally {
+                failing.mockRestore();
+            }
+            expect(await held()).toEqual(before);
+        });
+
+        it('stays readable while the parts arrive, then changes places with the new copy, its postings and its search index in one step', async () => {
+            const progress: number[] = [];
+            const during: unknown[] = [];
+            await update((async function* () {
+                yield { records: NEW.slice(0, 2), index: 0, count: 2 };
+                during.push(await held());
+                yield { records: NEW.slice(2), index: 1, count: 2 };
+                during.push(await held());
+            })(), 3, (f) => progress.push(f));
+
+            expect(during).toEqual([before, before]);
+            const after = await held();
+            expect(after.verses).toEqual(['new 1', 'new 2', 'new 3']);
+            expect([after.index, after.postings, after.receipts[1]]).toEqual([undefined, [], undefined]);
+            expect(after.receipts[0]).toMatchObject({ contentHash: hash('a2'), recordCount: 3, resourceId: 'asv' });
+            expect(after.catalog?.verseCount).toBe(3);
+            // The bar moves through the download and the write, and never back
+            expect(progress).toEqual([0.25, 0.5, 1, 1]);
+        });
+    });
+
     describe("Strong's postings follow their translation (issue #166)", () => {
         const kjv = { id: 'KJV', name: 'KJV', abbreviation: 'KJV', language: 'en', license: 'PD', description: '', strongs: true, verseCount: 0 };
         const verse = (text: string) => ({ id: 'KJV.Gen.1.1', translationId: 'KJV', book: 'Gen', chapter: 1, verse: 1, osisId: 'Gen.1.1', text, lemmas: 'H430' });
@@ -266,28 +351,32 @@ describe('reconciliation', () => {
             expect(await m.getDatasetState(entry('strongs-index:kjv', 'ik2', 1))).toBe('current');
         });
 
-        it('a translation replacement removes the old postings and their receipt before any new verse lands', async () => {
+        it('a translation replacement removes the old postings and their receipt with the old verses', async () => {
             async function* parts() {
-                // The first transaction has committed by the time the first part is asked for
-                expect(await m.db.strongsPostings.where('translationId').equals('KJV').count()).toBe(0);
-                expect(await m.getInstalledDataset('strongs-index:kjv')).toBeUndefined();
+                // Nothing leaves before the new verses are in hand
+                expect(await m.db.strongsPostings.where('translationId').equals('KJV').count()).toBe(1);
+                expect(await m.getInstalledDataset('strongs-index:kjv')).toBeDefined();
                 yield { records: [verse('v2')], index: 0, count: 1 };
             }
             await m.installDatasetStream(entry('translation:kjv', 'kjv4', 1), m.translationInstallPlan(kjv), parts());
+            expect(await m.db.strongsPostings.where('translationId').equals('KJV').count()).toBe(0);
+            expect(await m.getInstalledDataset('strongs-index:kjv')).toBeUndefined();
             expect(await m.strongsSearch('KJV', 'H430')).toEqual([]);
             // Another translation's postings are not this replacement's business
             expect(await m.getInstalledDataset('strongs-index:web')).toBeDefined();
             expect(await m.db.strongsPostings.get(['WEB', 'H430'])).toBeDefined();
         });
 
-        it('a failed replacement still leaves no postings behind', async () => {
+        it('a failed replacement keeps the old postings beside the old verses, and they still answer', async () => {
             await installIndex('KJV', 'ik3');
+            const answer = async () => (await m.strongsSearch('KJV', 'H430')).map((r) => r.verse.text);
+            expect(await answer()).toEqual(['v2']);
             async function* parts(): AsyncGenerator<{ records: ReturnType<typeof verse>[]; index: number; count: number }> {
                 throw new Error('tab died');
             }
             await expect(m.installDatasetStream(entry('translation:kjv', 'kjv5', 1), m.translationInstallPlan(kjv), parts())).rejects.toThrow('tab died');
-            expect(await m.db.strongsPostings.where('translationId').equals('KJV').count()).toBe(0);
-            expect(await m.getInstalledDataset('strongs-index:kjv')).toBeUndefined();
+            expect(await answer()).toEqual(['v2']);
+            expect((await m.getInstalledDataset('strongs-index:kjv'))?.contentHash).toBe(hash('ik3'));
             await m.installTranslationDataset(entry('translation:kjv', 'kjv5', 2), kjv, [verse('again'), { ...verse('again'), id: 'KJV.Gen.1.2', verse: 2, osisId: 'Gen.1.2' }]);
         });
 

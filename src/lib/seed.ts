@@ -19,9 +19,11 @@ import { manifestSource, mapParts } from './dataset-stream';
  *
  * Every dataset streams part by part through `installDatasetStream`, so
  * the whole of a 37 MB file is never in memory twice, and a failure leaves
- * the dataset `missing` for the next boot rather than half-trusted. The
+ * the dataset `missing` for the next boot rather than half-trusted. An
+ * installed translation is the exception: it is replaced whole or not at
+ * all, so a failed update leaves the copy the reader already has. The
  * dataset receipt is the only thing that means "installed"; verse rows
- * without one are an interrupted replacement.
+ * without one are an interrupted install.
  */
 
 /** Boot cannot continue: no complete translation to open the reader on. The layout shows the retry screen. */
@@ -199,8 +201,10 @@ function seedWantedTranslation(manifest: TranslationCatalogEntry): Promise<void>
  * installed only beside that copy: the installed translation's content
  * hash must be the one the manifest says they were built from. Replacing
  * or removing the translation has already deleted the previous postings
- * with the old verses, so a skipped or failed install here leaves Strong's
- * search empty for this translation, never answering from another text.
+ * with the old verses, so a failed install here leaves Strong's search
+ * empty for this translation, never answering from another text. A
+ * translation whose own update failed keeps its old postings beside its
+ * old verses.
  * Catalog-only and removed translations have no receipt and get nothing.
  */
 async function seedStrongsIndexLocked(manifest: TranslationCatalogEntry): Promise<void> {
@@ -431,14 +435,20 @@ type BootPlan = {
 /** Null until seedCritical has run, and null again when the deploy's manifest was unreachable (nothing to enhance from). */
 let bootPlan: BootPlan | null = null;
 
+/** Report a failed install against its own dataset, and say whether the device still holds an earlier copy of it. */
+async function reportFailure(label: string, id: string, err: unknown): Promise<void> {
+    console.error(`[seed] ${label} failed:`, err);
+    const kept = await getInstalledDataset(id).then((receipt) => receipt !== undefined, () => false);
+    seedStatus.fail(label, err, kept);
+    datasetStatus.fail(id, err instanceof Error ? err.message : String(err));
+}
+
 /** Run one enhancement step; a failure is reported against its own dataset and never stops the next step. */
 async function run(label: string, id: string, task: () => Promise<void>): Promise<void> {
     try {
         await task();
     } catch (err) {
-        console.error(`[seed] ${label} failed:`, err);
-        seedStatus.fail(label, err);
-        datasetStatus.fail(id, err instanceof Error ? err.message : String(err));
+        await reportFailure(label, id, err);
     }
 }
 
@@ -504,15 +514,14 @@ export async function seedCritical(): Promise<void> {
             await seedTranslation(critical);
         } catch (err) {
             failure = err;
-            console.error(`[seed] ${critical.name} failed:`, err);
-            seedStatus.fail(critical.name, err);
-            datasetStatus.fail(critical.datasetId, err instanceof Error ? err.message : String(err));
+            await reportFailure(critical.name, critical.datasetId, err);
         }
     }
 
     // Scripture is not degradable: without one complete translation the
-    // reader must not open. A complete older copy of another wanted
-    // translation is enough to open on (the failure stays as a banner).
+    // reader must not open. A failed update leaves the older copy complete,
+    // so it, or another wanted translation, is enough to open on (the
+    // failure stays as a banner).
     const complete = await getInstalledTranslationIds();
     if (complete.length === 0) {
         const name = critical?.name ?? 'The default translation';
