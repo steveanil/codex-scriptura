@@ -126,6 +126,16 @@ describe('normalizePreferences (issue #569)', () => {
         expect(p.highlightPresets).toEqual([{ id: 'a', name: 'A', color: '#000' }]);
     });
 
+    it('puts a list with no usable preset back to the default presets', async () => {
+        const d = await defaults();
+        expect(normalizePreferences(withField('highlightPresets', ['x'])).highlightPresets).toEqual(d.highlightPresets);
+        expect(normalizePreferences(withField('highlightPresets', [{ id: 'b' }, null])).highlightPresets).toEqual(d.highlightPresets);
+    });
+
+    it('keeps an empty preset list, which is what deleting every preset leaves', () => {
+        expect(normalizePreferences(withField('highlightPresets', [])).highlightPresets).toEqual([]);
+    });
+
     it('keeps fields it does not know, at the top and inside a section', () => {
         const p = normalizePreferences({ ...structuredClone(WELL_FORMED), futureThing: { a: 1 }, fonts: { ...WELL_FORMED.fonts, ligatures: true } }) as unknown as Record<string, unknown>;
         expect(p.futureThing).toEqual({ a: 1 });
