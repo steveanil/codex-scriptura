@@ -513,6 +513,41 @@
         lookupWord(word, selectedToken(e.currentTarget as Element, selection));
     }
 
+    // Set when the first click of a sequence was on a name that opens a rail tab
+    // (a lineage, or an entity while that layer is on). The rail reflows the
+    // text, so the rest of that double-click would land on some other word or
+    // control; it is swallowed anywhere in the pane.
+    let railNameClick = false;
+
+    function swallowRestOfNameClick(e: MouseEvent) {
+        if (e.detail <= 1) {
+            railNameClick = false;
+        } else if (railNameClick) {
+            e.stopPropagation();
+            e.preventDefault();
+        }
+    }
+
+    function swallowRestOfNameDoubleClick(e: MouseEvent) {
+        if (!railNameClick) return;
+        e.stopPropagation();
+        e.preventDefault();
+        window.getSelection()?.removeAllRanges();
+    }
+
+    // On the pane root, which holds both the text and the rail, in the capture
+    // phase so they run before anything under the pointer
+    $effect(() => {
+        const root = scrollEl?.closest<HTMLElement>('.reader-body');
+        if (!root) return;
+        root.addEventListener('click', swallowRestOfNameClick, true);
+        root.addEventListener('dblclick', swallowRestOfNameDoubleClick, true);
+        return () => {
+            root.removeEventListener('click', swallowRestOfNameClick, true);
+            root.removeEventListener('dblclick', swallowRestOfNameDoubleClick, true);
+        };
+    });
+
     // The dash-joined word the selection sits in: a double-click on "Beth"
     // selects only that much of "Beth–el". Undefined when it cannot be measured.
     function selectedToken(verseEl: Element, selection: Selection): string | undefined {
@@ -586,10 +621,12 @@
                                 const mark = (e.target as Element).closest('mark.entity');
                                 // Lineage names are tappable even while plainly reading
                                 if (mark && mark.classList.contains('lineage')) {
+                                    railNameClick = true;
                                     openLineage(mark.getAttribute('data-entity-id') ?? '', verse.verse);
                                     return;
                                 }
                                 if (mark && showEntities) {
+                                    railNameClick = true;
                                     handleEntityMarkClick(
                                         mark.getAttribute('data-entity-id') ?? '',
                                         mark.getAttribute('data-entity-type') as 'person' | 'place' | 'event',
