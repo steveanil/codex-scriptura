@@ -316,7 +316,11 @@ the column.
   another; within it they apply the same rule to the whole selection:
   if the passage being read covers at least one selected verse, it stays
   (where two passages hold John 1:14, the one being read is kept), and
-  the line under the bar offers no move. Clearing or narrowing the selection,
+  the line under the bar offers no move. An entry over a chapter end is
+  listed in both chapters, so a change of chapter does not drop the place:
+  the new chapter's entries settle it, by the same rule, or with nothing
+  selected on the chapter's first passage, and if that is the passage
+  being read its scroll position stays. Clearing or narrowing the selection,
   highlighting, copying and a verse inside the passage being read move
   nothing, scroll position included. A word lookup never moves the panel:
   the reader counts the second click of a double-click, which puts the
