@@ -136,6 +136,16 @@ describe('commentaryEntryProblem and toCommentaryEntry', () => {
         expect(commentaryEntryProblem({ ...good, lemmaRange: 'John.3.16' })).toMatch(/two strict OSIS verse ids/);
     });
 
+    it('holds the lemma range to the same rules as the entry\'s own refs, comparing verses, not spellings (issue #546)', () => {
+        const over = { ...good, startRef: 'Matt.4.25', endRef: 'Matt.5.3' };
+        expect(commentaryEntryProblem({ ...over, lemmaRange: { startRef: 'Matt.5.0', endRef: 'Matt.5.3' } })).toMatch(/lemmaRange\.startRef "Matt\.5\.0" names verse 0/);
+        expect(commentaryEntryProblem({ ...over, lemmaRange: { startRef: 'Matt.4.025', endRef: 'Matt.5.03' } })).toMatch(/only where it differs/);
+        expect(commentaryEntryProblem({ ...over, lemmaRange: { startRef: 'Matt.29.1', endRef: 'Matt.29.1' } })).toMatch(/lemmaRange\.startRef "Matt\.29\.1" names a chapter Matt does not have/);
+        expect(commentaryEntryProblem({ ...over, lemmaRange: { startRef: 'Mt.5.1', endRef: 'Matt.5.1' } })).toMatch(/lemmaRange\.startRef "Mt\.5\.1" does not name a book by its OSIS id/);
+        // Unknown keys are not refused, as on the entry's other nested object (source)
+        expect(commentaryEntryProblem({ ...over, lemmaRange: { startRef: 'Matt.5.1', endRef: 'Matt.5.3', extra: 1 } as never })).toBeNull();
+    });
+
     it('rejects malformed or non-canonical refs and reversed ranges', () => {
         expect(commentaryEntryProblem({ ...good, startRef: 'John.3' })).toMatch(/not a strict OSIS verse id/);
         expect(commentaryEntryProblem({ ...good, endRef: 'John 3:16' })).toMatch(/not a strict OSIS verse id/);

@@ -182,6 +182,18 @@ export function chaptersCovered(startRef: string, endRef: string): string[] {
 
 const nonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
 
+/** Why one ref of an entry is not a strict OSIS verse id of a known book, chapter and verse, or null. */
+function verseRefProblem(id: unknown, key: string, ref: unknown): string | null {
+    if (!nonEmptyString(ref)) return `${id}: missing ${key}`;
+    const parsed = parseOsisId(ref);
+    if (!parsed) return `${id}: ${key} "${ref}" is not a strict OSIS verse id`;
+    const book = BOOKS.find((b) => b.osisId === parsed.book);
+    if (!book) return `${id}: ${key} "${ref}" does not name a book by its OSIS id`;
+    if (parsed.chapter < 1 || parsed.chapter > book.chapters) return `${id}: ${key} "${ref}" names a chapter ${book.osisId} does not have (1 to ${book.chapters})`;
+    if (parsed.verse < 1) return `${id}: ${key} "${ref}" names verse 0`;
+    return null;
+}
+
 /**
  * Why a wire record is not a valid commentary entry, or null when it is.
  * Refs must be strict OSIS verse ids naming a book by its exact OSIS id
@@ -195,14 +207,8 @@ export function commentaryEntryProblem(value: unknown): string | null {
     if (!r || typeof r !== 'object') return 'not an object';
     if (!nonEmptyString(r.id)) return 'missing id';
     for (const key of ['startRef', 'endRef'] as const) {
-        const ref = r[key];
-        if (!nonEmptyString(ref)) return `${r.id}: missing ${key}`;
-        const parsed = parseOsisId(ref);
-        if (!parsed) return `${r.id}: ${key} "${ref}" is not a strict OSIS verse id`;
-        const book = BOOKS.find((b) => b.osisId === parsed.book);
-        if (!book) return `${r.id}: ${key} "${ref}" does not name a book by its OSIS id`;
-        if (parsed.chapter < 1 || parsed.chapter > book.chapters) return `${r.id}: ${key} "${ref}" names a chapter ${book.osisId} does not have (1 to ${book.chapters})`;
-        if (parsed.verse < 1) return `${r.id}: ${key} "${ref}" names verse 0`;
+        const problem = verseRefProblem(r.id, key, r[key]);
+        if (problem) return problem;
     }
     if (compareCanonical(parseOsisId(r.startRef!)!, parseOsisId(r.endRef!)!) > 0) return `${r.id}: startRef ${r.startRef} is after endRef ${r.endRef}`;
     if (r.lemmaRange !== undefined) {
@@ -210,9 +216,15 @@ export function commentaryEntryProblem(value: unknown): string | null {
         const from = l && typeof l === 'object' && nonEmptyString(l.startRef) ? parseOsisId(l.startRef) : null;
         const to = l && typeof l === 'object' && nonEmptyString(l.endRef) ? parseOsisId(l.endRef) : null;
         if (!from || !to) return `${r.id}: lemmaRange must hold two strict OSIS verse ids`;
+        for (const key of ['startRef', 'endRef'] as const) {
+            const problem = verseRefProblem(r.id, `lemmaRange.${key}`, l![key]);
+            if (problem) return problem;
+        }
+        // Compared as verses, so a spelling of the entry's own range ("Matt.4.025") is the range
+        const start = parseOsisId(r.startRef!)!, end = parseOsisId(r.endRef!)!;
         if (compareCanonical(from, to) > 0) return `${r.id}: lemmaRange starts after it ends`;
-        if (compareCanonical(from, parseOsisId(r.startRef!)!) < 0 || compareCanonical(to, parseOsisId(r.endRef!)!) > 0) return `${r.id}: lemmaRange runs outside the entry's range`;
-        if (l!.startRef === r.startRef && l!.endRef === r.endRef) return `${r.id}: lemmaRange is present only where it differs from the entry's range`;
+        if (compareCanonical(from, start) < 0 || compareCanonical(to, end) > 0) return `${r.id}: lemmaRange runs outside the entry's range`;
+        if (compareCanonical(from, start) === 0 && compareCanonical(to, end) === 0) return `${r.id}: lemmaRange is present only where it differs from the entry's range`;
     }
     if (r.heading !== undefined && !nonEmptyString(r.heading)) return `${r.id}: heading must be non-empty text when present`;
     if (!nonEmptyString(r.content)) return `${r.id}: empty content`;
