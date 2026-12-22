@@ -225,12 +225,9 @@
     const focusRef = () => tick().then(() => refButton?.focus());
     $effect(() => {
         if (!focusWanted || (catalog === null && !catalogFailed)) return;
-        const hasBar = !catalogFailed && current !== null;
-        // The bar is drawn but not bound yet; this runs again when it is
-        if (hasBar && !refButton) return;
         untrack(() => {
-            if (hasBar) refButton?.focus();
-            onFocusSettled?.(hasBar);
+            refButton?.focus();
+            onFocusSettled?.(!!refButton);
         });
     });
     function go(id: string, focus = false) {
