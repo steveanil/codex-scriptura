@@ -185,13 +185,8 @@
         // 3. Open commentary: the rail's own menu item, so only where a reader is
         const words = qlc.split(/\s+/);
         if (page.url.pathname === '/read' && words.some(strongWord) && words.every((w) => w === 'open' || strongWord(w))) {
-            // The reader opens it in pane 0, the pane the address describes
-            const book = page.url.searchParams.get('book');
-            const chapter = page.url.searchParams.get('chapter');
-            const where = book && chapter ? `${findBook(book)?.name ?? book} ${chapter}` : null;
-            const sublabel = ui.splitRail
-                ? `In the first pane's Study rail${where ? `, on ${where}` : ''}`
-                : `In the Study rail, on ${where ?? 'the chapter you are reading'}`;
+            // Where it opens and no passage: a tab already open keeps its own place
+            const sublabel = ui.splitRail ? "In the first pane's Study rail" : 'In the Study rail';
             nav.push({ id: 'open-commentary', type: 'navigate', label: 'Open commentary', sublabel, url: '', run: () => ui.openCommentary() });
         }
 

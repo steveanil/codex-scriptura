@@ -198,13 +198,18 @@ describe('CommandPalette Open commentary (issue #570)', () => {
         expect(offered()).toBe(false);
     });
 
-    it('names the chapter it opens on, and the first pane when the reader is split', async () => {
+    // A tab already open keeps its own place, so no passage is promised, whatever the address says
+    it.each(['?book=John&chapter=3', '?book=Matt&chapter=5&verse=3', ''])('says where it opens and names no passage, at /read%s', async (query) => {
+        const sublabel = () => screen.getByText('Open commentary').closest('.result-item')!.querySelector('.result-sublabel')!.textContent;
+        appState.page.url = new URL(`http://localhost/read${query}`);
         await typeQuery('commentary');
-        await waitFor(() => expect(screen.getByText('In the Study rail, on John 3')).toBeTruthy());
+        await waitFor(() => expect(offered()).toBe(true));
+        expect(sublabel()).toBe('In the Study rail');
         cleanup();
         ui.splitRail = true;
         await typeQuery('commentary');
-        await waitFor(() => expect(screen.getByText("In the first pane's Study rail, on John 3")).toBeTruthy());
+        await waitFor(() => expect(offered()).toBe(true));
+        expect(sublabel()).toBe("In the first pane's Study rail");
     });
 
     it('Enter asks the reader to open the Commentary tab and navigates nowhere', async () => {
