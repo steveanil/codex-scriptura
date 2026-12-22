@@ -251,6 +251,11 @@ export class PaneState {
         // Landed. Only now does the chapter become what the pane shows (and
         // what a later failure goes back to): a move overtaken before this
         // point leaves the verses and the snapshot as they were.
+        // People and places belong to the chapter they were read for, so
+        // another chapter shows none until its own arrive, even if that read
+        // fails, and an empty chapter has none. The same chapter read again
+        // with its verses keeps them: nothing flickers.
+        if (loaded.length === 0 || this.#shown?.book !== this.book || this.#shown?.chapter !== this.chapter) this.enrichment = null;
         this.verses = loaded;
         this.#shown = {
             translation: this.translation,
@@ -277,13 +282,15 @@ export class PaneState {
      * called again by the reader when those datasets finish installing
      * behind a live reader (issue #244), so the marks and the
      * Who's here panel light up without a reload. A result that lands after
-     * a newer chapter load has started is dropped.
+     * a newer chapter load has started is dropped, and so is one for verses
+     * that are no longer on screen (called mid-move, it reads the old chapter).
      */
     async refreshEnrichment(): Promise<void> {
         const isCurrent = this.#chapterLoad.current();
-        if (this.verses.length === 0) return;
-        const ent = await getEntitiesForChapter(this.verses.map((v) => v.osisId));
-        if (!isCurrent()) return;
+        const verses = this.verses;
+        if (verses.length === 0) return;
+        const ent = await getEntitiesForChapter(verses.map((v) => v.osisId));
+        if (!isCurrent() || this.verses !== verses) return;
         this.enrichment = ent;
     }
 

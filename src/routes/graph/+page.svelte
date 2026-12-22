@@ -80,7 +80,33 @@
     // the dataset lands, so the ring fills in without a reload.
     const xrefState = $derived(datasetStatus.state('book-matrix'));
     let retryingXrefs = $state(false);
+    // A read of an installed matrix that failed; retrying reads again rather than reinstalling
+    let matrixError = $state<string | null>(null);
+    let retryingMatrix = $state(false);
+    // The guard of the effect run that owns the read, so a retry is dropped too once the page has moved on
+    let matrixReadCurrent = () => false;
+    function readMatrix(): Promise<void> {
+        const current = matrixReadCurrent;
+        return getBookCrossReferenceMatrix().then(
+            (matrix) => {
+                if (!current()) return;
+                adjacency = adjacencyFromMatrix(matrix);
+                edges = buildEdges(layout, adjacency);
+                totals = bookTotals(matrix);
+                matrixError = null;
+                edgesLoading = false;
+            },
+            (err) => {
+                if (!current()) return;
+                console.error('[graph] Could not read the book connection matrix:', err);
+                matrixError = err instanceof Error ? err.message : String(err);
+                edgesLoading = false;
+            },
+        );
+    }
     $effect(() => {
+        // A read error belongs to the installed matrix it was read from
+        if (xrefState !== 'installed') matrixError = null;
         if (xrefState === 'absent') {
             // The deploy carries no cross-references: the ring shows the canon only, and nothing is still coming
             adjacency = new Map();
@@ -91,18 +117,17 @@
         }
         if (xrefState !== 'installed') return;
         let active = true;
-        getBookCrossReferenceMatrix().then((matrix) => {
-            if (!active) return;
-            adjacency = adjacencyFromMatrix(matrix);
-            edges = buildEdges(layout, adjacency);
-            totals = bookTotals(matrix);
-            edgesLoading = false;
-        });
+        matrixReadCurrent = () => active;
+        readMatrix();
         return () => { active = false; };
     });
     async function retryXrefs() {
         retryingXrefs = true;
         try { await retryDataset('book-matrix'); } finally { retryingXrefs = false; }
+    }
+    async function retryMatrix() {
+        retryingMatrix = true;
+        try { await readMatrix(); } finally { retryingMatrix = false; }
     }
 
     function resolveBookId(raw: string): string | null {
@@ -332,7 +357,7 @@
                 66 books ·
                 {#if xrefState === 'loading'}
                     loading book connections…
-                {:else if xrefState === 'failed'}
+                {:else if xrefState === 'failed' || matrixError}
                     book connections unavailable
                 {:else if xrefState === 'absent'}
                     book connections not included
@@ -355,6 +380,10 @@
         {:else if xrefState === 'absent'}
             <div class="graph-error">
                 <EmptyState message="This library does not include the book connection matrix, so the ring shows the canon without links." />
+            </div>
+        {:else if matrixError}
+            <div class="graph-error">
+                <InlineError message="The book connection matrix could not be loaded, so the ring has no links." detail={matrixError} onRetry={retryMatrix} retrying={retryingMatrix} />
             </div>
         {/if}
 
