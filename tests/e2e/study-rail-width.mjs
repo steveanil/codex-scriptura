@@ -296,6 +296,8 @@ try {
         const covered = Math.abs((await measure(0)).rail.width - (await measure(0)).body.width) < 1;
         const f1 = await focusNow();
         check('1100: focus in the text, Ctrl+\\ opens a pane and the rail covers the text: focus is on pane 1\'s rail', inText && covered && f1.ok, inText ? `${covered ? 'covered' : 'not covered'}, focus on ${f1.where}` : 'Tab never reached the text');
+        const ring = await page.evaluate(() => { const e = document.activeElement; return { visible: e.matches(':focus-visible'), shadow: getComputedStyle(e).boxShadow }; });
+        check('and the rail shows its focus ring inside its own edge, where the pane does not clip it', f1.ok && ring.visible && ring.shadow.includes('inset'), `:focus-visible ${ring.visible}, box-shadow ${ring.shadow}`);
 
         await clickClose(0);
         await setPanes(2);
