@@ -51,21 +51,31 @@
     function onHandleMove(e: PointerEvent) {
         if (dragStartY !== null && Math.abs(e.clientY - dragStartY) > 4) dragMoved = true;
     }
-    // A sheet that changes height at once (a browser that cannot animate to
-    // the commentary's content height) can leave the scrim under the finger
-    // that tapped the grip, and the click that follows must not hide the rail
-    let stopChangedAt = 0;
     function onHandleUp(e: PointerEvent) {
         if (dragStartY === null) return;
         const delta = e.clientY - dragStartY;
         sheetStop = dragMoved ? nextSheetStop(sheetStop, delta) : toggleSheetStop(sheetStop);
-        stopChangedAt = performance.now();
         dragStartY = null;
     }
-    function onScrim() {
-        if (performance.now() - stopChangedAt < 500) return;
-        rail.hide();
+    // A click counts where its press began. A sheet that changes height at
+    // once (no animation to the commentary's content height) can leave the
+    // scrim, or the sheet's own content, under a finger that tapped the grip,
+    // and the click that follows would land there: only a press that began
+    // on the scrim hides the rail, and a press on the grip clicks nothing else.
+    let scrim = $state<HTMLElement>();
+    let handle = $state<HTMLElement>();
+    let pressed: EventTarget | null = null;
+    function onClickCapture(e: MouseEvent) {
+        // A keyboard click (detail 0) has no press
+        const from = e.detail > 0 ? pressed : null;
+        pressed = null;
+        if (from instanceof Node && handle?.contains(from) && !(e.target instanceof Node && handle.contains(e.target))) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        clickFrom = from;
     }
+    let clickFrom: EventTarget | null = null;
 
     const ICONS: Record<RailTabKind, string> = {
         entities: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" />',
@@ -115,10 +125,10 @@
     }
 </script>
 
-<svelte:window onkeydown={(e) => { if (menuOpen && e.key === 'Escape') menuOpen = false; }} />
+<svelte:window onkeydown={(e) => { if (menuOpen && e.key === 'Escape') menuOpen = false; }} onpointerdowncapture={(e) => { pressed = e.target; }} onclickcapture={onClickCapture} />
 
 <!-- Scrim behind the phone sheet; tapping it hides the rail (tabs stay) -->
-<div class="rail-scrim" onclick={onScrim} role="presentation"></div>
+<div class="rail-scrim" bind:this={scrim} onclick={() => { if (clickFrom === scrim) rail.hide(); }} role="presentation"></div>
 
 <aside
     class="study-rail"
@@ -128,6 +138,7 @@
     aria-label="Study rail"
 >
     <button
+        bind:this={handle}
         class="sheet-handle"
         aria-label={sheetStop === 'peek' ? 'Expand study rail' : 'Collapse study rail'}
         title={sheetStop === 'peek' ? 'Drag up or tap to expand' : 'Drag down or tap to collapse'}
@@ -606,17 +617,26 @@
             height: 44px;
         }
     }
-    /* Under 20em wide a phone has enlarged text (20em is 320px at the default
-       size). There the commentary may need more than the peek: its fixed rows
-       plus the minimum of text it asks for (CommentaryPanel), so the sheet
-       takes the height of its content, never less than the peek. */
-    @media (max-width: 768px) and (width < 20em) {
+    /* The commentary sizes its own peek (#566): its fixed rows plus the
+       minimum of text it asks for (CommentaryPanel), never less than the
+       peek. At the default text size it never grows past 45vh, the peek
+       before #566: only the states with a tab strip and a reader line on a
+       small phone need more than the 40% limit allows. Under 20em wide (a
+       phone with enlarged text; 20em is 320px at the default size) it may
+       take what its minimum needs. */
+    @media (max-width: 768px) {
         .study-rail {
             interpolate-size: allow-keywords;
         }
         .study-rail:not(.sheet-full):has(> .rail-body > :global(.commentary-panel)) {
             height: auto;
             min-height: var(--sheet-peek);
+            max-height: 45vh;
+        }
+    }
+    @media (max-width: 768px) and (width < 20em) {
+        .study-rail:not(.sheet-full):has(> .rail-body > :global(.commentary-panel)) {
+            max-height: none;
         }
     }
     /* The smallest phones drop the decorative icon so the title and qualifier stay whole */

@@ -201,6 +201,28 @@
         watch.observe(el);
         return () => watch.disconnect();
     });
+    // On a phone the lemma shows at the sheet's full stop only (#566). When it comes or goes with the reader
+    // scrolled into the passage, the scroll moves by its height so the line being read stays where it was.
+    // At the top of the passage nothing moves: going to the full stop, the lemma appears above the text.
+    let lemmaBox = $state<HTMLElement>();
+    $effect(() => {
+        const box = lemmaBox, el = scroller;
+        if (!box || !el || typeof ResizeObserver === 'undefined') return;
+        const textTop = () => {
+            const text = box.nextElementSibling;
+            return text ? text.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop : 0;
+        };
+        let shown = box.offsetHeight > 0;
+        let at = textTop();
+        const watch = new ResizeObserver(() => {
+            const now = box.offsetHeight > 0, top = textTop();
+            if (now !== shown && el.scrollTop > 0) el.scrollTop += top - at;
+            shown = now;
+            at = textTop();
+        });
+        watch.observe(box);
+        return () => watch.disconnect();
+    });
     const next = $derived(index >= 0 && index < entries.length - 1 ? entries[index + 1] : null);
     // The selected passage the foot names: the next one after this, else the first other
     const otherSelected = $derived.by(() => {
@@ -414,7 +436,7 @@
                 {:else if entry}
                     <section class="entry" data-entry={entry.id} aria-label={nameOf(entry)}>
                         {#if lemma}
-                            <div class="lemma" class:open={lemmaOpen}>
+                            <div class="lemma" class:open={lemmaOpen} bind:this={lemmaBox}>
                                 <blockquote class="lemma-text" id="{uid}-lemma" bind:this={lemmaEl}>{lemma}</blockquote>
                                 {#if lemmaLong && !lemmaOpen}
                                     <!-- Laid over the clamped text, so the whole lemma takes the tap and no row is added -->
@@ -643,12 +665,14 @@
         .passage-foot { padding-top: 0; }
         .foot-link { display: flex; align-items: center; min-width: 44px; min-height: 44px; }
     }
-    /* Under 20em wide a phone has enlarged text (20em is 320px at the default size). There the scroller
-       keeps at least 72px of commentary in view, two lines at 150 percent and one at 200, and the sheet's
-       peek grows to hold it (StudyRail). At the default size the peek's own height does, within the 40% of
-       the window it leaves to Scripture. */
-    @media (max-width: 768px) and (width < 20em) {
+    /* The scroller's minimum, which the sheet's peek grows to hold (StudyRail): two lines at the default text
+       size, within 45vh; under 20em wide (enlarged text; 20em is 320px at the default size) 72px, which is two
+       lines at 150 percent and one at 200. */
+    @media (max-width: 768px) {
         .commentary-panel { height: auto; flex: 1 1 auto; }
-        .passage-scroll { flex: 1 1 0px; min-height: 72px; }
+        .passage-scroll { flex: 1 1 0px; min-height: 48px; }
+    }
+    @media (max-width: 768px) and (width < 20em) {
+        .passage-scroll { min-height: 72px; }
     }
 </style>

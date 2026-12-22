@@ -43,10 +43,11 @@ const STATES = [
     ['three tabs, uncovered-verse notice', 'Matthew 5:14'],
     ['three tabs, Follow off, Go there naming John 1:14 (1 of 2)', 'John 1:1'],
 ];
-// Where three lines do not fit under the 40% Scripture limit at 320x568: the
-// tab strip, passage bar and reader line are four rows of 44px controls. These
-// must still show commentary; the count asked for is an open decision on #566.
-const LIMITED = new Set(['320x568 100% three tabs, Follow off, Go there', '320x568 100% three tabs, uncovered-verse notice', '320x568 100% three tabs, Follow off, Go there naming John 1:14 (1 of 2)']);
+// The rule for the 320x568 states that have both a tab strip and a reader line (#566, decided 2026-12-22):
+// four rows of 44px controls leave no room for three lines within the 40% Scripture limit, so there the
+// sheet may grow past that limit up to its height before #566 (45vh) and no further, for at least two
+// complete lines. Scripture there is at least what that 45vh peek left, computed from this window.
+const COMBINED = new Set(['320x568 100% three tabs, Follow off, Go there', '320x568 100% three tabs, uncovered-verse notice', '320x568 100% three tabs, Follow off, Go there naming John 1:14 (1 of 2)']);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let page;
@@ -203,6 +204,8 @@ function measure() {
             complete,
             peek: !sheet.classList.contains('sheet-full'),
             scripture: Math.round(sh.top - header.bottom),
+            // What a 45vh peek, the height before #566, leaves above the sheet
+            scripture45: Math.round(sh.bottom - 0.45 * innerHeight - header.bottom),
             vh: innerHeight,
             rootPx: parseFloat(getComputedStyle(document.documentElement).fontSize),
             line: document.querySelector('.commentary-panel .reader-line')?.textContent.replace(/\s+/g, ' ').trim() ?? '',
@@ -234,42 +237,94 @@ try {
             const wantLine = state.includes('Go there') ? 'Go there' : state.includes('notice') ? 'Nothing in this commentary covers verse 15' : '';
             const setUp = m.rootPx === 16 * pct / 100 && m.peek && m.tabs === (state.startsWith('three tabs') ? 3 : 0) && (wantLine ? m.line.includes(wantLine) : m.line === '');
             check(`[${name}, ${key}] the state is set up: root ${16 * pct / 100}px, sheet at peek, the reader line as named`, setUp, `root ${m.rootPx}px, peek ${m.peek}, ${m.tabs} tabs, line "${m.line}"`);
-            const min = LIMITED.has(name) ? 1 : need;
-            check(`[${name}, ${key}] at least ${min} complete line${min > 1 ? 's' : ''} of commentary at the peek stop${LIMITED.has(name) ? ` (${need} do not fit within the 40% limit)` : ''}`, m.complete >= min, `${m.complete} complete lines`);
+            const min = COMBINED.has(name) ? 2 : need;
+            check(`[${name}, ${key}] at least ${min} complete line${min > 1 ? 's' : ''} of commentary at the peek stop${COMBINED.has(name) ? ' (tab strip and reader line: the 45vh rule)' : ''}`, m.complete >= min, `${m.complete} complete lines`);
             const pctScripture = Math.round(1000 * m.scripture / m.vh) / 10;
-            if (pct === 100) check(`[${name}] Scripture keeps at least 40% of the window above the sheet`, m.scripture >= 0.4 * m.vh - 0.5, `${m.scripture}px, ${pctScripture}%`);
+            if (COMBINED.has(name)) check(`[${name}] Scripture keeps at least what the 45vh peek left (${m.scripture45}px)`, m.scripture >= m.scripture45, `${m.scripture}px, ${pctScripture}%`);
+            else if (pct === 100) check(`[${name}] Scripture keeps at least 40% of the window above the sheet`, m.scripture >= 0.4 * m.vh - 0.5, `${m.scripture}px, ${pctScripture}%`);
             else check(`[${name}] some Scripture stays above the sheet`, m.scripture > 40, `${m.scripture}px, ${pctScripture}%`);
             report.push(`${name} ${key}: ${m.complete} lines, Scripture ${pctScripture}%`);
         }
     }
 
-    // The stops still work where the commentary grows the peek: a tap on the grip goes to the full stop
-    // and back, the place in the passage is kept, and the tap is never taken by the scrim, also where the
-    // browser cannot animate the sheet to its content height and it changes at once
-    for (const animate of [true, false]) {
+    // Reading continuity between the stops (#566): the lemma shows at the full stop only, and the line being
+    // read stays where it was when the stop changes, by grip taps and by drags, also where the browser cannot
+    // animate the sheet to its content height and it changes at once. A tap on the grip is never taken by
+    // the scrim the sheet uncovers, and a tap that begins on the scrim still hides the rail.
+    const firstLine = () => page.evaluate(() => {
+        const rail = document.querySelector('.study-rail');
+        if (!rail) return { stop: 'hidden' };
+        const sc = document.querySelector('.commentary-panel .passage-scroll');
+        const sh = rail.getBoundingClientRect(), sr = sc.getBoundingClientRect();
+        const vTop = Math.max(sh.top, sr.top), vBottom = Math.min(sh.bottom, sr.bottom);
+        const ps = [...document.querySelectorAll('.commentary-panel .entry .commentary > p')];
+        for (let k = 0; k < ps.length; k++) {
+            const range = document.createRange();
+            range.selectNodeContents(ps[k]);
+            const tops = [];
+            for (const r of [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0).sort((a, b) => a.top - b.top)) {
+                if (!tops.some((t) => Math.abs(t.mid - (r.top + r.bottom) / 2) < r.height / 2)) tops.push({ top: r.top, bottom: r.bottom, mid: (r.top + r.bottom) / 2 });
+            }
+            const i = tops.findIndex((t) => t.top >= vTop - 0.5 && t.bottom <= vBottom + 0.5);
+            if (i >= 0) {
+                const lemma = document.querySelector('.commentary-panel .lemma');
+                return { stop: rail.classList.contains('sheet-full') ? 'full' : 'peek', p: k, line: i, offset: Math.round(tops[i].top - vTop), scrollTop: Math.round(sc.scrollTop), lemmaInView: !!lemma && lemma.offsetHeight > 0 && lemma.getBoundingClientRect().top >= vTop - 0.5, lemmaOpened: !!lemma?.classList.contains('open') };
+            }
+        }
+        return { stop: 'no line' };
+    });
+    const show = (l) => l.p === undefined ? l.stop : `${l.stop} p${l.p}.${l.line} at ${l.offset}px, scroll ${l.scrollTop}`;
+    const same = (a, b) => a.p === b.p && a.line === b.line && Math.abs(a.offset - b.offset) <= 1;
+    async function dragGrip(dy) {
+        const g = await page.locator('.study-rail .sheet-handle').boundingBox();
+        const x = g.x + g.width / 2, y = g.y + g.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y + dy, { steps: 6 });
+        await page.mouse.up();
+        await sleep(700);
+    }
+    async function gripTap() { await tap('.study-rail .sheet-handle'); await sleep(700); }
+    async function wheel(dy) {
+        const b = await page.locator(`${PANEL} .passage-scroll`).boundingBox();
+        await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+        for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, dy / 4); await sleep(100); }
+        await sleep(500);
+    }
+    for (const [w, h, pct, animate] of [[360, 640, 100, true], [320, 568, 150, true], [320, 568, 150, false]]) {
         if (ctx) await ctx.close();
-        ctx = await launch({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 568 } });
+        ctx = await launch({ hasTouch: true, isMobile: true, viewport: { width: w, height: h } });
         page = await ctx.newPage();
         page.on('pageerror', (e) => pageErrors.push(String(e)));
-        await (await ctx.newCDPSession(page)).send('Page.setFontSizes', { fontSizes: { standard: 24, fixed: 20 } });
+        await (await ctx.newCDPSession(page)).send('Page.setFontSizes', { fontSizes: { standard: Math.round(16 * pct / 100), fixed: Math.round(13 * pct / 100) } });
         await build('Follow off, Go there', 'Matthew 1:1');
         if (!animate) await page.addStyleTag({ content: '.study-rail { interpolate-size: numeric-only !important; }' });
-        await page.locator(`${PANEL} .passage-scroll`).evaluate((el) => { el.scrollTop = 400; });
-        await sleep(400);
-        const where = () => page.evaluate(() => {
-            const rail = document.querySelector('.study-rail');
-            const sc = document.querySelector('.commentary-panel .passage-scroll');
-            return rail ? { stop: rail.classList.contains('sheet-full') ? 'full' : 'peek', height: Math.round(rail.getBoundingClientRect().height), passage: document.querySelector('.commentary-panel .entry')?.dataset.entry, top: Math.round(sc.scrollTop) } : { stop: 'hidden' };
-        });
-        const was = await where();
-        const seen = [];
-        for (let i = 0; i < 2; i++) {
-            await tap('.study-rail .sheet-handle');
-            await sleep(700);
-            seen.push(await where());
+        const at = `${w}x${h} ${pct}%, the sheet ${animate ? 'animated' : 'changing at once'}`;
+        // Scrolled into the passage
+        await wheel(600);
+        const was = await firstLine();
+        const steps = [];
+        for (const [what, move, stop] of [['grip tap', gripTap, 'full'], ['grip tap', gripTap, 'peek'], ['drag up', () => dragGrip(-120), 'full'], ['drag down', () => dragGrip(120), 'peek']]) {
+            await move();
+            const now = await firstLine();
+            steps.push(`${what}: ${show(now)}`);
+            check(`[${at}] scrolled: after a ${what} the sheet is at ${stop} and the line being read is where it was`, now.stop === stop && same(now, was), `${show(was)} then ${show(now)}`);
         }
-        const how = animate ? 'animated' : 'changing at once';
-        check(`[320x568 150%, the sheet ${how}] the grip goes to the full stop and back, keeping the rail, the passage and its scroll`, was.height > 0 && seen[0].stop === 'full' && seen[1].stop === 'peek' && seen.every((s) => s.passage === was.passage && s.top === was.top) && seen[1].height === was.height, `${JSON.stringify(was)} then ${seen.map((s) => JSON.stringify(s)).join(' then ')}`);
+        // At the top of the passage: going to the full stop the lemma appears above the text, and coming back
+        // to the peek the text is where it was
+        await wheel(-20000);
+        const top = await firstLine();
+        await gripTap();
+        const full = await firstLine();
+        check(`[${at}] at the top: the full stop shows the lemma, still clamped, above the passage's first line, nothing scrolled`, full.stop === 'full' && full.scrollTop === 0 && full.lemmaInView && !full.lemmaOpened && full.p === top.p && full.line === top.line, `${show(top)} then ${show(full)}, lemma in view ${full.lemmaInView}, opened by the tap ${full.lemmaOpened}`);
+        await dragGrip(120);
+        const back = await firstLine();
+        check(`[${at}] at the top: back at the peek stop the first line is where it was`, back.stop === 'peek' && same(back, top), `${show(top)} then ${show(back)}`);
+        // A tap that begins on the scrim hides the rail
+        const sheetTop = await page.locator('.study-rail').evaluate((el) => el.getBoundingClientRect().top);
+        await tapAt(w / 2, Math.max(70, sheetTop / 2));
+        await sleep(500);
+        check(`[${at}] a tap on the scrim hides the rail`, await page.locator('.study-rail').count() === 0);
     }
 } catch (e) {
     check(`the suite ran to the end`, false, String(e).split('\n')[0]);

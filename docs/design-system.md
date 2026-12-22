@@ -390,12 +390,18 @@ have something to follow:
   keeps its tabs. Header, tab strip and body are unchanged.
 - **Commentary at the peek stop** (#566): the lemma is shown at the full
   stop only, and the passage bar, rail header and Go there line keep no
-  padding beyond their 44px controls. With enlarged text (a window under
-  20em wide) the sheet grows past its peek to keep 72px of commentary in
-  view under its fixed rows: two lines at 150%, one at 200%. At the default
-  text size it does not grow, so the 40% for Scripture holds. Readable
-  means complete lines of excerpt text inside the scroller, counted, never
-  pixels of it (`tests/e2e/commentary-peek.mjs`).
+  padding beyond their 44px controls. When the lemma comes or goes with the
+  reader scrolled into the passage, the scroll moves by its height, so the
+  line being read stays put between the stops. The sheet grows past its
+  peek to keep a minimum of commentary under its fixed rows: two lines at
+  the default text size but never past 45vh (only a small phone with both a
+  tab strip and a reader line needs this, and Scripture keeps at least what
+  the 45vh peek left), and with enlarged text (a window under 20em wide)
+  72px, two lines at 150% and one at 200%. Every other state at the default
+  size keeps 40% of the window for Scripture. Readable means complete lines
+  of excerpt text inside the scroller, counted, never pixels of it
+  (`tests/e2e/commentary-peek.mjs`). Only a tap that begins on the scrim
+  hides the rail.
 - **Verse badges** get taller padding on touch.
 - **A link that stands alone in a rail tab** (the commentary's scanned-page
   links, and the links and controls on its passage bar and at a passage's
