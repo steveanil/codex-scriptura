@@ -234,15 +234,12 @@
         commitTop();
         set({ ...place, outline: !place.outline });
     }
-    // Follow on and Go there may keep the passage across a chapter change, so they keep a scroll that has not rested too
     function toggleFollow() {
-        commitTop();
         last = null;
         if (place.following) { uncovered = null; set({ ...place, following: false }); }
         else set(reader ? joinReader(place, reader, settled?.rows ?? null, true) : { ...place, following: true });
     }
     function goThere() {
-        commitTop();
         last = null;
         if (reader) set(joinReader(place, reader, settled?.rows ?? null, false));
         // The line holding the button goes away with the move
