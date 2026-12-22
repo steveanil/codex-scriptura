@@ -235,7 +235,7 @@ The table is generated from the pipeline manifest by `pnpm docs:check --update` 
 |---|---|---|
 | `book-matrix` | 2,101 | 0.1 MB |
 | `commentary:catena-aurea` | 822 | 6.9 MB |
-| `cross-references` | 298,718 | 32.5 MB |
+| `cross-references` | 298,737 | 32.5 MB |
 | `dictionary` | 3,962 | 2.1 MB |
 | `events` | 450 | 0.3 MB |
 | `genealogy` | 4,479 | 0.5 MB |

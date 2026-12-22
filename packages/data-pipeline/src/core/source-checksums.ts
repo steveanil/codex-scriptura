@@ -23,7 +23,7 @@ export const SOURCE_CHECKSUMS: Record<string, AcceptedChecksum> = {
     'eng-bsb.usfx.xml': { sha256: 'b8cdaf3e3a523e9aaa35ff7d70849f8e2116829cdc545dd10b57e1b968c52e5e', accepted: '2026-12-12' },
     'eng-ylt.usfx.xml': { sha256: '27a56597ee47d17dd76b1797dd257de8840a0d39eb9143d2ca07f97b5e281db1', accepted: '2026-07-22' },
     'eng-dby.usfx.xml': { sha256: '9993edecce9b6a9d624235e2ae35510c1c5642b6a69035b75085986ba190a2f1', accepted: '2026-07-22' },
-    'openbible/cross_references.txt': { sha256: 'c450ed9d9afd87f08e53738fbe0c49bae47ab82596ff56e8488ad82d793f75e9', accepted: '2026-12-20' },
+    'openbible/cross_references.txt': { sha256: 'fdaae096aa1b1b4662031b035f4b616d2f9d71390407379f1a01322b4cbae5f7', accepted: '2026-12-22' },
     'naves/Nave.zip': { sha256: '52d9b7cde04c2abb5187ae804bcb97d93c7344a1358539f50ebc178ac0c945f0', accepted: '2026-07-26' },
     'catena/source/catenaaureacomme00thomuoft_jp2.zip': { sha256: '052322aee3b9b958aff08417f351c858d02b476318d6bf13cd54dc2bacff7732', accepted: '2026-09-29' },
     'catena/source/a6788682p201thomuoft_jp2.zip': { sha256: '54127af3bb362b84b8ec97d9113bb60435dc9089d73c68472f1c1c7589560659', accepted: '2026-09-28' },
