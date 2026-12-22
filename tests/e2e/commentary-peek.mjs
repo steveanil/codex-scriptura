@@ -2,7 +2,10 @@
  * Commentary at the phone sheet's peek stop (issue #566): how many complete
  * lines of commentary can be read, in every ordinary state, at three phone
  * sizes and three text sizes. Chrome phone emulation with emulated touch;
- * every state is reached by taps and a double-click on a word.
+ * every state is reached by taps and a double-click on a word. The states
+ * built at 390x844 are then turned on their side, at four landscape sizes.
+ * The grip between the sheet's stops is driven by keys, a plain click,
+ * taps and drags (#592).
  *
  * Run with `pnpm test:e2e:commentary:peek` after static/data/ holds the
  * Catena. A complete line is a line box of excerpt text (`.commentary > p`,
@@ -50,6 +53,10 @@ const STATES = [
 // sheet may grow past that limit up to its height before #566 (45vh) and no further, for at least two
 // complete lines. Scripture there is at least what that 45vh peek left, computed from this window.
 const COMBINED = new Set(['320x568 100% three tabs, Follow off, Go there', '320x568 100% three tabs, uncovered-verse notice', '320x568 100% three tabs, Follow off, Go there naming John 1:14 (1 of 2)']);
+
+// Phones on their side: the same states at the default text size, at least two complete lines at 45vh.
+// Wider phones on their side get the side rail, not the sheet.
+const SIDE = [[568, 320], [640, 360], [667, 375], [736, 414]];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let page;
@@ -156,6 +163,16 @@ async function doubleClickWord(verse, word) {
     await page.waitForSelector('.study-rail .rail-tab', { timeout: 10000 });
 }
 
+/** A finger on the grip: a drag of dy, sent as the touch points a finger gives. */
+let cdp;
+async function touchDrag(dy) {
+    const b = await page.locator('.study-rail .sheet-handle').boundingBox();
+    const x = b.x + b.width / 2, y = b.y + b.height / 2;
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 6; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + dy * i / 6 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
 let step = '';
 async function build(state, key) {
     const at = `building "${state}" on ${key}`;
@@ -228,10 +245,96 @@ function measure() {
             scripture45: Math.round(sh.bottom - 0.45 * innerHeight - header.bottom),
             vh: innerHeight,
             rootPx: parseFloat(getComputedStyle(document.documentElement).fontSize),
+            sheet: sh.height,
             line: document.querySelector('.commentary-panel .reader-line')?.textContent.replace(/\s+/g, ' ').trim() ?? '',
             tabs: document.querySelectorAll('.study-rail .rail-tab').length,
         };
     });
+}
+
+/**
+ * The sheet's controls as they lie on the screen: too small a target, a centre that a tap does not reach,
+ * out of the window sideways, or on show in another order than the document's (which Tab and a screen
+ * reader follow). A tab scrolled out of its strip is the strip's business, not a fault.
+ */
+function controls() {
+    return page.evaluate(() => {
+        const sheet = document.querySelector('.study-rail'), strip = sheet.querySelector('.rail-tabs')?.getBoundingClientRect();
+        const all = [...sheet.querySelectorAll('.sheet-handle, .rail-header button, .rail-tab, .passage-bar button, .reader-line button')].map((el) => {
+            const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+            return { el, r, x, y, tab: el.matches('.rail-tab'), name: el.getAttribute('aria-label') ?? el.textContent.replace(/\s+/g, ' ').trim() };
+        });
+        const inStrip = (c) => !c.tab || (c.x > strip.left && c.x < strip.right);
+        const top = (s) => { const el = sheet.querySelector(s); return el && Math.round(el.getBoundingClientRect().top); };
+        return {
+            names: all.map((c) => c.name),
+            small: all.filter((c) => c.r.width < 43.5 || c.r.height < 43.5).map((c) => `${c.name} ${Math.round(c.r.width)}x${Math.round(c.r.height)}`),
+            untappable: all.filter((c) => inStrip(c) && !c.el.contains(document.elementFromPoint(c.x, c.y))).map((c) => c.name),
+            outside: all.filter((c) => !c.tab && (c.r.left < -0.5 || c.r.right > innerWidth + 0.5)).map((c) => c.name),
+            disordered: all.filter((c, i) => i && c.r.left < all[i - 1].r.right - 0.5 && c.r.top < all[i - 1].r.bottom - 0.5).map((c) => c.name),
+            wide: [document.scrollingElement, sheet, ...sheet.querySelectorAll('.rail-header, .rail-body, .commentary-panel, .passage-bar, .reader-line, .passage-scroll')]
+                .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => `${el.tagName}.${el.classList[0] ?? ''} ${el.scrollWidth} in ${el.clientWidth}`),
+            topRow: [top('.sheet-handle'), top('.rail-header'), top('.rail-tabs')].filter((t) => t !== null),
+            barRow: [top('.passage-bar'), top('.reader-line')].filter((t) => t !== null),
+            titleCut: (() => { const t = sheet.querySelector('.rail-title'); return t.scrollWidth > t.clientWidth; })(),
+        };
+    });
+}
+const faults = (c) => ['small', 'untappable', 'outside', 'disordered', 'wide'].filter((k) => c[k].length).map((k) => `${k}: ${c[k].join(', ')}`).join('; ');
+const oneRow = (tops) => tops.every((t) => t === tops[0]);
+
+const sideReport = [];
+/** The state on show, turned on its side at each landscape size: lines and height first, then real taps. */
+async function onItsSide(state, key, id) {
+    const at = (w, h) => `[${w}x${h} landscape, ${state}, ${key}]`;
+    const counts = [];
+    for (const [w, h] of SIDE) {
+        step = `${at(w, h)}: measuring`;
+        await page.setViewportSize({ width: w, height: h });
+        await sleep(500);
+        const m = await measure(), c = await controls();
+        counts.push(m.complete);
+        check(`${at(w, h)} at least 2 complete lines of commentary at the peek stop`, m.peek && m.complete >= 2, `${m.complete} complete lines`);
+        check(`${at(w, h)} the sheet is 45vh`, Math.abs(m.sheet - 0.45 * h) <= 1, `${m.sheet.toFixed(1)}px, 45vh is ${(0.45 * h).toFixed(1)}px`);
+        check(`${at(w, h)} every control is a 44px target that takes a tap at its centre, in the document's order, and nothing is wider than the window`, !faults(c), faults(c) || c.names.join(' | '));
+    }
+    sideReport.push(`${state} ${key}: ${counts.join(', ')}`);
+    const read = () => page.evaluate(() => ({
+        outline: document.querySelector('.commentary-panel .passage-ref')?.getAttribute('aria-expanded'),
+        follow: document.querySelector('.commentary-panel .follow-toggle')?.getAttribute('aria-pressed'),
+        entry: document.querySelector('.commentary-panel .entry')?.dataset.entry ?? null,
+        line: !!document.querySelector('.commentary-panel .reader-line'),
+    }));
+    for (const [w, h] of SIDE) {
+        const seen = [];
+        const tapped = async (selector) => { await tap(selector); await sleep(300); const r = await read(); seen.push(JSON.stringify(r)); return r; };
+        let ok = true;
+        try {
+            step = `${at(w, h)}: tapping`;
+            await page.setViewportSize({ width: w, height: h });
+            await sleep(500);
+            ok = (await tapped(`${PANEL} .passage-ref`)).outline === 'true' && ok;
+            const closed = await tapped(`${PANEL} .passage-ref`);
+            ok = closed.outline === 'false' && closed.entry === id && ok;
+            if (state.includes('Go there')) {
+                // The panel moves to the reader's passage and the line goes; the outline brings both back
+                const there = await tapped(`${PANEL} .go-there`);
+                ok = there.entry !== id && !there.line && there.follow === 'false' && ok;
+                await goPassage(id);
+                const on = await tapped(`${PANEL} .follow-toggle`);
+                ok = on.follow === 'true' && on.entry === there.entry && !on.line && ok;
+                ok = (await tapped(`${PANEL} .follow-toggle`)).follow === 'false' && ok;
+                await goPassage(id);
+                ok = (await read()).line && ok;
+            } else if (!state.includes('notice') || w === SIDE.at(-1)[0]) {
+                // Turning Follow off takes the notice away for good, so there it is the last thing done
+                ok = (await tapped(`${PANEL} .follow-toggle`)).follow === 'false' && ok;
+                ok = (await tapped(`${PANEL} .follow-toggle`)).follow === 'true' && ok;
+                if (!state.includes('notice')) await goPassage(id);
+            }
+        } catch (e) { ok = false; seen.push(String(e).split('\n')[0]); }
+        check(`${at(w, h)} taps on the passage reference${state.includes('notice') && w !== SIDE.at(-1)[0] ? '' : ', Follow'}${state.includes('Go there') ? ' and Go there' : ''} do what they say`, ok, ok ? '' : seen.join(' '));
+    }
 }
 
 /**
@@ -267,7 +370,7 @@ try {
             ctx = await launch({ hasTouch: true, isMobile: true, viewport: { width: w, height: h } });
             page = await ctx.newPage();
             page.on('pageerror', (e) => pageErrors.push(String(e)));
-            const cdp = await ctx.newCDPSession(page);
+            cdp = await ctx.newCDPSession(page);
             await cdp.send('Page.setFontSizes', { fontSizes: { standard: Math.round(16 * pct / 100), fixed: Math.round(13 * pct / 100) } });
             // A profile keeps what earlier suites left: a split, another translation
             step = 'opening the reader on KJV, solo';
@@ -295,6 +398,10 @@ try {
             else if (pct === 100) check(`[${name}] Scripture keeps at least 40% of the window above the sheet`, m.scripture >= 0.4 * m.vh - 0.5, `${m.scripture}px, ${pctScripture}%`);
             else check(`[${name}] some Scripture stays above the sheet`, m.scripture > 40, `${m.scripture}px, ${pctScripture}%`);
             report.push(`${name} ${key}: ${m.complete} lines, Scripture ${pctScripture}%`);
+            if (w === 390 && pct === 100) {
+                await onItsSide(state, key, P[key].id);
+                await page.setViewportSize({ width: w, height: h });
+            }
         }
     }
 
@@ -342,12 +449,66 @@ try {
         for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, dy / 4); await sleep(100); }
         await sleep(500);
     }
+
+    // The grip (#592): a tap, Enter, Space and a plain click each move the sheet once, a drag moves it a stop
+    // and the click a mouse drag ends in does not take it back. The sheet is watched for a second after each.
+    const onKey = (key) => async () => { await page.locator('.study-rail .sheet-handle').focus(); await page.keyboard.press(key); };
+    async function gripMove(at, what, act, to) {
+        await page.evaluate(() => {
+            const rail = document.querySelector('.study-rail');
+            const now = () => rail.classList.contains('sheet-full') ? 'full' : 'peek';
+            window.__stops = [now()];
+            window.__watch?.disconnect();
+            window.__watch = new MutationObserver(() => { if (window.__stops.at(-1) !== now()) window.__stops.push(now()); });
+            window.__watch.observe(rail, { attributes: true, attributeFilter: ['class'] });
+        });
+        await act();
+        await sleep(1000);
+        const r = await page.evaluate(() => {
+            const g = document.querySelector('.study-rail .sheet-handle'), lemma = document.querySelector('.commentary-panel .lemma');
+            const box = lemma?.getBoundingClientRect();
+            return {
+                stops: window.__stops, expanded: g?.getAttribute('aria-expanded'), name: g?.getAttribute('aria-label'), focused: !!g && document.activeElement === g,
+                quoted: !!box && box.height > 0 && lemma.contains(document.elementFromPoint(box.left + box.width / 2, box.top + 8)),
+            };
+        });
+        const from = to === 'full' ? 'peek' : 'full';
+        check(`[${at}] ${what} moves the sheet from ${from} to ${to}, once, and the grip says so`, r.stops.join() === `${from},${to}` && r.expanded === String(to === 'full') && r.name === 'Study rail at full height', `${r.stops.join(' > ')}, aria-expanded ${r.expanded}, "${r.name}"`);
+        return r;
+    }
+    async function gripChecks(at) {
+        for (const [what, act] of [['Enter', onKey('Enter')], ['Space', onKey('Space')], ['a click with no press', () => page.evaluate(() => document.querySelector('.study-rail .sheet-handle').click())], ['a tap', () => tap('.study-rail .sheet-handle')]]) {
+            for (const to of ['full', 'peek']) {
+                const r = await gripMove(at, what, act, to);
+                if (what === 'Enter' || what === 'Space') check(`[${at}] focus stays on the grip after ${what} to ${to}`, r.focused);
+                if (what === 'Enter' && to === 'full') check(`[${at}] after Enter to the full stop the quoted verse is on show`, r.quoted);
+            }
+        }
+        for (const [what, drag] of [['a mouse drag', dragGrip], ['a touch drag', touchDrag]]) {
+            for (const to of ['full', 'peek']) await gripMove(at, what, () => drag(to === 'full' ? -120 : 120), to);
+        }
+        // A touch drag ends in no click, so the next key press must not be taken for one
+        await gripMove(at, 'a touch drag', () => touchDrag(-120), 'full');
+        await gripMove(at, 'Enter after a touch drag', onKey('Enter'), 'peek');
+        await page.locator('.study-rail [aria-label="Rail options"]').focus();
+        await page.keyboard.press('Shift+Tab');
+        await sleep(200);
+        const ring = await page.evaluate(() => {
+            const g = document.querySelector('.study-rail .sheet-handle'), sheet = document.querySelector('.study-rail').getBoundingClientRect();
+            const el = [g, ...g.querySelectorAll('*')].find((e) => getComputedStyle(e).boxShadow !== 'none');
+            const r = el?.getBoundingClientRect();
+            // The ring reaches 4px out from its box, and the sheet clips what is past its own edge
+            return { focused: document.activeElement === g, drawn: !!el, clipped: !!r && (r.left - 4 < sheet.left || r.right + 4 > sheet.right || r.top - 4 < sheet.top) };
+        });
+        check(`[${at}] reached with Shift+Tab, the grip has a focus ring and the sheet clips none of it`, ring.focused && ring.drawn && !ring.clipped, JSON.stringify(ring));
+    }
     for (const [w, h, pct, animate] of [[360, 640, 100, true], [320, 568, 150, true], [320, 568, 150, false]]) {
         if (ctx) await ctx.close();
         ctx = await launch({ hasTouch: true, isMobile: true, viewport: { width: w, height: h } });
         page = await ctx.newPage();
         page.on('pageerror', (e) => pageErrors.push(String(e)));
-        await (await ctx.newCDPSession(page)).send('Page.setFontSizes', { fontSizes: { standard: Math.round(16 * pct / 100), fixed: Math.round(13 * pct / 100) } });
+        cdp = await ctx.newCDPSession(page);
+        await cdp.send('Page.setFontSizes', { fontSizes: { standard: Math.round(16 * pct / 100), fixed: Math.round(13 * pct / 100) } });
         step = 'opening the reader on KJV, solo';
         await openReader(page);
         await build('Follow off, Go there', 'Matthew 1:1');
@@ -373,6 +534,8 @@ try {
         await dragGrip(120);
         const back = await firstLine();
         check(`[${at}] at the top: back at the peek stop the first line is where it was`, back.stop === 'peek' && same(back, top), `${show(top)} then ${show(back)}`);
+        // The keys and gestures do not depend on the text size: once animated, once changing at once
+        if (pct === 100 || !animate) await gripChecks(at);
         // A tap that begins on the scrim hides the rail
         const sheetTop = await page.locator('.study-rail').evaluate((el) => el.getBoundingClientRect().top);
         await tapAt(w / 2, Math.max(70, sheetTop / 2));
@@ -380,11 +543,13 @@ try {
         check(`[${at}] a tap on the scrim hides the rail`, await page.locator('.study-rail').count() === 0);
     }
 
-    // Landscape keeps the 45vh peek of develop, for every tab: the 40% cap is for portrait only
+    // On its side the peek is 45vh for every tab, as on develop (the 40% cap is for portrait only), and the
+    // grip, the header and the tab strip share a row, at both stops
     if (ctx) await ctx.close();
     ctx = await launch({ hasTouch: true, isMobile: true, viewport: { width: 640, height: 360 } });
     page = await ctx.newPage();
     page.on('pageerror', (e) => pageErrors.push(String(e)));
+    cdp = await ctx.newCDPSession(page);
     step = 'landscape 640x360: opening the reader on KJV, solo';
     await openReader(page);
     step = 'landscape 640x360: Who\'s here';
@@ -395,12 +560,67 @@ try {
     const sheet = () => page.locator('.study-rail').evaluate((el) => ({ h: el.getBoundingClientRect().height, want: 0.45 * innerHeight, full: el.classList.contains('sheet-full') }));
     const who = await sheet();
     check('[640x360 landscape] Who\'s here at the peek stop is 45vh, as on develop', !who.full && Math.abs(who.h - who.want) <= 1, `${who.h.toFixed(1)}px, 45vh is ${who.want.toFixed(1)}px`);
-    step = 'landscape 640x360: Commentary';
-    await load('Matt', 1);
+    let c = await controls();
+    check('[640x360 landscape] Who\'s here: the grip and the header share one row', c.topRow.length === 2 && oneRow(c.topRow) && !faults(c), `tops ${c.topRow.join(', ')}; ${faults(c) || 'no faults'}`);
+
+    // The longest passage name in the bar, with the reader line naming another book
+    step = 'landscape: reading John 1:14 (1 of 2) with the reader at 1 Thessalonians 5';
+    await load('John', 1);
     await openCommentary();
-    await sleep(600);
+    await sleep(300);
     const com = await sheet();
     check('[640x360 landscape] Commentary at the peek stop is 45vh, as on develop', !com.full && Math.abs(com.h - com.want) <= 1, `${com.h.toFixed(1)}px, 45vh is ${com.want.toFixed(1)}px`);
+    await goPassage('catena-john-1-14');
+    await tap(`${PANEL} .follow-toggle`);
+    await sleep(300);
+    await hideRail();
+    await tap('#book-selector-toggle');
+    await page.locator('.passage-picker .picker-input').waitFor({ timeout: 5000 });
+    await page.locator('.passage-picker .picker-input').pressSequentially('1 Thessalonians 5');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.reader-content .verse[data-osis^="1Thess.5."]', { timeout: 30000 });
+    await sleep(500);
+    await openRail();
+    await page.waitForSelector(`${PANEL} .entry`, { timeout: 15000 });
+    const bar = await page.locator(`${PANEL} .passage-bar .ref-name`).textContent();
+    const words = await page.locator(`${PANEL} .reader-line`).textContent();
+    check('[landscape, the longest names] the state is set up', bar === 'John 1:14 (1 of 2)' && words.includes('Reader is at 1 Thessalonians 5.'), `"${bar}", "${words}"`);
+    for (const [w, h] of SIDE) {
+        const at = `[${w}x${h} landscape, John 1:14 (1 of 2) with the reader at 1 Thessalonians 5]`;
+        step = at;
+        await page.setViewportSize({ width: w, height: h });
+        await sleep(500);
+        const m = await measure();
+        c = await controls();
+        const cut = await page.locator(`${PANEL} .ref-name`).evaluate((el) => el.scrollWidth > el.clientWidth);
+        check(`${at} at least 2 complete lines at 45vh, the passage's name whole, nothing wider than the window`, m.peek && m.complete >= 2 && Math.abs(m.sheet - 0.45 * h) <= 1 && !cut && !faults(c), `${m.complete} complete lines, ${m.sheet.toFixed(1)}px, name ${cut ? 'cut' : 'whole'}; ${faults(c) || 'no faults'}`);
+        check(`${at} the bar and the reader line share one row`, c.barRow.length === 2 && oneRow(c.barRow), `tops ${c.barRow.join(', ')}`);
+    }
+
+    // Both stops with every row there is, moved by a finger on the grip
+    await page.setViewportSize({ width: 568, height: 320 });
+    await build('three tabs, Follow off, Go there', 'Matthew 1:1');
+    for (const [what, act, to] of [['a touch drag', () => touchDrag(-60), 'full'], ['a touch drag', () => touchDrag(60), 'peek'], ['a tap', () => tap('.study-rail .sheet-handle'), 'full'], ['a tap', () => tap('.study-rail .sheet-handle'), 'peek']]) {
+        step = `568x320 landscape: ${what} to ${to}`;
+        await gripMove('568x320 landscape, three tabs, Follow off, Go there', what, act, to);
+        c = await controls();
+        const box = await sheet();
+        check(`[568x320 landscape, three tabs, Follow off, Go there] at the ${to} stop the grip, header and tabs share a row with the title whole, and the bar and the line another`, c.topRow.length === 3 && oneRow(c.topRow) && c.barRow.length === 2 && oneRow(c.barRow) && !c.titleCut && !faults(c) && Math.abs(box.h - (to === 'full' ? 320 - 56 - 48 : box.want)) <= 1, `tops ${c.topRow.join(', ')} and ${c.barRow.join(', ')}, title ${c.titleCut ? 'cut' : 'whole'}, sheet ${box.h.toFixed(1)}px; ${faults(c) || 'no faults'}`);
+    }
+    // Beside the strip a short title leaves the menu's button near the left edge
+    step = '568x320 landscape: the rail menu on the Abraham tab';
+    await page.locator('.study-rail .rail-tab', { hasText: 'Abraham' }).tap();
+    await sleep(300);
+    await tap('.study-rail [aria-label="Rail options"]');
+    await sleep(200);
+    const items = await page.locator('.rail-menu button').evaluateAll((all) => all.map((b) => {
+        const r = b.getBoundingClientRect();
+        return { name: b.textContent, left: Math.round(r.left), right: Math.round(r.right), reached: b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) };
+    }));
+    check('[568x320 landscape, three tabs, Abraham in front] the rail menu opens inside the window and every item takes a tap', items.length === 3 && items.every((i) => i.left >= 0 && i.right <= 568 && i.reached), items.map((i) => `${i.name} ${i.left}..${i.right}${i.reached ? '' : ' not reached'}`).join(', '));
+    await tap('.rail-menu button:text-is("Hide rail, keep tabs")');
+    await sleep(300);
+    check('[568x320 landscape] a tap on the menu\'s last item does what it says', await page.locator('.study-rail').count() === 0);
 } catch (e) {
     check(`the suite ran to the end`, false, `${step}: ${String(e).split('\n')[0]}`);
     if (page) {
@@ -410,7 +630,8 @@ try {
 }
 check('no page errors', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
 console.log(`\nPeek stop: ${report.join('; ')}`);
-if (!noticeShown) console.log(`NOT MEASURED  the two uncovered-verse notice states (14 measurements, 42 checks): ${NOTICE_SKIPPED}`);
+console.log(`\nLandscape, complete lines at ${SIDE.map((s) => s.join('x')).join(', ')}: ${sideReport.join('; ')}`);
+if (!noticeShown) console.log(`NOT MEASURED  the two uncovered-verse notice states (22 measurements, 74 checks): ${NOTICE_SKIPPED}`);
 if (ctx) await ctx.close();
 if (server) process.kill(-server.pid);
 finish();
