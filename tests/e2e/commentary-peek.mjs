@@ -477,7 +477,7 @@ try {
         return r;
     }
     async function gripChecks(at) {
-        for (const [what, act] of [['Enter', onKey('Enter')], ['Space', onKey('Space')], ['a click with no press', () => page.evaluate(() => document.querySelector('.study-rail .sheet-handle').click())], ['a tap', () => tap('.study-rail .sheet-handle')]]) {
+        for (const [what, act] of [['Enter', onKey('Enter')], ['Space', onKey('Space')], ['a click with no press', () => page.evaluate(() => document.querySelector('.study-rail .sheet-handle').click())], ['a tap', () => tap('.study-rail .sheet-handle')], ['a tap that wobbles by 8px', () => touchDrag(-8)]]) {
             for (const to of ['full', 'peek']) {
                 const r = await gripMove(at, what, act, to);
                 if (what === 'Enter' || what === 'Space') check(`[${at}] focus stays on the grip after ${what} to ${to}`, r.focused);
