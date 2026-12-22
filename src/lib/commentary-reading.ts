@@ -53,6 +53,17 @@ function leadsTo(passages: Passage[], book: string, chapter: number, verses: num
     });
 }
 
+/**
+ * Where a selection leads from the passage being read (R6, #572): if that
+ * passage covers at least one of the verses, the selection leads to it and
+ * the panel stays; otherwise where `leadsTo` says. Follow, Go there, the
+ * line that names Go there and a followed selection all take it from here.
+ */
+function leadsFrom(place: CommentaryPlace, passages: Passage[], verses: number[]): Passage | undefined {
+    const reading = passages.find((p) => p.id === place.passageId);
+    return (reading && leadsTo([reading], place.book, place.chapter, verses)) || leadsTo(passages, place.book, place.chapter, verses);
+}
+
 const inChapter = (place: CommentaryPlace, reader: ReaderPlace | null) => !!reader && reader.book === place.book && reader.chapter === place.chapter;
 const sameReader = (a: ReaderPlace | null, b: ReaderPlace) => !!a && a.book === b.book && a.chapter === b.chapter && a.verses.length === b.verses.length && a.verses.every((v, i) => v === b.verses[i]);
 const lowest = (verses: number[]) => (verses.length ? Math.min(...verses) : null);
@@ -83,8 +94,9 @@ export function resolvePassage(place: CommentaryPlace, reader: ReaderPlace | nul
  * Answer the reader (R1 to R4, R9). `passages` are the entries of the
  * panel's chapter, or null while they are still being read, in which case
  * a change within the chapter waits for them. The verses added since the
- * last answer lead the panel; `uncovered` is the lowest of them when no
- * passage covers any, for R2's line.
+ * last answer lead the panel, staying on the passage being read when it
+ * covers one of them; `uncovered` is the lowest of them when no passage
+ * covers any, for R2's line.
  */
 export function answerReader(place: CommentaryPlace, reader: ReaderPlace, passages: Passage[] | null): { place: CommentaryPlace; uncovered: number | null } {
     if (!place.following || sameReader(place.answered, reader)) return { place, uncovered: null };
@@ -96,7 +108,7 @@ export function answerReader(place: CommentaryPlace, reader: ReaderPlace, passag
     const added = reader.verses.filter((x) => !before.includes(x));
     const answered = { ...place, answered: reader };
     if (added.length === 0) return { place: answered, uncovered: null };
-    const target = leadsTo(passages, place.book, place.chapter, added);
+    const target = leadsFrom(place, passages, added);
     if (!target) return { place: answered, uncovered: lowest(added) };
     return { place: target.id === place.passageId ? answered : goTo(answered, target.id), uncovered: null };
 }
@@ -104,13 +116,14 @@ export function answerReader(place: CommentaryPlace, reader: ReaderPlace, passag
 /**
  * Follow turned on (`follow` true), or "Go there" (false, Following stays
  * off), R6: to the reader's chapter as R1 when it is elsewhere, else to the
- * passage the selection leads to when that is another: for "Go there" the
- * one readerLine names.
+ * passage the whole selection leads to (`leadsFrom`, so a passage being read
+ * that covers any selected verse stays): for "Go there" the one readerLine
+ * names.
  */
 export function joinReader(place: CommentaryPlace, reader: ReaderPlace, passages: Passage[] | null, follow: boolean): CommentaryPlace {
     const base = { ...place, following: follow ? true : place.following, answered: reader };
     if (!inChapter(place, reader)) return { ...goTo(base, null), book: reader.book, chapter: reader.chapter };
-    const target = passages ? leadsTo(passages, place.book, place.chapter, reader.verses) : undefined;
+    const target = passages ? leadsFrom(place, passages, reader.verses) : undefined;
     return target && target.id !== place.passageId ? goTo(base, target.id) : base;
 }
 
@@ -129,15 +142,14 @@ export function chooseResource(place: CommentaryPlace, resourceId: string): Comm
 
 /**
  * The one line under the bar while not following: where the reader is when
- * it is in another chapter, or the passage the selection leads to when the
- * selection does not cover the one being read.
+ * it is in another chapter, or the passage the selection leads to when that
+ * is not the one being read.
  */
 export function readerLine(place: CommentaryPlace, reader: ReaderPlace | null, passages: Passage[]): { kind: 'elsewhere' } | { kind: 'selected'; passageId: string } | null {
     if (place.following || !reader) return null;
     if (!inChapter(place, reader)) return { kind: 'elsewhere' };
-    if (selectedPassages(place, reader, passages).includes(place.passageId ?? '')) return null;
-    const target = leadsTo(passages, place.book, place.chapter, reader.verses);
-    return target ? { kind: 'selected', passageId: target.id } : null;
+    const target = leadsFrom(place, passages, reader.verses);
+    return target && target.id !== place.passageId ? { kind: 'selected', passageId: target.id } : null;
 }
 
 /** Whether two places are the same in every field, so the panel saves only a real change. */
