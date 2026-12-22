@@ -86,6 +86,8 @@ export class PaneState {
         availableChapters: number[];
         listsFor: { translation: string; book: string } | null;
     } | null = null;
+    // The last landed passage that had verses: what the layout saves.
+    #reopenAt: PaneLocation | null = null;
     #annotations = new BookAnnotations();
     #disposed = false;
 
@@ -258,6 +260,7 @@ export class PaneState {
             availableChapters: this.availableChapters,
             listsFor: this.#listsFor,
         };
+        if (loaded.length > 0) this.#reopenAt = { translation: this.translation, book: this.book, chapter: this.chapter };
         this.loading = false;
         this.#inFlight = false;
         // The move has landed: its chapter is on screen. The people and places
@@ -402,8 +405,20 @@ export class PaneState {
 
     // ─── Serialisation ────────────────────────────────────────
 
+    /**
+     * Where the pane should reopen: what the split layout saves. That is the
+     * last passage whose move landed, not the one the pane names, because a
+     * move names its target before its chapter is read, and a save can fire
+     * at any moment (scroll, a toggle, closing the tab). A move that then
+     * fails or is overtaken must not be what the pane reopens on, and
+     * neither may a chapter that landed with no verses (a book the
+     * translation lacks). Before anything with verses has landed it is the
+     * passage the pane was asked to open.
+     * A fresh plain object every call: it goes to IndexedDB.
+     */
     toLocation(): PaneLocation {
-        return { book: this.book, chapter: this.chapter, translation: this.translation };
+        const loc = this.#reopenAt ?? this;
+        return { book: loc.book, chapter: loc.chapter, translation: loc.translation };
     }
 }
 
@@ -441,9 +456,9 @@ export type SplitLayout = {
 export function persistSplitPanes(layout: SplitLayout): void {
     const data: PersistedPanes = {
         count: layout.locations.length,
-        // Locations come from toLocation() reading $state fields - plain
-        // strings/numbers, safe for IndexedDB's structured clone; the
-        // arrays are rebuilt fresh by the workspace on every call.
+        // Locations come from toLocation(), a fresh object of plain
+        // strings/numbers per call - safe for IndexedDB's structured clone;
+        // the arrays are rebuilt fresh by the workspace on every call.
         locations: layout.locations,
         weights: layout.weights,
         syncScroll: layout.syncScroll,

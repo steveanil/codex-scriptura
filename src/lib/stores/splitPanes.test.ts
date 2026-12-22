@@ -894,6 +894,96 @@ describe('goTo and navigateTo report whether they landed', () => {
     });
 });
 
+describe('toLocation is the passage that landed (issue #534)', () => {
+    const at = (book: string, chapter: number, translation = 'KJV') => ({ book, chapter, translation });
+
+    it('while a same-book move is held', async () => {
+        const pane = await makePane({ book: 'Gen', chapter: 2 });
+        const read = deferred<VerseRecord[]>();
+        db.getChapter.mockImplementationOnce(() => read.promise);
+        const move = pane.navigateToChapter(3);
+        expect(pane.chapter).toBe(3);
+        expect(pane.toLocation()).toEqual(at('Gen', 2));
+        read.resolve([verse('KJV', 'Gen', 3)]);
+        await move;
+        expect(pane.toLocation()).toEqual(at('Gen', 3));
+    });
+
+    it('while a move to another book is held after its lists arrived', async () => {
+        const pane = await makePane({ book: 'Gen', chapter: 2 });
+        const read = deferred<VerseRecord[]>();
+        db.getChapter.mockImplementationOnce(() => read.promise);
+        const move = pane.navigateTo('Exod', 1);
+        await vi.waitFor(() => expect(pane.book).toBe('Exod'));
+        expect(pane.toLocation()).toEqual(at('Gen', 2));
+        read.resolve([verse('KJV', 'Exod', 1)]);
+        await move;
+        expect(pane.toLocation()).toEqual(at('Exod', 1));
+    });
+
+    it('after that move\'s read fails', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            const pane = await makePane({ book: 'Gen', chapter: 2 });
+            db.getChapter.mockRejectedValueOnce(new Error('disk'));
+            await pane.navigateTo('Exod', 1);
+            expect(pane.toLocation()).toEqual(at('Gen', 2));
+        } finally {
+            error.mockRestore();
+        }
+    });
+
+    it('after a move overtaken by another that lands', async () => {
+        const pane = await makePane({ book: 'Gen', chapter: 2 });
+        const read = deferred<VerseRecord[]>();
+        db.getChapter.mockImplementationOnce(() => read.promise);
+        const first = pane.navigateTo('Exod', 1);
+        await vi.waitFor(() => expect(pane.book).toBe('Exod'));
+        await pane.navigateTo('Ps', 3);
+        read.resolve([verse('KJV', 'Exod', 1)]);
+        await first;
+        expect(pane.toLocation()).toEqual(at('Ps', 3));
+    });
+
+    it('before the first load lands, and after it fails, is the passage asked for', async () => {
+        const read = deferred<VerseRecord[]>();
+        db.getChapter.mockImplementationOnce(() => read.promise);
+        const pane = new PaneState({ book: 'Exod', chapter: 2, translation: 'OEB' });
+        const boot = pane.load();
+        expect(pane.toLocation()).toEqual(at('Exod', 2, 'OEB'));
+        read.resolve([verse('OEB', 'Exod', 2)]);
+        await boot;
+
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            db.getBookList.mockRejectedValueOnce(new Error('disk'));
+            const failed = new PaneState({ book: 'Ps', chapter: 3 });
+            await failed.load();
+            expect(failed.toLocation()).toEqual(at('Ps', 3));
+        } finally {
+            error.mockRestore();
+        }
+    });
+
+    it('is a plain object that shares nothing with later state', async () => {
+        const pane = await makePane({ book: 'Gen', chapter: 2 });
+        const saved = pane.toLocation();
+        expect(Object.getPrototypeOf(saved)).toBe(Object.prototype);
+        expect(pane.toLocation()).not.toBe(saved);
+        await pane.navigateTo('Exod', 1);
+        expect(saved).toEqual(at('Gen', 2));
+        expect(structuredClone(pane.toLocation())).toEqual(at('Exod', 1));
+    });
+
+    it('after a move that landed on a book the translation does not have', async () => {
+        const pane = await makePane({ book: 'Gen', chapter: 2 });
+        await pane.goTo({ book: 'Xyz', chapter: 1 });
+        expect(pane.loading).toBe(false);
+        expect(pane.verses).toEqual([]);
+        expect(pane.toLocation()).toEqual(at('Gen', 2));
+    });
+});
+
 describe('PaneState loading gate and enrichment', () => {
     const ents = (personId: string) => ({ persons: [{ id: personId }], places: [], events: [] });
 
