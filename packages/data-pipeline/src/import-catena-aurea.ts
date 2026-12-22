@@ -273,7 +273,7 @@ export function importCatena(opts: ImportOptions = {}): { entries: RawCommentary
         const pages = readScanPages(scan, opts.textsDir ?? textsDir, { vocab, log: record, forms, say: log });
         const counts = verseCountsFor(scan.gospel);
         const r = emptyReport();
-        const parsed = applyJoins(applyCorrections(parseCatenaPages(pages, scan.item, counts, r, { lineCorrections, onLineCorrected: (l) => corrected.set(scan.item, [...(corrected.get(scan.item) ?? []), l]), end: scan.end, firstChapter: scan.chapters[0], vocabulary: vocab, log: record, english, forms }), corrections, scan.item), joins, scan.item, counts);
+        const parsed = applyJoins(applyCorrections(parseCatenaPages(pages, scan.item, counts, r, { lineCorrections, onLineCorrected: (l) => corrected.set(scan.item, [...(corrected.get(scan.item) ?? []), l]), end: scan.end, firstChapter: scan.chapters[0], vocabulary: vocab, log: record, english, forms }), corrections, scan.item), joins, scan.item, counts, r.chapterHeadsInLemma);
         for (const b of parsed) if (b.endChapter !== undefined && b.chapter >= scan.chapters[0] && b.chapter <= scan.chapters[1] && b.endChapter > scan.chapters[1]) problems.push(`${scan.item}: a joined passage runs on to chapter ${b.endChapter}, which this part does not own`);
         // A part's OCR may carry the neighbouring part's chapter at either end; only the chapters this part owns are its to emit
         const blocks = parsed

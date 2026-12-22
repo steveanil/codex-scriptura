@@ -594,6 +594,8 @@ describe('a lemma the edition runs over a chapter end (issue #541)', () => {
         ...body(4))];
     const verseCounts = { 15: 39, 16: 28 };
     const parse = () => { const report = emptyReport(); return { blocks: parseCatenaPages(pages(), 'scan', verseCounts, report), report }; };
+    // The chapter head the parser met inside the 15:39 lemma, as parseCatenaPages reports it
+    const heads = [{ chapter: 15, verse: 39, leaf: 180 }];
     const join: BlockJoin = { item: 'scan', leaf: 180, first: { chapter: 15, verseStart: 39, verseEnd: 39 }, second: { chapter: 16, verseStart: 1, verseEnd: 4 }, reviewer: 'test', reviewed: '2026-12-21', note: 'test' };
 
     it('is parsed as two blocks, the first with no chain, and the chapter head inside the lemma is reported', () => {
@@ -605,7 +607,7 @@ describe('a lemma the edition runs over a chapter end (issue #541)', () => {
     it('is one passage after its join: both lemmas in order, the chain once, and the range over both chapters', () => {
         const { blocks } = parse();
         const chain = blocks[2].excerpts.map((e) => [e.author, e.text]);
-        const joined = applyJoins(blocks, [join], 'scan', verseCounts);
+        const joined = applyJoins(blocks, [join], 'scan', verseCounts, heads);
         expect(joined).toHaveLength(2);
         expect(joined[0]).toBe(blocks[0]);
         expect(joined[1]).toMatchObject({ chapter: 15, verseStart: 39, endChapter: 16, verseEnd: 4, source: { item: 'scan', leafStart: 180, leafEnd: 180 } });
@@ -618,29 +620,36 @@ describe('a lemma the edition runs over a chapter end (issue #541)', () => {
         expect(chain[0][1]).toBe('As the Lord sent the multitudes away after the miracle of the five loaves.');
         expect(commentaryEntryProblem(entry)).toBeNull();
         // A join for another scan part leaves these blocks alone
-        expect(applyJoins(parse().blocks, [{ ...join, item: 'other' }], 'scan', verseCounts)).toHaveLength(3);
+        expect(applyJoins(parse().blocks, [{ ...join, item: 'other' }], 'scan', verseCounts, heads)).toHaveLength(3);
     });
 
     it('is refused when the first block it names is not there once, or has a chain of its own, or does not end the chapter', () => {
-        expect(() => applyJoins(parse().blocks, [{ ...join, first: { chapter: 15, verseStart: 37, verseEnd: 37 } }], 'scan', verseCounts)).toThrow(/parsed 0 times, not once/);
-        expect(() => applyJoins(parse().blocks, [{ ...join, first: { chapter: 15, verseStart: 38, verseEnd: 38 }, second: { chapter: 15, verseStart: 39, verseEnd: 39 } }], 'scan', verseCounts)).toThrow(/a lemma and no chain of its own/);
-        expect(() => applyJoins(parse().blocks, [join], 'scan', { 15: 40, 16: 28 })).toThrow(/ends the chapter \(verse 40\)/);
+        expect(() => applyJoins(parse().blocks, [{ ...join, first: { chapter: 15, verseStart: 37, verseEnd: 37 } }], 'scan', verseCounts, heads)).toThrow(/parsed 0 times, not once/);
+        expect(() => applyJoins(parse().blocks, [{ ...join, first: { chapter: 15, verseStart: 38, verseEnd: 38 }, second: { chapter: 15, verseStart: 39, verseEnd: 39 } }], 'scan', verseCounts, heads)).toThrow(/a lemma and no chain of its own/);
+        expect(() => applyJoins(parse().blocks, [join], 'scan', { 15: 40, 16: 28 }, heads)).toThrow(/ends the chapter \(verse 40\)/);
     });
 
     it('is refused when the second block is not the next one, or does not begin the next chapter, or either begins on another leaf', () => {
-        expect(() => applyJoins(parse().blocks, [{ ...join, second: { chapter: 16, verseStart: 1, verseEnd: 3 } }], 'scan', verseCounts)).toThrow(/next one in reading order, which is 16:1-4/);
+        expect(() => applyJoins(parse().blocks, [{ ...join, second: { chapter: 16, verseStart: 1, verseEnd: 3 } }], 'scan', verseCounts, heads)).toThrow(/next one in reading order, which is 16:1-4/);
         const late = parse().blocks;
         late[2].verseStart = 2;
-        expect(() => applyJoins(late, [{ ...join, second: { chapter: 16, verseStart: 2, verseEnd: 4 } }], 'scan', verseCounts)).toThrow(/begins at verse 1 of the next chapter/);
-        expect(() => applyJoins(parse().blocks, [{ ...join, leaf: 181 }], 'scan', verseCounts)).toThrow(/both begin on leaf 181, not 180 and 180/);
+        expect(() => applyJoins(late, [{ ...join, second: { chapter: 16, verseStart: 2, verseEnd: 4 } }], 'scan', verseCounts, heads)).toThrow(/begins at verse 1 of the next chapter/);
+        expect(() => applyJoins(parse().blocks, [{ ...join, leaf: 181 }], 'scan', verseCounts, heads)).toThrow(/both begin on leaf 181, not 180 and 180/);
         const turned = parse().blocks;
         turned[2].source.leafStart = 181;
-        expect(() => applyJoins(turned, [join], 'scan', verseCounts)).toThrow(/both begin on leaf 180, not 180 and 181/);
+        expect(() => applyJoins(turned, [join], 'scan', verseCounts, heads)).toThrow(/both begin on leaf 180, not 180 and 181/);
+    });
+
+    it('is refused when the parser met no chapter head inside the first block\'s lemma, whatever the blocks look like', () => {
+        // The same two blocks, but the parser reports no head inside a lemma there: the record describes no cut it made
+        expect(() => applyJoins(parse().blocks, [join], 'scan', verseCounts, [])).toThrow(/no chapter head inside the lemma at 15:39 on leaf 180/);
+        expect(() => applyJoins(parse().blocks, [join], 'scan', verseCounts, [{ chapter: 15, verse: 39, leaf: 179 }])).toThrow(/no chapter head inside the lemma/);
+        expect(applyJoins(parse().blocks, [join], 'scan', verseCounts, parse().report.chapterHeadsInLemma)).toHaveLength(2);
     });
 
     it('is refused when the chain carries a verse marker, which would not say its chapter', () => {
         const marked = parse().blocks;
         marked[2].excerpts[1].verse = 2;
-        expect(() => applyJoins(marked, [join], 'scan', verseCounts)).toThrow(/no verse marker in it/);
+        expect(() => applyJoins(marked, [join], 'scan', verseCounts, heads)).toThrow(/no verse marker in it/);
     });
 });

@@ -15,7 +15,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { allExcerpts, type CatenaBlock, type LineCorrection } from './catena-aurea.js';
+import { allExcerpts, type CatenaBlock, type CatenaParseReport, type LineCorrection } from './catena-aurea.js';
 
 export type { LineCorrection };
 
@@ -123,8 +123,12 @@ export function loadJoins(file: string = JOINS_FILE): BlockJoin[] {
     return JSON.parse(fs.readFileSync(file, 'utf-8')) as BlockJoin[];
 }
 
-/** Apply every join for `item`; one that does not find exactly the two blocks it describes throws. `verseCounts` are the chapter lengths of the part's Gospel. */
-export function applyJoins(blocks: CatenaBlock[], joins: BlockJoin[], item: string, verseCounts: Record<number, number>): CatenaBlock[] {
+/**
+ * Apply every join for `item`; one that does not find exactly the two blocks it describes throws. `verseCounts` are
+ * the chapter lengths of the part's Gospel; `heads` are the chapter heads the parser met inside a lemma
+ * (CatenaParseReport.chapterHeadsInLemma), and a join answers one of them or is refused.
+ */
+export function applyJoins(blocks: CatenaBlock[], joins: BlockJoin[], item: string, verseCounts: Record<number, number>, heads: CatenaParseReport['chapterHeadsInLemma']): CatenaBlock[] {
     let out = blocks;
     for (const j of joins) {
         if (j.item !== item) continue;
@@ -138,6 +142,7 @@ export function applyJoins(blocks: CatenaBlock[], joins: BlockJoin[], item: stri
         if (!is(b, j.second)) throw new Error(`[catena] a join takes as its second block the next one in reading order, which is ${b ? `${b.chapter}:${b.verseStart}-${b.verseEnd}` : 'none'}: ${where}`);
         if (b.chapter !== a.chapter + 1 || b.verseStart !== 1) throw new Error(`[catena] a join takes a second block that begins at verse 1 of the next chapter: ${where}`);
         if (a.source.leafStart !== j.leaf || b.source.leafStart !== j.leaf) throw new Error(`[catena] a join takes two blocks that both begin on leaf ${j.leaf}, not ${a.source.leafStart} and ${b.source.leafStart}: ${where}`);
+        if (!heads.some((h) => h.chapter === j.first.chapter && h.verse === j.first.verseStart && h.leaf === j.leaf)) throw new Error(`[catena] a join where the parser met no chapter head inside the lemma at ${j.first.chapter}:${j.first.verseStart} on leaf ${j.leaf}: ${where}`);
         // A "Verse N" heading inside the passage would not say which chapter it means
         if (allExcerpts(b).some((e) => e.verse !== undefined)) throw new Error(`[catena] a join takes a chain with no verse marker in it: ${where}`);
         const source = { item: b.source.item, leafStart: a.source.leafStart, leafEnd: b.source.leafEnd, ...(a.source.pageStart !== undefined ? { pageStart: a.source.pageStart } : {}), ...(b.source.pageEnd !== undefined ? { pageEnd: b.source.pageEnd } : {}) };
