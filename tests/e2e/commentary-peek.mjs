@@ -234,6 +234,29 @@ function measure() {
     });
 }
 
+/**
+ * Whether the served Catena still leaves Matthew 5:15 uncovered, read from the app's own outline of
+ * Matthew 5: the notice states need a verse of a covered chapter that no passage covers (#546). Once
+ * the corpus covers it, those states cannot be built and are left out, said so, not passed.
+ */
+async function noticeVerseUncovered() {
+    step = 'reading the Matthew 5 outline to see whether verse 15 is uncovered';
+    await load('Matt', 5);
+    await openCommentary();
+    await tap(`${PANEL} .passage-ref`);
+    await page.waitForSelector(`${PANEL} .outline-row[data-entry]`, { timeout: 15000 });
+    const ids = await page.locator(`${PANEL} .outline-row[data-entry]`).evaluateAll((rows) => rows.map((r) => r.dataset.entry));
+    const covers15 = ids.some((id) => {
+        const m = /^catena-matt-5-(\d+)(?:-(\d+))?(?:_\d+)?$/.exec(id);
+        return !!m && Number(m[1]) <= 15 && 15 <= Number(m[2] ?? m[1]);
+    });
+    if (covers15) return false;
+    if (!ids.includes(P['Matthew 5:14'].id)) throw new Error(`Matthew 5:15 is uncovered but there is no passage ${P['Matthew 5:14'].id} to read from (${ids.join(', ')})`);
+    return true;
+}
+const NOTICE_SKIPPED = 'the served Catena leaves no verse of Matthew 5 uncovered (#546), so the uncovered-verse notice cannot be shown';
+let noticeShown = true;
+
 const report = [];
 let ctx = null;
 try {
@@ -249,10 +272,15 @@ try {
             // A profile keeps what earlier suites left: a split, another translation
             step = 'opening the reader on KJV, solo';
             await openReader(page);
+            if (ctxPct === null) {
+                noticeShown = await noticeVerseUncovered();
+                if (!noticeShown) console.log(`NOT MEASURED  the states "uncovered-verse notice" and "three tabs, uncovered-verse notice", in every row: ${NOTICE_SKIPPED}`);
+            }
             ctxPct = pct;
         }
         await page.setViewportSize({ width: w, height: h });
         for (const [state, key] of STATES) {
+            if (!noticeShown && state.includes('notice')) continue;
             const at = `${w}x${h} ${pct}%`;
             const name = `${at} ${state}`;
             await build(state, key);
@@ -382,6 +410,7 @@ try {
 }
 check('no page errors', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
 console.log(`\nPeek stop: ${report.join('; ')}`);
+if (!noticeShown) console.log(`NOT MEASURED  the two uncovered-verse notice states (14 measurements, 42 checks): ${NOTICE_SKIPPED}`);
 if (ctx) await ctx.close();
 if (server) process.kill(-server.pid);
 finish();
