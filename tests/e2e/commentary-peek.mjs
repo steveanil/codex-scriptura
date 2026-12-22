@@ -118,9 +118,12 @@ async function tapVerse(n) {
     await bringVerse(n);
     const p = await page.evaluate((n) => {
         const v = document.querySelector(`.reader-content .verse[data-verse="${n}"]`);
+        // Plain text only: a name, a footnote callout or a shaded word opens something of its own
         for (const r of v.getClientRects()) {
-            const x = r.left + Math.min(20, r.width / 2), y = r.top + r.height / 2;
-            if (v.contains(document.elementFromPoint(x, y))) return { x, y };
+            for (let x = r.left + 4; x < r.right - 4; x += 8) {
+                const y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
+                if (v.contains(hit) && !hit.closest('mark, a, button, sup, .dv, [role="button"]')) return { x, y };
+            }
         }
         return null;
     }, n);
