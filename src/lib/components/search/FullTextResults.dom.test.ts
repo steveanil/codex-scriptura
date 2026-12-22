@@ -74,6 +74,6 @@ describe('FullTextResults over a translation without Strong\'s numbers (issue #5
         await waitFor(() => expect(engine.searchFullText.mock.calls.some((c) => (c[0] as unknown[]).length === 2)).toBe(true));
         const call = engine.searchFullText.mock.calls.find((c) => (c[0] as unknown[]).length === 2)!;
         expect([...(call[2] as { textOnly: Set<unknown> }).textOnly]).toEqual(['ASV-index']);
-        expect(container.querySelector('.strongs-note')?.textContent).toBe("Strong's numbers for ASV are withdrawn while they are checked. H430 is matched in KJV only.");
+        expect(container.querySelector('.strongs-note')?.textContent).toBe("Strong's numbers for ASV are withdrawn because they were found unreliable. H430 is matched in KJV only.");
     });
 });

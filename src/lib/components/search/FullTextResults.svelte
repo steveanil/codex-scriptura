@@ -36,7 +36,7 @@
 
     let selected = $derived(available.filter((t) => translations.includes(t.id)));
     let strongsQuery = $derived(parseStrongsQuery(query));
-    let strongsNote = $derived(strongsQuery ? fullTextStrongsNote(selected, strongsQuery) : null);
+    let strongsNote = $derived(strongsQuery ? fullTextStrongsNote(selected, strongsQuery, available.filter((t) => t.strongs).map((t) => t.id)) : null);
 
     let results = $state<FullTextHit[]>([]);
     let searching = $state(false);

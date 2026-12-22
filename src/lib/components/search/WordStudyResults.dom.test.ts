@@ -45,7 +45,7 @@ afterEach(cleanup);
 describe("Word Study names every selected translation it cannot answer from (issue #562)", () => {
     it("a Strong's number over KJV and ASV searches KJV and says why ASV is left out", async () => {
         const { container } = show('H430', ['KJV', 'ASV'], [KJV, ASV, WEB]);
-        await waitFor(() => expect(note(container)).toBe("Strong's numbers for ASV are withdrawn while they are checked. Showing KJV only."));
+        await waitFor(() => expect(note(container)).toBe("Strong's numbers for ASV are withdrawn because they were found unreliable. Showing KJV only."));
         expect(db.strongsSearch.mock.calls.map((c) => c[0])).toEqual(['KJV']);
     });
 
@@ -56,7 +56,7 @@ describe("Word Study names every selected translation it cannot answer from (iss
 
     it("a Strong's number over ASV alone falls back to the installed tagged translations and says so", async () => {
         const { container } = show('H430', ['ASV'], [KJV, ASV, WEB]);
-        await waitFor(() => expect(note(container)).toBe("Strong's numbers for ASV are withdrawn while they are checked. Showing KJV and WEB instead."));
+        await waitFor(() => expect(note(container)).toBe("Strong's numbers for ASV are withdrawn because they were found unreliable. Showing KJV and WEB instead."));
         expect(db.strongsSearch.mock.calls.map((c) => c[0]).sort()).toEqual(['KJV', 'WEB']);
     });
 
@@ -64,21 +64,21 @@ describe("Word Study names every selected translation it cannot answer from (iss
         db.getTranslations.mockResolvedValueOnce([KJV, ASV, WEB, DBY, YLT]);
         const { container } = show('H430', ['ASV'], [ASV, YLT]);
         await waitFor(() => expect(note(container)).toBe(
-            "Strong's numbers for ASV are withdrawn while they are checked. None of your installed translations has Strong's numbers. Download KJV, WEB or DBY in Settings > Library to search by Strong's number.",
+            "Strong's numbers for ASV are withdrawn because they were found unreliable. None of your installed translations has Strong's numbers. Download KJV, WEB or DBY in Settings > Library to search by Strong's number.",
         ));
         expect(db.strongsSearch).not.toHaveBeenCalled();
     });
 
     it('an English word over KJV and ASV is grouped from KJV only, and the note says why', async () => {
         const { container } = show('God', ['KJV', 'ASV'], [KJV, ASV]);
-        await waitFor(() => expect(note(container)).toBe("Word-level Strong's tags for ASV are withdrawn while they are checked. Groups and counts come from KJV only."));
+        await waitFor(() => expect(note(container)).toBe("Word-level Strong's tags for ASV are withdrawn because they were found unreliable. Groups and counts come from KJV only."));
         expect(engine.searchWordByLemma.mock.calls.map((c) => (c as unknown[])[0])).toEqual(['KJV']);
     });
 
     it('an English word over ASV alone is a plain list of ASV, with the aligned translations offered', async () => {
         engine.searchWord.mockResolvedValueOnce([hit('ASV')]);
         const { container } = show('God', ['ASV'], [KJV, DBY, ASV]);
-        await waitFor(() => expect(note(container)).toBe("Word-level Strong's tags for ASV are withdrawn while they are checked. This is a plain list. Add KJV or DBY to group occurrences by original word."));
+        await waitFor(() => expect(note(container)).toBe("Word-level Strong's tags for ASV are withdrawn because they were found unreliable. This is a plain list. Add KJV or DBY to group occurrences by original word."));
         expect(engine.searchWordByLemma).not.toHaveBeenCalled();
         expect(engine.searchWord.mock.calls.map((c) => c[0])).toEqual(['ASV']);
     });

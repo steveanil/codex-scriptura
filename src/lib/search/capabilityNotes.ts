@@ -20,7 +20,7 @@ function strongsReasons(left: Capabilities[]): string[] {
     const withdrawn = ids(left.filter((t) => t.strongsWithdrawn));
     const none = ids(left.filter((t) => !t.strongsWithdrawn));
     return [
-        withdrawn.length > 0 ? `Strong's numbers for ${listIds(withdrawn)} are withdrawn while they are checked.` : '',
+        withdrawn.length > 0 ? `Strong's numbers for ${listIds(withdrawn)} are withdrawn because they were found unreliable.` : '',
         none.length > 0 ? `${listIds(none)} ${none.length === 1 ? 'has' : 'have'} no Strong's numbers.` : '',
     ].filter(Boolean);
 }
@@ -29,7 +29,7 @@ function alignmentReasons(left: Capabilities[]): string[] {
     const withdrawn = ids(left.filter((t) => t.strongsWithdrawn));
     const none = ids(left.filter((t) => !t.strongsWithdrawn));
     return [
-        withdrawn.length > 0 ? `Word-level Strong's tags for ${listIds(withdrawn)} are withdrawn while they are checked.` : '',
+        withdrawn.length > 0 ? `Word-level Strong's tags for ${listIds(withdrawn)} are withdrawn because they were found unreliable.` : '',
         none.length > 0 ? `${listIds(none)} ${none.length === 1 ? "isn't" : "aren't"} word-aligned.` : '',
     ].filter(Boolean);
 }
@@ -74,14 +74,18 @@ export function wordStudyNote(selected: Capabilities[], grouped: string[], align
     return reasons.join(' ');
 }
 
-/** Full Text answers a Strong's number only from translations that carry them. */
-export function fullTextStrongsNote(selected: Capabilities[], strongsId: string): string | null {
+/**
+ * Full Text answers a Strong's number only from translations that carry
+ * them. `installedTagged` are the installed ones that do, to point to when
+ * none of the selection does.
+ */
+export function fullTextStrongsNote(selected: Capabilities[], strongsId: string, installedTagged: string[]): string | null {
     const left = selected.filter((t) => !t.strongs);
     if (left.length === 0) return null;
     const searched = ids(selected.filter((t) => t.strongs));
     const reasons = strongsReasons(left);
-    reasons.push(searched.length > 0
-        ? `${strongsId} is matched in ${listIds(searched)} only.`
-        : `${strongsId} matches nothing in the selected translations; Word Study searches the ones that have numbers.`);
+    if (searched.length > 0) reasons.push(`${strongsId} is matched in ${listIds(searched)} only.`);
+    else if (installedTagged.length > 0) reasons.push(`${strongsId} matches nothing here. Select ${listIds(installedTagged, 'or')} to search for it.`);
+    else reasons.push('None of your installed translations has Strong\'s numbers. Download one that has them in Settings > Library to search by Strong\'s number.');
     return reasons.join(' ');
 }

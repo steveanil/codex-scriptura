@@ -21,32 +21,32 @@ describe("Strong's-number search notes (issue #562)", () => {
         expect(strongsSearchNote([KJV, WEB], ['KJV', 'WEB'], false)).toBeNull();
     });
     it('names a withdrawn translation left out of a mixed selection, with its reason', () => {
-        expect(strongsSearchNote([KJV, ASV], ['KJV'], false)).toBe("Strong's numbers for ASV are withdrawn while they are checked. Showing KJV only.");
+        expect(strongsSearchNote([KJV, ASV], ['KJV'], false)).toBe("Strong's numbers for ASV are withdrawn because they were found unreliable. Showing KJV only.");
     });
     it('names an untagged translation left out of a mixed selection too, without claiming a withdrawal', () => {
         expect(strongsSearchNote([KJV, YLT], ['KJV'], false)).toBe("YLT has no Strong's numbers. Showing KJV only.");
-        expect(strongsSearchNote([KJV, ASV, BSB, YLT], ['KJV'], false)).toBe("Strong's numbers for ASV and BSB are withdrawn while they are checked. YLT has no Strong's numbers. Showing KJV only.");
+        expect(strongsSearchNote([KJV, ASV, BSB, YLT], ['KJV'], false)).toBe("Strong's numbers for ASV and BSB are withdrawn because they were found unreliable. YLT has no Strong's numbers. Showing KJV only.");
     });
     it('says where the results come from when it fell back', () => {
-        expect(strongsSearchNote([ASV], ['KJV', 'WEB'], true)).toBe("Strong's numbers for ASV are withdrawn while they are checked. Showing KJV and WEB instead.");
+        expect(strongsSearchNote([ASV], ['KJV', 'WEB'], true)).toBe("Strong's numbers for ASV are withdrawn because they were found unreliable. Showing KJV and WEB instead.");
     });
     it('points to the Library when nothing installed can answer', () => {
         expect(strongsSearchNote([ASV, YLT], [], true, ['KJV', 'WEB', 'DBY'])).toBe(
-            "Strong's numbers for ASV are withdrawn while they are checked. YLT has no Strong's numbers. None of your installed translations has Strong's numbers. Download KJV, WEB or DBY in Settings > Library to search by Strong's number.",
+            "Strong's numbers for ASV are withdrawn because they were found unreliable. YLT has no Strong's numbers. None of your installed translations has Strong's numbers. Download KJV, WEB or DBY in Settings > Library to search by Strong's number.",
         );
     });
 });
 
 describe('Word Study notes (issue #562)', () => {
     it('says the groups come from the aligned part of a mixed selection, and why the rest is left out', () => {
-        expect(wordStudyNote([KJV, ASV], ['KJV'], ['KJV', 'DBY'])).toBe("Word-level Strong's tags for ASV are withdrawn while they are checked. Groups and counts come from KJV only.");
+        expect(wordStudyNote([KJV, ASV], ['KJV'], ['KJV', 'DBY'])).toBe("Word-level Strong's tags for ASV are withdrawn because they were found unreliable. Groups and counts come from KJV only.");
         expect(wordStudyNote([KJV, WEB], ['KJV'], ['KJV'])).toBe("WEB isn't word-aligned. Groups and counts come from KJV only.");
     });
     it('offers the aligned translations when it shows a plain list', () => {
-        expect(wordStudyNote([BSB], [], ['KJV', 'DBY'])).toBe("Word-level Strong's tags for BSB are withdrawn while they are checked. This is a plain list. Add KJV or DBY to group occurrences by original word.");
+        expect(wordStudyNote([BSB], [], ['KJV', 'DBY'])).toBe("Word-level Strong's tags for BSB are withdrawn because they were found unreliable. This is a plain list. Add KJV or DBY to group occurrences by original word.");
     });
     it('still explains a withdrawal when nothing installed can group, and stays quiet for a text that was never tagged', () => {
-        expect(wordStudyNote([ASV], [], [])).toBe("Word-level Strong's tags for ASV are withdrawn while they are checked. This is a plain list.");
+        expect(wordStudyNote([ASV], [], [])).toBe("Word-level Strong's tags for ASV are withdrawn because they were found unreliable. This is a plain list.");
         expect(wordStudyNote([YLT], [], [])).toBeNull();
         expect(wordStudyNote([KJV], ['KJV'], ['KJV'])).toBeNull();
     });
@@ -54,8 +54,13 @@ describe('Word Study notes (issue #562)', () => {
 
 describe('Full Text Strong\'s note (issue #562)', () => {
     it('says which selected translations a number is matched in', () => {
-        expect(fullTextStrongsNote([KJV, ASV], 'H430')).toBe("Strong's numbers for ASV are withdrawn while they are checked. H430 is matched in KJV only.");
-        expect(fullTextStrongsNote([ASV], 'H430')).toBe("Strong's numbers for ASV are withdrawn while they are checked. H430 matches nothing in the selected translations; Word Study searches the ones that have numbers.");
-        expect(fullTextStrongsNote([KJV], 'H430')).toBeNull();
+        expect(fullTextStrongsNote([KJV, ASV], 'H430', ['KJV', 'WEB'])).toBe("Strong's numbers for ASV are withdrawn because they were found unreliable. H430 is matched in KJV only.");
+        expect(fullTextStrongsNote([ASV], 'H430', ['KJV', 'WEB'])).toBe("Strong's numbers for ASV are withdrawn because they were found unreliable. H430 matches nothing here. Select KJV or WEB to search for it.");
+        expect(fullTextStrongsNote([KJV], 'H430', ['KJV'])).toBeNull();
+    });
+    it('points to the Library when no installed translation has numbers', () => {
+        expect(fullTextStrongsNote([ASV, YLT], 'H430', [])).toBe(
+            "Strong's numbers for ASV are withdrawn because they were found unreliable. YLT has no Strong's numbers. None of your installed translations has Strong's numbers. Download one that has them in Settings > Library to search by Strong's number.",
+        );
     });
 });

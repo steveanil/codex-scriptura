@@ -20,7 +20,7 @@ describe('library', () => {
     });
     it('says when a translation\'s Strong\'s numbers are withdrawn (issue #562)', () => {
         const [asv] = libraryItems([t('ASV', { strongsWithdrawn: true })], new Set());
-        expect(asv.meta).toBe("Translation · Strong's numbers withdrawn while they are checked · Public Domain");
+        expect(asv.meta).toBe("Translation · Strong's numbers withdrawn as unreliable · Public Domain");
     });
     it('prefers the resource descriptor\'s license over the catalog copy (issue #51)', () => {
         const oeb: ResourceDescriptor = {
