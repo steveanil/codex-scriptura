@@ -147,6 +147,28 @@ export function correctionScopeProblems(corrections: Correction[], lineCorrectio
 }
 
 /**
+ * Recorded fields of each navigation range that are missing or of the wrong
+ * type, one line per record, as gate exceptions are checked; and a block in
+ * a chapter its part does not own, which would be widened and then dropped
+ * with the part's foreign blocks without a word.
+ */
+export function navigationRangeProblems(ranges: NavigationRange[], scans = CATENA_SCANS): string[] {
+    const problems: string[] = [];
+    ranges.forEach((n, at) => {
+        const wrong: string[] = [];
+        const scan = scans.find((s) => s.item === n.item);
+        if (!scan) wrong.push(`item ${JSON.stringify(n.item)} is not a scan part`);
+        else if (n.block?.chapter < scan.chapters[0] || n.block?.chapter > scan.chapters[1]) wrong.push(`chapter ${n.block.chapter} is not one ${n.item} owns (${scan.gospel} ${scan.chapters[0]}-${scan.chapters[1]})`);
+        if (!Number.isInteger(n.leaf) || n.leaf < 0) wrong.push(`leaf ${JSON.stringify(n.leaf)} is not a leaf number`);
+        if (typeof n.reviewer !== 'string' || !n.reviewer.trim()) wrong.push('no reviewer');
+        if (typeof n.reviewed !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(n.reviewed)) wrong.push('reviewed is not a YYYY-MM-DD date');
+        if (typeof n.note !== 'string' || !n.note.trim()) wrong.push('no note');
+        if (wrong.length) problems.push(`navigation range ${at + 1} (${String(n.item)} ${n.block?.chapter}:${n.block?.verseStart}): ${wrong.join('; ')}`);
+    });
+    return problems;
+}
+
+/**
  * Ids are unique across the assembled corpus. The only repeat allowed is
  * the edition's own: consecutive blocks of the same scan on the same
  * verse range (John 1:14 is two blocks), which get -2, -3 suffixes in
@@ -268,7 +290,8 @@ export function importCatena(opts: ImportOptions = {}): { entries: RawCommentary
     const joins = opts.joins ?? loadJoins();
     for (const j of joins) if (!CATENA_SCANS.some((s) => s.item === j.item)) throw new Error(`[catena] a join for an item no scan has: ${j.item} leaf ${j.leaf}`);
     const navigationRanges = opts.navigationRanges ?? loadNavigationRanges();
-    for (const n of navigationRanges) if (!CATENA_SCANS.some((s) => s.item === n.item)) throw new Error(`[catena] a navigation range for an item no scan has: ${n.item} leaf ${n.leaf}`);
+    const badRanges = navigationRangeProblems(navigationRanges);
+    if (badRanges.length) throw new Error(`[catena] ${badRanges.length} navigation ranges refused:\n  ${badRanges.join('\n  ')}`);
     let vocab: Vocabulary | undefined;
     let english: Lexicon | undefined;
     for (const scan of CATENA_SCANS) {
