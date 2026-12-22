@@ -47,4 +47,13 @@ describe.runIf(available)(`golden commentary storage - ${resource}`, () => {
         // The two blocks it was made from are gone, so no chapter lists the passage twice
         expect([...ch15, ...ch16].filter((e) => e.id === 'catena-matt-15-39' || e.id === 'catena-matt-16-1-4')).toEqual([]);
     });
+
+    it('keeps the verses Matthew 5:14-16 prints as its lemma range, and covers 5:15 and 5:16 (issue #546)', async () => {
+        const ch5 = await getCommentaryForChapter('Matt', 5, resource);
+        const passage = ch5.find((e) => e.id === 'catena-matt-5-14-16');
+        expect(passage).toMatchObject({ startRef: 'Matt.5.14', endRef: 'Matt.5.16', heading: 'Matthew 5:14-16', lemmaRange: { startRef: 'Matt.5.14', endRef: 'Matt.5.14' } });
+        const verse = (ref: string) => Number(ref.split('.')[2]);
+        for (const v of [15, 16]) expect(ch5.filter((e) => verse(e.startRef) <= v && v <= verse(e.endRef)).map((e) => e.id), `verse ${v}`).toEqual(['catena-matt-5-14-16']);
+        expect(ch5.filter((e) => e.lemmaRange)).toHaveLength(1);
+    });
 });

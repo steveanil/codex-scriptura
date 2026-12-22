@@ -2,7 +2,7 @@
   "resource": "catena-aurea",
   "about": "Whole blocks copied unchanged from the accepted Catena Aurea corpus, with the excerpt record each carries there. tag and runs say how each block must reach the reader; they were derived from the shape the importer writes, not from the parser. Used by CommentaryContent.dom.test.ts and golden-commentary.test.ts.",
   "corpus": {
-    "sha256": "24ac6b1ddc522e97296d7f40c481e396a2120ee47e772e4a80686cbbca0a1806",
+    "sha256": "398cc425d412152713e8814bdf7014dc0bc033c7c3e191efe340843510c030c0",
     "entries": 821
   },
   "samples": [
