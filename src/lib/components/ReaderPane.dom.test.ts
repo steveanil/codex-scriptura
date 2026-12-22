@@ -62,6 +62,16 @@ const focused = () => {
 };
 const verse = () => document.querySelector<HTMLElement>('.verse[data-verse="1"]')!;
 
+/** The window listeners now on that tell a request the reader has moved on. */
+function watchListeners() {
+    const live = new Set<string>();
+    const add = window.addEventListener.bind(window), remove = window.removeEventListener.bind(window);
+    const watched = (type: string) => type === 'pointerdown' || type === 'focusin';
+    vi.spyOn(window, 'addEventListener').mockImplementation((...a: Parameters<typeof add>) => { if (watched(a[0])) live.add(a[0]); add(...a); });
+    vi.spyOn(window, 'removeEventListener').mockImplementation((...a: Parameters<typeof remove>) => { if (watched(a[0])) live.delete(a[0]); remove(...a); });
+    return live;
+}
+
 describe('ReaderPane openCommentaryAndFocus (issue #570)', () => {
     it('focuses the passage reference when the list is read, however long that takes', async () => {
         const { ask } = mount();
@@ -173,11 +183,7 @@ describe('ReaderPane openCommentaryAndFocus (issue #570)', () => {
         ['is given up', async () => { elsewhere.focus(); await pass(); }],
         ['loses its pane', async (unmount: () => void) => { unmount(); await pass(); }],
     ])('listens for the reader moving on only until the request %s', async (_, end) => {
-        const live = new Set<string>();
-        const add = window.addEventListener.bind(window), remove = window.removeEventListener.bind(window);
-        const watched = (type: string) => type === 'pointerdown' || type === 'focusin';
-        vi.spyOn(window, 'addEventListener').mockImplementation((...a: Parameters<typeof add>) => { if (watched(a[0])) live.add(a[0]); add(...a); });
-        vi.spyOn(window, 'removeEventListener').mockImplementation((...a: Parameters<typeof remove>) => { if (watched(a[0])) live.delete(a[0]); remove(...a); });
+        const live = watchListeners();
         const { unmount, ask } = mount();
         await pass();
         expect([...live]).toEqual([]);
@@ -189,5 +195,19 @@ describe('ReaderPane openCommentaryAndFocus (issue #570)', () => {
         answer.arrives(CATENA);
         await pass(5_000);
         expect(focused()).not.toBe('rail-btn');
+    });
+
+    // The panel answers before the pane listens, so no focusin of its own ends this one
+    it('answered at once in a tab already read, leaves nothing listening', async () => {
+        const live = watchListeners();
+        const { pane, ask } = mount();
+        pane.rail.show({ id: 'commentary', kind: 'commentary', title: 'Commentary' });
+        answer.arrives(CATENA);
+        await pass();
+        expect(document.querySelector('.passage-ref')).not.toBeNull();
+        ask();
+        await pass();
+        expect(focused()).toBe('passage-ref');
+        expect([...live]).toEqual([]);
     });
 });
