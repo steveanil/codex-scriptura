@@ -386,8 +386,24 @@ have something to follow:
 - **Study Rail as a bottom sheet**: the same primitive, above the tab bar,
   with two stops (peek and full). Peek is 45vh; in portrait it is less
   where 45vh would leave the reader text under the pane header less than
-  40% of the window (landscape keeps 45vh). The grip toggles on tap and follows a swipe; the scrim hides the rail and
+  40% of the window (landscape keeps 45vh). The scrim hides the rail and
   keeps its tabs. Header, tab strip and body are unchanged.
+- **The sheet's grip** (#592) is a button named "Study rail at full
+  height", at both stops: `aria-expanded` says which one it is at, and a
+  name that changed as well would contradict it. A tap, Enter, Space and a
+  screen reader's click are all its click, which moves the sheet to the
+  other stop. A drag of 40px or more moves it up or down, and the click a
+  mouse drag ends in is ignored. Its focus ring goes round the bar in it,
+  since the sheet clips at the grip's own edges.
+- **A phone on its side** (480 to 768px wide, 480px high or less): the
+  height is short and the width is not, so rows sit side by side, at both
+  stops. The grip (44px wide), the rail header and the tab strip share one
+  row for every tab; beside a strip the header drops the kind icon and the
+  qualifier, so its title stays whole. The commentary's passage bar and
+  reader line share the next, where the line's words take two short lines
+  before they are cut and its button is never cut. Controls stay 44px and
+  the order on screen is the document's. That leaves at least two complete
+  lines of commentary at the default text size from 568x320 up.
 - **Commentary at the peek stop** (#566): the lemma is shown at the full
   stop only, and the passage bar, rail header and Go there line keep no
   padding beyond their 44px controls. When the lemma comes or goes with the
@@ -400,8 +416,7 @@ have something to follow:
   72px, two lines at 150% and one at 200%. Every other state at the default
   size keeps 40% of the window for Scripture in portrait. Readable means complete lines
   of excerpt text inside the scroller, counted, never pixels of it
-  (`tests/e2e/commentary-peek.mjs`). Only a tap that begins on the scrim
-  hides the rail.
+  (`tests/e2e/commentary-peek.mjs`).
 - **Verse badges** get taller padding on touch.
 - **A link that stands alone in a rail tab** (the commentary's scanned-page
   links, and the links and controls on its passage bar and at a passage's
