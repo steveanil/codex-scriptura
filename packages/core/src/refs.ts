@@ -29,7 +29,7 @@ const ALIASES: Record<string, string> = {
     'psalms': 'Ps', 'psalm': 'Ps', 'ps': 'Ps', 'psa': 'Ps',
     'proverbs': 'Prov', 'prov': 'Prov', 'pr': 'Prov', 'pro': 'Prov',
     'ecclesiastes': 'Eccl', 'eccl': 'Eccl', 'ecc': 'Eccl', 'ec': 'Eccl',
-    'song of solomon': 'Song', 'song': 'Song', 'sos': 'Song', 'ss': 'Song',
+    'song of solomon': 'Song', 'song': 'Song', 'sos': 'Song', 'ss': 'Song', 'canticles': 'Song', 'cant': 'Song',
     'isaiah': 'Isa', 'isa': 'Isa', 'is': 'Isa',
     'jeremiah': 'Jer', 'jer': 'Jer', 'je': 'Jer',
     'lamentations': 'Lam', 'lam': 'Lam', 'la': 'Lam',
@@ -93,6 +93,11 @@ export function resolveBook(input: string): string | undefined {
     // Try alias table
     const alias = ALIASES[trimmed.toLowerCase()];
     if (alias) return alias;
+
+    // A numbered book's abbreviation written with a space ("1 Chr", "2 Kgs",
+    // "1 Macc") is its abbreviation without one
+    const compact = trimmed.replace(/^(\d)\s+/, '$1');
+    if (compact !== trimmed) return resolveBook(compact);
 
     return undefined;
 }

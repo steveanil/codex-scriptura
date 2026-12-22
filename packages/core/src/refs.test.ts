@@ -27,6 +27,19 @@ describe('resolveBook', () => {
         expect(resolveBook('1 jn')).toBe('1John');
     });
 
+    it('resolves a numbered abbreviation written with a space', () => {
+        expect(resolveBook('1 Chr')).toBe('1Chr');
+        expect(resolveBook('2 Chr')).toBe('2Chr');
+        expect(resolveBook('1 Kgs')).toBe('1Kgs');
+        expect(resolveBook('2 kgs')).toBe('2Kgs');
+        expect(resolveBook('1 Macc')).toBe('1Macc');
+    });
+
+    it('resolves Canticles as the Song of Solomon', () => {
+        expect(resolveBook('Cant')).toBe('Song');
+        expect(resolveBook('Canticles')).toBe('Song');
+    });
+
     it('returns undefined for unknown input', () => {
         expect(resolveBook('Hezekiah')).toBeUndefined();
         expect(resolveBook('')).toBeUndefined();
@@ -46,6 +59,15 @@ describe('parseReference', () => {
         });
         expect(parseReference('1 Cor 13:4-7')).toEqual({
             book: '1Cor', chapter: 13, verse: 4, verseEnd: 7,
+        });
+    });
+
+    it('parses numbered abbreviations written with a space', () => {
+        expect(parseReference('1 Kgs 3:9')).toEqual({
+            book: '1Kgs', chapter: 3, verse: 9, verseEnd: undefined,
+        });
+        expect(parseReference('2 Chr 7')).toEqual({
+            book: '2Chr', chapter: 7, verse: undefined, verseEnd: undefined,
         });
     });
 

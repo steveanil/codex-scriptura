@@ -19,6 +19,15 @@ describe('linkifyRefs', () => {
         expect(r).toEqual([{ type: 'ref', label: '1 Cor. 15:45', book: '1Cor', chapter: 15, verse: 45 }]);
     });
 
+    it("links Easton's Chronicles and Canticles abbreviations", () => {
+        const r = refs(linkifyRefs('(1 Chr. 4:5; 2 Chr. 26:9; Cant. 2:1)'));
+        expect(r).toEqual([
+            { type: 'ref', label: '1 Chr. 4:5', book: '1Chr', chapter: 4, verse: 5 },
+            { type: 'ref', label: '2 Chr. 26:9', book: '2Chr', chapter: 26, verse: 9 },
+            { type: 'ref', label: 'Cant. 2:1', book: 'Song', chapter: 2, verse: 1 },
+        ]);
+    });
+
     it('keeps verse ranges in the label and links the first verse', () => {
         const r = refs(linkifyRefs('the Beatitudes (Matt. 5:3-12) open the sermon'));
         expect(r).toEqual([{ type: 'ref', label: 'Matt. 5:3-12', book: 'Matt', chapter: 5, verse: 3 }]);
