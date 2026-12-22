@@ -478,11 +478,13 @@ export function verify(entries: RawCommentaryEntry[], oracleDir: string, review:
     for (const e of entries) { const g = verseRef(e.startRef).book; byGospel.set(g, [...(byGospel.get(g) ?? []), e]); }
     for (const [gospel, ours] of byGospel) {
         const html = fs.readFileSync(path.join(oracleDir, GOSPEL_FILE[gospel]), 'latin1');
+        // Read once for the Gospel, and only when a passage runs over a chapter end
+        let chapterLengths: Record<number, number> | undefined;
         // The part of each chapter an entry answers for: a passage over a chapter end has one in each chapter it touches
         const spans = (e: RawCommentaryEntry): Array<{ chapter: number; range: string }> => {
             const a = verseRef(e.startRef), b = verseRef(e.endRef);
             if (a.chapter === b.chapter) return [{ chapter: a.chapter, range: `${a.verse}-${b.verse}` }];
-            const counts = verseCounts(gospel as Gospel);
+            const counts = (chapterLengths ??= verseCounts(gospel as Gospel));
             return Array.from({ length: b.chapter - a.chapter + 1 }, (_, k) => a.chapter + k).map((c) => ({ chapter: c, range: `${c === a.chapter ? a.verse : 1}-${c === b.chapter ? b.verse : counts[c]}` }));
         };
         const chapters = new Set(ours.flatMap((e) => spans(e).map((s) => s.chapter)));

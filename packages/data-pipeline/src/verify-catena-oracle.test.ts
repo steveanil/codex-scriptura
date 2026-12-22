@@ -220,6 +220,10 @@ describe('a passage over a chapter end (issue #541)', () => {
             expect(findings).toEqual([]);
             expect(summary).toMatchObject({ excerptsCompared: 4, exact: 4 });
             expect(pairs).toEqual(['catena-matt-15-38#1 exact', 'catena-matt-15-39-16-4#1 exact', 'catena-matt-15-39-16-4#2 exact', 'catena-matt-16-5#1 exact']);
+            // The chapter lengths are read once for the Gospel, however many chapters and entries ask for them
+            let reads = 0;
+            verify(entries, dir, review, undefined, () => { reads++; return { 15: 39, 16: 28 }; });
+            expect(reads).toBe(1);
             // A passage the transcription does not end where ours does is still a boundary finding, in the chapter where they differ
             const short = verify([entries[0], { ...entries[1], endRef: 'Matt.16.3' }, entries[2]], dir, review, undefined, () => ({ 15: 39, 16: 28 })).findings;
             expect(short.map((f) => [f.kind, f.id, f.detail])).toEqual([['no-oracle-block', 'catena-matt-15-39-16-4', ''], ['block-boundaries', 'Matt.16', 'ours 1-3 5-5 | oracle 1-4 5-5']]);
