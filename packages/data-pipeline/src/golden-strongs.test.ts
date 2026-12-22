@@ -28,20 +28,25 @@ const load = (file: string): TaggedVerse[] => (fs.existsSync(file) ? JSON.parse(
 // eBible's tagging but derived from the original-language texts themselves
 // (OSHB morphhb and the Byzantine Majority Text, issue #134) and mapped onto
 // English versification, so they are the originals' own lemma sets. The KJV
-// is judged against them like every other translation, never used as the
-// judge. For the WEB the check is vacuous (it is compared with itself).
+// is judged against them like every other translation. No translation is
+// its own judge, so the WEB itself is judged against the KJV's lemma sets.
 // The NT reference is the Byzantine text: a critical-text translation (ASV,
-// BSB, DBY) legitimately lacks some of its words, one reason the bar is low.
+// BSB, DBY) legitimately lacks some of its words, one reason the bar is
+// below the sound figures.
 const REFERENCE = translations.find((t) => t.meta.id === 'WEB');
+const REFERENCE_FOR_REFERENCE = translations.find((t) => t.meta.id === 'KJV');
 
 /**
  * Foundational lemmas: God, earth and "said" in the OT; autos, love and
  * king in the NT. Share of the reference verses holding one that the
- * translation's verse also carries. Measured: KJV 99.1-100, DBY 90.1-98.1,
- * WEB 100; ASV and BSB 0.0 on every one.
+ * translation's verse also carries. Measured 2026-12-21: KJV 99.1-100,
+ * DBY 90.1-98.1, WEB against the KJV 98.1-100 (H430 99.8, H776 100, H559
+ * 100, G846 99.6, G26 99.1, G935 98.1); ASV and BSB 0.0 on every one. The
+ * bar sits between the lowest sound figure (DBY H430, 90.1) and the
+ * defect (0.0).
  */
 const FOUNDATIONAL = ['H430', 'H776', 'H559', 'G846', 'G26', 'G935'];
-const MIN_FOUNDATIONAL_RECALL = 0.5;
+const MIN_FOUNDATIONAL_RECALL = 0.8;
 
 /**
  * Share of verse-level tokens numbered below 1000, per testament. Measured
@@ -80,10 +85,11 @@ for (const { meta, file } of translations) {
         });
 
         if (meta.strongs) describe('verse-level numbers', () => {
-            const reference = REFERENCE && fs.existsSync(REFERENCE.file) ? lemmaSets(load(REFERENCE.file)) : null;
+            const judge = meta.id === REFERENCE?.meta.id ? REFERENCE_FOR_REFERENCE : REFERENCE;
+            const reference = judge && fs.existsSync(judge.file) ? lemmaSets(load(judge.file)) : null;
 
             it.runIf(GOLDEN_DATA_REQUIRED || reference !== null)('carries the foundational lemmas the original verses have', () => {
-                expect(reference, 'the WEB reference corpus').not.toBeNull();
+                expect(reference, `the ${judge?.meta.id} reference corpus`).not.toBeNull();
                 const low = FOUNDATIONAL
                     .map((id) => ({ id, ...lemmaRecall(verses, reference!, id) }))
                     .filter((r) => r.share < MIN_FOUNDATIONAL_RECALL)
