@@ -34,10 +34,63 @@ const DEFAULT_PREFERENCES: Omit<UserPreferences, 'id'> = {
     lastChapter: 1,
 };
 
+type Rec = Record<string, unknown>;
+type Check = (v: unknown) => boolean;
+const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isStr: Check = (v) => typeof v === 'string';
+const isNum: Check = (v) => typeof v === 'number' && Number.isFinite(v);
+const isBool: Check = (v) => typeof v === 'boolean';
+const oneOf = (...values: string[]): Check => (v) => values.includes(v as string);
+
+/** A required field that fails its check takes the default; an optional one is dropped, which every reader reads as absent. Fields not listed are kept as they are. */
+function repair(raw: unknown, defaults: Rec, required: Record<string, Check>, optional: Record<string, Check> = {}): Rec {
+    const out: Rec = isRec(raw) ? { ...raw } : {};
+    for (const [key, ok] of Object.entries(required)) if (!ok(out[key])) out[key] = structuredClone(defaults[key]);
+    for (const [key, ok] of Object.entries(optional)) if (out[key] !== undefined && !ok(out[key])) delete out[key];
+    return out;
+}
+
+/**
+ * The stored record as the app can use it: a missing section or field,
+ * or one of the wrong type, falls back to the default instead of
+ * throwing while the reader starts (issue #569). Nothing is written
+ * here; the next ordinary save stores the completed record.
+ */
+export function normalizePreferences(raw: unknown): UserPreferences {
+    const d = DEFAULT_PREFERENCES as unknown as Rec;
+    const top = repair(raw, d, {
+        activeTranslation: (v) => isStr(v) && v !== '',
+        theme: oneOf('light', 'dark', 'system'),
+        accentColor: isStr,
+        highlightPresets: Array.isArray,
+    }, {
+        accentColorLight: isStr,
+        readingSpeed: (v) => isNum(v) && (v as number) > 0,
+        studyRailWidth: isNum,
+        lastBook: isStr,
+        lastChapter: isNum,
+        startup: (v) => isRec(v) && oneOf('last', 'fixed')(v.mode) && isStr(v.book) && isNum(v.chapter),
+    });
+    return {
+        ...top,
+        id: 'default',
+        fonts: repair(top.fonts, d.fonts as Rec, { ui: isStr, reader: isStr, greek: isStr, hebrew: isStr, size: isNum }),
+        reader: repair(top.reader, d.reader as Rec, {
+            lineHeight: isNum,
+            columnWidth: oneOf('narrow', 'medium', 'wide'),
+            density: oneOf('compact', 'normal', 'relaxed'),
+            showVerseNumbers: isBool,
+            showRedLetters: isBool,
+            paragraphMode: isBool,
+        }, { showFootnotes: isBool }),
+        highlightPresets: (top.highlightPresets as unknown[]).filter((p) => isRec(p) && isStr(p.id) && isStr(p.name) && isStr(p.color)),
+    } as UserPreferences;
+}
+
 /** Get user preferences (singleton). */
 export async function getSettings(): Promise<UserPreferences> {
     const prefs = await db.settings.get('default');
-    return prefs ?? { id: 'default', ...DEFAULT_PREFERENCES };
+    return prefs ? normalizePreferences(prefs) : { id: 'default', ...DEFAULT_PREFERENCES };
 }
 
 /** Save user preferences. */
