@@ -3,7 +3,7 @@ import type { RawCommentaryEntry } from '@codex-scriptura/core';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CATENA_SCANS, scanMapProblem, assignUniqueIds, readScanPages, scanSourceKey } from './import-catena-aurea.js';
+import { CATENA_SCANS, scanMapProblem, assignUniqueIds, readScanPages, scanSourceKey, inSample } from './import-catena-aurea.js';
 import { SOURCE_CHECKSUMS } from './core/source-checksums.js';
 import { RAPIDOCR_FORMAT } from './importers/rapidocr-json.js';
 
@@ -87,5 +87,19 @@ describe('corrections the scan map cannot place', () => {
         expect(loadCorrections().length).toBeGreaterThan(0);
         expect(loadLineCorrections().length).toBeGreaterThan(0);
         expect(correctionScopeProblems(loadCorrections(), loadLineCorrections())).toEqual([]);
+    });
+});
+
+describe('a sample of chapters (issue #541)', () => {
+    it('takes a passage over a chapter end when any chapter it touches is wanted', () => {
+        const joined = { chapter: 15, verseStart: 39, endChapter: 16, verseEnd: 4 };
+        const plain = { chapter: 16, verseStart: 5, verseEnd: 12 };
+        expect(inSample(joined, 'Matt', new Set(['Matt.16']))).toBe(true);
+        expect(inSample(joined, 'Matt', new Set(['Matt.15']))).toBe(true);
+        expect(inSample(joined, 'Matt', new Set(['Matt.17']))).toBe(false);
+        expect(inSample(joined, 'Mark', new Set(['Matt.16']))).toBe(false);
+        expect(inSample(plain, 'Matt', new Set(['Matt.16']))).toBe(true);
+        expect(inSample(plain, 'Matt', new Set(['Matt.15']))).toBe(false);
+        expect(inSample(plain, 'Matt', undefined)).toBe(true);
     });
 });

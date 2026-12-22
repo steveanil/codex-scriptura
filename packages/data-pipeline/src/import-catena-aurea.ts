@@ -24,7 +24,7 @@ import type { OcrPage } from './importers/djvu-xml.js';
 import { formsProblems, loadReaderForms, loadVerifiedTransforms, readerLog, type ReaderForms, type Transform, type TransformLog, type VerifiedTransform, supersededBy, type CorrectedLine } from './importers/transform-log.js';
 import { parseRapidOcrPages, rapidOcrProblem, vocabularyOf, settleVocabulary, type Lexicon, type RapidOcrDocument, type Vocabulary } from './importers/rapidocr-json.js';
 import { SOURCE_CHECKSUMS } from './core/source-checksums.js';
-import { parseCatenaPages, blockToEntry, allExcerpts, emptyReport, type Gospel, type CatenaParseReport, type ScanEnd } from './importers/catena-aurea.js';
+import { parseCatenaPages, blockToEntry, allExcerpts, emptyReport, type CatenaBlock, type Gospel, type CatenaParseReport, type ScanEnd } from './importers/catena-aurea.js';
 import { applyCorrections, applyJoins, loadCorrections, loadJoins, loadLineCorrections, type BlockJoin, type Correction, type LineCorrection } from './importers/catena-corrections.js';
 import { unicodeAnomalies, unicodeSummary } from './catena-unicode-report.js';
 import { excerptProvenance, questionRecordProblems, type ProvenanceRecords, type QuestionRecord } from './catena-provenance.js';
@@ -169,6 +169,13 @@ export function assignUniqueIds(entries: Array<RawCommentaryEntry & { item: stri
     }
 }
 
+/** Whether a block belongs to a sample of chapters: a passage over a chapter end does when any chapter it touches is wanted. */
+export function inSample(block: Pick<CatenaBlock, 'chapter' | 'endChapter'>, gospel: Gospel, wanted: Set<string> | undefined): boolean {
+    if (!wanted) return true;
+    for (let c = block.chapter; c <= (block.endChapter ?? block.chapter); c++) if (wanted.has(`${gospel}.${c}`)) return true;
+    return false;
+}
+
 const textsDir = path.join(dataDir, 'texts', 'catena');
 
 export function verseCountsFor(gospel: Gospel): Record<number, number> {
@@ -278,7 +285,7 @@ export function importCatena(opts: ImportOptions = {}): { entries: RawCommentary
         // A part's OCR may carry the neighbouring part's chapter at either end; only the chapters this part owns are its to emit
         const blocks = parsed
             .filter((b) => b.chapter >= scan.chapters[0] && b.chapter <= scan.chapters[1])
-            .filter((b) => !wanted || wanted.has(`${scan.gospel}.${b.chapter}`));
+            .filter((b) => inSample(b, scan.gospel, wanted));
         const foreign = parsed.filter((b) => b.chapter < scan.chapters[0] || b.chapter > scan.chapters[1]).map((b) => b.chapter);
         if (foreign.length) log(`[catena] ${scan.item}: ignoring ${foreign.length} block(s) of chapter(s) ${[...new Set(foreign)].join(', ')} owned by another part`);
         report[scan.item] = r;
