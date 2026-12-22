@@ -205,6 +205,15 @@ export function commentaryEntryProblem(value: unknown): string | null {
         if (parsed.verse < 1) return `${r.id}: ${key} "${ref}" names verse 0`;
     }
     if (compareCanonical(parseOsisId(r.startRef!)!, parseOsisId(r.endRef!)!) > 0) return `${r.id}: startRef ${r.startRef} is after endRef ${r.endRef}`;
+    if (r.lemmaRange !== undefined) {
+        const l = r.lemmaRange as Partial<NonNullable<RawCommentaryEntry['lemmaRange']>> | null;
+        const from = l && typeof l === 'object' && nonEmptyString(l.startRef) ? parseOsisId(l.startRef) : null;
+        const to = l && typeof l === 'object' && nonEmptyString(l.endRef) ? parseOsisId(l.endRef) : null;
+        if (!from || !to) return `${r.id}: lemmaRange must hold two strict OSIS verse ids`;
+        if (compareCanonical(from, to) > 0) return `${r.id}: lemmaRange starts after it ends`;
+        if (compareCanonical(from, parseOsisId(r.startRef!)!) < 0 || compareCanonical(to, parseOsisId(r.endRef!)!) > 0) return `${r.id}: lemmaRange runs outside the entry's range`;
+        if (l!.startRef === r.startRef && l!.endRef === r.endRef) return `${r.id}: lemmaRange is present only where it differs from the entry's range`;
+    }
     if (r.heading !== undefined && !nonEmptyString(r.heading)) return `${r.id}: heading must be non-empty text when present`;
     if (!nonEmptyString(r.content)) return `${r.id}: empty content`;
     if (parseCommentaryMarkdown(r.content).length === 0) return `${r.id}: content has no blocks`;
@@ -251,6 +260,7 @@ export function toCommentaryEntry(raw: RawCommentaryEntry, resourceId: string): 
         resourceId,
         startRef: raw.startRef,
         endRef: raw.endRef,
+        ...(raw.lemmaRange ? { lemmaRange: raw.lemmaRange } : {}),
         ...(raw.heading ? { heading: raw.heading } : {}),
         content: raw.content,
         ...(raw.source ? { source: raw.source } : {}),

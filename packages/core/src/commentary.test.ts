@@ -124,6 +124,18 @@ describe('commentaryEntryProblem and toCommentaryEntry', () => {
         expect(toCommentaryEntry(noHeading, 'mh')).not.toHaveProperty('heading');
     });
 
+    it('keeps the verses the edition prints apart from the range navigation uses (issue #546)', () => {
+        const printed = { ...good, lemmaRange: { startRef: 'John.3.16', endRef: 'John.3.16' } };
+        expect(commentaryEntryProblem(printed)).toBeNull();
+        expect(toCommentaryEntry(printed, 'mh')).toMatchObject({ startRef: 'John.3.16', endRef: 'John.3.18', lemmaRange: { startRef: 'John.3.16', endRef: 'John.3.16' } });
+        expect(toCommentaryEntry(good, 'mh')).not.toHaveProperty('lemmaRange');
+        expect(commentaryEntryProblem({ ...good, lemmaRange: { startRef: 'John.3.16', endRef: 'John.3.18' } })).toMatch(/only where it differs/);
+        expect(commentaryEntryProblem({ ...good, lemmaRange: { startRef: 'John.3.15', endRef: 'John.3.16' } })).toMatch(/outside the entry's range/);
+        expect(commentaryEntryProblem({ ...good, lemmaRange: { startRef: 'John.3.17', endRef: 'John.3.16' } })).toMatch(/starts after it ends/);
+        expect(commentaryEntryProblem({ ...good, lemmaRange: { startRef: 'John 3:16', endRef: 'John.3.16' } })).toMatch(/two strict OSIS verse ids/);
+        expect(commentaryEntryProblem({ ...good, lemmaRange: 'John.3.16' })).toMatch(/two strict OSIS verse ids/);
+    });
+
     it('rejects malformed or non-canonical refs and reversed ranges', () => {
         expect(commentaryEntryProblem({ ...good, startRef: 'John.3' })).toMatch(/not a strict OSIS verse id/);
         expect(commentaryEntryProblem({ ...good, endRef: 'John 3:16' })).toMatch(/not a strict OSIS verse id/);

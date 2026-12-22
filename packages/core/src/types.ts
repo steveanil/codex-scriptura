@@ -376,6 +376,12 @@ export type RawCommentaryEntry = {
     startRef: string;
     /** Strict OSIS verse id of the last verse covered, inclusive. */
     endRef: string;
+    /**
+     * The verses the edition's own lemma prints, present only where they
+     * differ from the range above: the range is what the passage answers for
+     * in navigation, this is what the edition quotes.
+     */
+    lemmaRange?: { startRef: string; endRef: string };
     heading?: string;
     /** Codex Commentary Markdown v1 (packages/core/src/commentary.ts). Raw HTML is never markup. */
     content: string;
