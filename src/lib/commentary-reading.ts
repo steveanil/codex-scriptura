@@ -16,8 +16,15 @@ export type CommentaryPlace = {
     /** The chapter the panel shows. The reader's chapter while following. */
     book: string;
     chapter: number;
-    /** The passage being read: an entry id in that chapter, or null until its entries are known. */
+    /** The passage being read: an entry id in that chapter, or null until its entries are known. While `arriving`, the one read before it. */
     passageId: string | null;
+    /**
+     * True from a change of chapter until that chapter's entries are in:
+     * `passageId` and `top` are then still those of the passage read before,
+     * because an entry over a chapter end is in both chapters and only the
+     * entries can say. Absent in an older saved place, which is false.
+     */
+    arriving?: boolean;
     /** The reader's place last taken into account, so a change made while the panel was not mounted is still answered once. */
     answered: ReaderPlace | null;
     outline: boolean;
@@ -31,7 +38,7 @@ export type ReaderPlace = { book: string; chapter: number; verses: number[] };
 export type Passage = { id: string; startRef: string; endRef: string };
 
 export function newPlace(reader: ReaderPlace): CommentaryPlace {
-    return { resourceId: null, following: true, book: reader.book, chapter: reader.chapter, passageId: null, answered: null, outline: false, top: null };
+    return { resourceId: null, following: true, book: reader.book, chapter: reader.chapter, passageId: null, arriving: false, answered: null, outline: false, top: null };
 }
 
 /** The verses of a chapter a passage covers, as [first, last]; one that runs over a chapter end covers to that end. */
@@ -69,7 +76,12 @@ const sameReader = (a: ReaderPlace | null, b: ReaderPlace) => !!a && a.book === 
 const lowest = (verses: number[]) => (verses.length ? Math.min(...verses) : null);
 
 function goTo(place: CommentaryPlace, passageId: string | null): CommentaryPlace {
-    return { ...place, passageId, top: null, outline: false };
+    return { ...place, passageId, arriving: false, top: null, outline: false };
+}
+
+/** To the reader's chapter, with the passage being read and its scroll place kept for `resolvePassage` to settle. */
+function arriveAt(place: CommentaryPlace, reader: ReaderPlace): CommentaryPlace {
+    return { ...place, book: reader.book, chapter: reader.chapter, arriving: true, answered: reader, outline: false };
 }
 
 /** The passages covering the reader's selection, when the reader is in the panel's chapter. */
@@ -81,13 +93,17 @@ export function selectedPassages(place: CommentaryPlace, reader: ReaderPlace | n
 /**
  * Entries have arrived for the panel's chapter (R1's second half, R7, R8):
  * a passage that is among them stays; otherwise the passage the selection
- * leads to, else the first passage, else null. An open outline stays open,
- * so choosing another commentary from it keeps it.
+ * leads to, else the first passage, else null. After a change of chapter
+ * the passage read before it has no such claim: it stays, scroll place and
+ * all, only when it is the one the selection leads to (`leadsFrom`) or,
+ * with no such passage, the first. An open outline stays open, so choosing
+ * another commentary from it keeps it.
  */
 export function resolvePassage(place: CommentaryPlace, reader: ReaderPlace | null, passages: Passage[]): CommentaryPlace {
-    if (place.passageId !== null && passages.some((p) => p.id === place.passageId)) return place;
-    const id = (reader && inChapter(place, reader) ? leadsTo(passages, place.book, place.chapter, reader.verses) : undefined)?.id ?? passages[0]?.id ?? null;
-    return id === place.passageId ? place : { ...goTo(place, id), outline: place.outline };
+    if (!place.arriving && place.passageId !== null && passages.some((p) => p.id === place.passageId)) return place;
+    const id = (reader && inChapter(place, reader) ? leadsFrom(place, passages, reader.verses) : undefined)?.id ?? passages[0]?.id ?? null;
+    if (id !== place.passageId) return { ...goTo(place, id), outline: place.outline };
+    return place.arriving ? { ...place, arriving: false } : place;
 }
 
 /**
@@ -101,7 +117,7 @@ export function resolvePassage(place: CommentaryPlace, reader: ReaderPlace | nul
 export function answerReader(place: CommentaryPlace, reader: ReaderPlace, passages: Passage[] | null): { place: CommentaryPlace; uncovered: number | null } {
     if (!place.following || sameReader(place.answered, reader)) return { place, uncovered: null };
     if (!inChapter(place, reader)) {
-        return { place: { ...goTo(place, null), book: reader.book, chapter: reader.chapter, answered: reader }, uncovered: null };
+        return { place: arriveAt(place, reader), uncovered: null };
     }
     if (!passages) return { place, uncovered: null };
     const before = place.answered && place.answered.book === reader.book && place.answered.chapter === reader.chapter ? place.answered.verses : [];
@@ -122,7 +138,7 @@ export function answerReader(place: CommentaryPlace, reader: ReaderPlace, passag
  */
 export function joinReader(place: CommentaryPlace, reader: ReaderPlace, passages: Passage[] | null, follow: boolean): CommentaryPlace {
     const base = { ...place, following: follow ? true : place.following, answered: reader };
-    if (!inChapter(place, reader)) return { ...goTo(base, null), book: reader.book, chapter: reader.chapter };
+    if (!inChapter(place, reader)) return arriveAt(base, reader);
     const target = passages ? leadsFrom(place, passages, reader.verses) : undefined;
     return target && target.id !== place.passageId ? goTo(base, target.id) : base;
 }
@@ -157,7 +173,7 @@ export function samePlace(a: CommentaryPlace, b: CommentaryPlace | null): boolea
     if (!b) return false;
     const answeredSame = a.answered === b.answered || (!!a.answered && !!b.answered && sameReader(a.answered, b.answered));
     return a.resourceId === b.resourceId && a.following === b.following && a.book === b.book && a.chapter === b.chapter
-        && a.passageId === b.passageId && a.outline === b.outline && answeredSame
+        && a.passageId === b.passageId && !!a.arriving === !!b.arriving && a.outline === b.outline && answeredSame
         && a.top?.block === b.top?.block && a.top?.offset === b.top?.offset;
 }
 

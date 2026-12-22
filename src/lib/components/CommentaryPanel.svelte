@@ -147,7 +147,9 @@
         });
     });
 
-    const passageId = $derived(place.passageId);
+    // On arrival in a chapter the place still names the passage read before it, which is not on show until the
+    // chapter's entries have settled where the panel goes
+    const passageId = $derived(place.arriving ? null : place.passageId);
     const index = $derived(entries.findIndex((e) => e.id === passageId));
     const entry = $derived(index >= 0 ? entries[index] : null);
     const selected = $derived(selectedPassages(place, reader, entries));

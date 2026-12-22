@@ -355,6 +355,11 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         await rerender({ chapter: 15, selectedVerses: [33, 39] });
         await vi.waitFor(() => expect(q(container, '.reader-line').textContent!.replace(/\s+/g, ' ').trim()).toBe('Reader is at Matthew 15. Go there'));
         await fireEvent.click(q(container, '.go-there'));
+        // It covers verse 39, so it stays, though verse 33 is in the passage before it
+        await vi.waitFor(() => expect(barText(container)).toBe('Matthew 15:39-16:4 2/2, passage 2 of 2'));
+        await rerender({ selectedVerses: [33] });
+        await vi.waitFor(() => expect(q(container, '.reader-line').textContent).toContain('Selected: Matthew 15:32-38.'));
+        await fireEvent.click(q(container, '.go-there'));
         await vi.waitFor(() => expect(barText(container)).toBe('Matthew 15:32-38 1/2, passage 1 of 2'));
         await rerender({ selectedVerses: [39] });
         await vi.waitFor(() => expect(q(container, '.reader-line').textContent!.replace(/\s+/g, ' ').trim()).toBe('Selected: Matthew 15:39-16:4. Go there'));
