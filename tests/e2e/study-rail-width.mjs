@@ -402,7 +402,7 @@ try {
         const clicked = await page.evaluate(() => { const e = document.activeElement; return e === document.body ? 'body' : `${e.tagName.toLowerCase()}.${[...e.classList][0] ?? ''}`; });
         check('1440 solo: after a click in the commentary\'s text, PageDown and ArrowDown scroll it', !!at && c1 > c0 && c2 > c1, at ? `scrollTop ${c0}, ${c1}, ${c2}; focus on ${clicked}` : 'no plain text to click');
         const ring2 = await accentRowsAtLeftEdge();
-        const fv = await page.evaluate(() => !!document.querySelector('.study-rail :focus-visible'));
+        const fv = await page.evaluate(() => !!document.querySelector('.study-rail:focus-visible, .study-rail :focus-visible'));
         check('and the click shows no focus ring in the rail', !fv && ring2.rows === 0, `:focus-visible in the rail ${fv}, ${ring2.rows} accent rows at its left edge`);
         await clickClose(0);
     }
