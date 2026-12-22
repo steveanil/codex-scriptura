@@ -698,6 +698,11 @@ describe('a passage whose chain comments on verses its lemma does not print (iss
     it('adds no "Verse" heading where the chain carries no verse marker of its own', () => {
         const after = applyNavigationRanges(parse(), [range], 'scan', verseCounts);
         expect(blockToEntry(after[1], 'Matt').content).not.toMatch(/^## /m);
+        // Nor where a margin marker names the printed verse itself: the content is what it was before the range was widened
+        const marked = parse();
+        marked[1].excerpts[0].verse = 14;
+        const printed = blockToEntry(marked[1], 'Matt').content;
+        expect(blockToEntry(applyNavigationRanges(marked, [range], 'scan', verseCounts)[1], 'Matt').content).toBe(printed);
     });
 
     it('is refused unless it finds exactly the block it names, on its leaf, with the lemma it quotes', () => {
