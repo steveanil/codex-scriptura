@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
-import { BASE, eachPassage, ensureServer, launch, makeChecker, openOutline, openReader, showPassage } from './harness.mjs';
+import { BASE, eachPassage, ensureServer, launch, makeChecker, openOutline, openReader, passageOnShow, showPassage } from './harness.mjs';
 
 const shots = process.argv[2];
 const server = await ensureServer();
@@ -312,6 +312,75 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
 check('the status line wraps onto a second row in at least one of those layouts', wrapped > 0, `${wrapped} wrapped`);
 await page.locator('.rail-scrim').click({ position: { x: 195, y: 80 } }).catch(() => {});
 await page.setViewportSize({ width: 1440, height: 900 });
+await ctx.close();
+
+// ── From the command palette (issue #570) ──
+// Typed with real keys: the shortcut, the word, Enter. The rail opens on the chapter's first passage, focus goes into it.
+const inRail = () => page.evaluate(() => !!document.activeElement?.closest('.study-rail'));
+async function fromPalette(text) {
+    await page.keyboard.press('Control+k');
+    await page.waitForFunction(() => document.activeElement?.classList.contains('palette-input'), null, { timeout: 10000 });
+    await page.keyboard.type(text, { delay: 30 });
+    await page.waitForSelector('.result-item:has-text("Open commentary")', { timeout: 10000 });
+    const top = await page.locator('.result-item .result-label').first().innerText();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.commentary-panel .entry', { timeout: 20000 });
+    await page.waitForFunction(() => !!document.activeElement?.closest('.study-rail'), null, { timeout: 5000 }).catch(() => {});
+    return top;
+}
+const firstPassageOfJohn3 = async () => {
+    const id = await passageOnShow(page);
+    const ref = await page.locator('.commentary-panel .ref-name').first().innerText();
+    return { ok: !!id?.startsWith('catena-john-3-') && /^John 3:1(\D|$)/.test(ref), detail: `${id} ${ref}` };
+};
+async function soloJohn3() {
+    await page.goto(`${BASE}/read?book=John&chapter=3`);
+    await page.waitForSelector('.verse[data-verse="1"]', { timeout: 60000 });
+    if (await page.locator('.wn-got-it').count() > 0) await page.click('.wn-got-it');
+    if (await page.locator('.study-rail').count() > 0) await page.click('.study-rail .rail-close');
+}
+
+ctx = await launch();
+page = await ctx.newPage();
+watch(page);
+await openReader(page);
+await soloJohn3();
+check('palette: "commentary" puts Open commentary first', await fromPalette('commentary') === 'Open commentary');
+let shown = await firstPassageOfJohn3();
+check('palette: Enter opens the Commentary tab on the first passage of the chapter being read', shown.ok, shown.detail);
+check('palette: focus is inside the rail once the palette closes', await inRail(), await page.evaluate(() => document.activeElement?.className || document.activeElement?.tagName));
+await page.keyboard.press('Tab');
+check('palette: the next Tab stays inside the rail', await inRail(), await page.evaluate(() => document.activeElement?.className || document.activeElement?.tagName));
+
+// Two panes: the first pane opens it, and the entry says so
+await soloJohn3();
+await page.keyboard.press('Control+\\');
+await page.waitForSelector('.pane-extra', { timeout: 10000 });
+await page.waitForTimeout(600);
+await page.keyboard.press('Control+k');
+await page.waitForFunction(() => document.activeElement?.classList.contains('palette-input'), null, { timeout: 10000 });
+await page.keyboard.type('commentary', { delay: 30 });
+await page.waitForSelector('.result-item:has-text("Open commentary")', { timeout: 10000 });
+const splitSub = await page.locator('.result-item', { hasText: 'Open commentary' }).locator('.result-sublabel').innerText();
+check('two panes: the entry names the first pane and its chapter', splitSub === "In the first pane's Study rail, on John 3", splitSub);
+await page.keyboard.press('Enter');
+await page.waitForSelector('.commentary-panel .entry', { timeout: 20000 });
+const panes = await page.evaluate(() => ({ panels: document.querySelectorAll('.commentary-panel').length, inExtra: !!document.querySelector('.commentary-panel')?.closest('.pane-extra') }));
+shown = await firstPassageOfJohn3();
+check('two panes: the commentary opens in the first pane only, on its first passage', panes.panels === 1 && !panes.inExtra && shown.ok, `${JSON.stringify(panes)} ${shown.detail}`);
+await page.keyboard.press('Control+\\');
+await page.waitForSelector('.pane-extra', { state: 'detached', timeout: 10000 });
+await ctx.close();
+
+ctx = await launch({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+page = await ctx.newPage();
+watch(page);
+await soloJohn3();
+await fromPalette('catena');
+shown = await firstPassageOfJohn3();
+const sheet = await page.locator('.study-rail').boundingBox();
+check('phone (emulated touch): the palette opens the commentary sheet on the first passage', shown.ok && !!sheet && sheet.width <= 390, `${shown.detail} ${JSON.stringify(sheet)}`);
+check('phone: focus is inside the sheet', await inRail());
 await ctx.close();
 
 // ── Two commentaries ──
