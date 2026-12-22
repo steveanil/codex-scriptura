@@ -872,13 +872,6 @@
         position: relative;
     }
 
-    .reader-column {
-        flex: 1;
-        min-width: 0;
-        display: flex;
-        position: relative;
-    }
-
     /* ─── Scripture Content ─────────────────────────── */
     .reader-content {
         flex: 1;
