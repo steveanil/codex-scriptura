@@ -87,6 +87,42 @@ export function nodeFill(node: GraphNode): string {
     }
 }
 
+/**
+ * Verses are circles and entities are diamonds, so an event never reads as
+ * an OT verse even though their oranges sit three degrees of hue apart.
+ */
+export function nodeShape(node: GraphNode): 'circle' | 'diamond' {
+    return node.type === 'verse' ? 'circle' : 'diamond';
+}
+
+/**
+ * Half-diagonal of a diamond node over its r. Equal area with the circle
+ * would be 1.25; 1.2 keeps the tips clear of the labels.
+ */
+export const DIAMOND_SCALE = 1.2;
+
+/** The kinds of node, in legend order: the legend and each node's accessible name both read from here. */
+export const NODE_KINDS = [
+    { id: 'ot', label: 'OT verse', color: VERSE_OT_COLOR, shape: 'circle' },
+    { id: 'nt', label: 'NT verse', color: VERSE_NT_COLOR, shape: 'circle' },
+    { id: 'person', label: 'Person', color: PERSON_COLOR, shape: 'diamond' },
+    { id: 'place', label: 'Place', color: PLACE_COLOR, shape: 'diamond' },
+    { id: 'event', label: 'Event', color: EVENT_COLOR, shape: 'diamond' },
+] as const;
+export type NodeKind = { id: string; label: string; color: string; shape: 'circle' | 'diamond' };
+
+/** Which of NODE_KINDS a node is; a type the legend does not list is named by its own type word. */
+export function nodeKind(node: GraphNode): NodeKind {
+    const id = node.type !== 'verse' ? node.type : nodeFill(node) === VERSE_NT_COLOR ? 'nt' : 'ot';
+    return NODE_KINDS.find((k) => k.id === id) ?? { id, label: node.type, color: nodeFill(node), shape: nodeShape(node) };
+}
+
+/** A square stood on its corner, centred on (x, y). */
+export function diamondPath(x: number, y: number, r: number): string {
+    const h = r * DIAMOND_SCALE;
+    return `M ${x} ${y - h} L ${x + h} ${y} L ${x} ${y + h} L ${x - h} ${y} Z`;
+}
+
 /** BFS depths from the seed over the (undirected) edge set. */
 export function bfsDepths(seedId: string, nodes: GraphNode[], edges: GraphEdge[]): Map<string, number> {
     const adjacency = new Map<string, string[]>();

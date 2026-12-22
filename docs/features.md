@@ -171,7 +171,7 @@ Four modes (a segmented control; `Alt+M` cycles it), live-as-you-type, with a te
 ### Neighborhood graph (focus)
 
 - BFS neighborhood seeded from a verse (`?verse=`, reader Graph button, ring search) or an entity (`?person=/place=/event=` via "View in graph").
-- 1 or 2 hop depth toggle, 120-node cap, concentric-ring layout, entity nodes as terminal leaves, solid edges = cross-references, dashed = entity mentions, legend.
+- 1 or 2 hop depth toggle, 120-node cap, concentric-ring layout, entity nodes as terminal leaves, verses drawn as circles and people, places and events as diamonds (so an event never reads as an OT verse), solid edges = cross-references, dashed = entity mentions, legend.
 - Click to inspect (detail panel with stats), click again to re-center the graph there, "Open in reader" for verses, "Books" chip back to the ring.
 
 ---

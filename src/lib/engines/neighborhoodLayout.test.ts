@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { layoutNeighborhood, bfsDepths, nodeFill, NEIGHBORHOOD_VIEW, VERSE_OT_COLOR, VERSE_NT_COLOR, PERSON_COLOR } from './neighborhoodLayout';
+import { layoutNeighborhood, bfsDepths, nodeFill, nodeShape, nodeKind, NODE_KINDS, diamondPath, DIAMOND_SCALE, NEIGHBORHOOD_VIEW, VERSE_OT_COLOR, VERSE_NT_COLOR, PERSON_COLOR } from './neighborhoodLayout';
 import type { GraphNode, GraphEdge } from '@codex-scriptura/core';
 
 function verse(osis: string): GraphNode {
@@ -91,5 +91,41 @@ describe('nodeFill', () => {
         expect(nodeFill(verse('Gen.1.1'))).toBe(VERSE_OT_COLOR);
         expect(nodeFill(verse('John.1.1'))).toBe(VERSE_NT_COLOR);
         expect(nodeFill(person('moses_1', 'Moses'))).toBe(PERSON_COLOR);
+    });
+});
+
+describe('nodeShape', () => {
+    it('draws verses as circles and people, places and events as diamonds', () => {
+        expect(nodeShape(verse('Gen.7.11'))).toBe('circle');
+        expect(nodeShape(verse('John.1.1'))).toBe('circle');
+        expect(nodeShape(person('moses_1', 'Moses'))).toBe('diamond');
+        expect(nodeShape({ id: 'place:egypt_1', type: 'place', label: 'Egypt' })).toBe('diamond');
+        expect(nodeShape({ id: 'event:the_flood', type: 'event', label: 'The Flood' })).toBe('diamond');
+    });
+
+    it('stands the diamond on its corner around the node centre', () => {
+        const h = 10 * DIAMOND_SCALE;
+        expect(diamondPath(100, 50, 10)).toBe(`M 100 ${50 - h} L ${100 + h} 50 L 100 ${50 + h} L ${100 - h} 50 Z`);
+    });
+});
+
+describe('nodeKind', () => {
+    const one = [verse('Gen.7.11'), verse('John.1.1'), person('moses_1', 'Moses'), { id: 'place:egypt_1', type: 'place', label: 'Egypt' } as GraphNode, { id: 'event:the_flood', type: 'event', label: 'The Flood' } as GraphNode];
+
+    it("gives the legend's label for each kind of node", () => {
+        expect(one.map((n) => nodeKind(n).label)).toEqual(['OT verse', 'NT verse', 'Person', 'Place', 'Event']);
+    });
+
+    it('names a node of a type the legend does not list by its own type, never as an OT verse', () => {
+        const book = { id: 'book:Gen', type: 'book', label: 'Genesis' } as GraphNode;
+        expect(nodeKind(book).label).toBe('book');
+    });
+
+    it('names exactly the kinds the legend lists, with their colours and shapes', () => {
+        expect(new Set(one.map((n) => nodeKind(n).label))).toEqual(new Set(NODE_KINDS.map((k) => k.label)));
+        for (const n of one) {
+            expect(nodeKind(n).color).toBe(nodeFill(n));
+            expect(nodeKind(n).shape).toBe(nodeShape(n));
+        }
     });
 });
