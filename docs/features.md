@@ -222,8 +222,8 @@ Auto-saved. A sticky section rail on the left (scroll-spied; a chip row on phone
 |---|---|---|---|---|
 | KJV (1769, with Apocrypha) | Public domain | yes | yes | |
 | WEB | Public domain text; CC BY 4.0 as shipped | yes (derived) | no | Strong's tagging derived from OSHB (CC BY 4.0); only translation with words-of-Jesus spans |
-| BSB | Public domain (2023) | yes | yes | |
-| ASV (1901) | Public domain | yes | yes | |
+| BSB | Public domain (2023) | withdrawn | no | The source's Strong's numbers are not shipped (issue #562): it uses none below 1000, so words such as God, earth and love are credited to the wrong originals |
+| ASV (1901) | Public domain | withdrawn | no | As for the BSB (issue #562) |
 | DBY (1890) | Public domain | yes | yes | |
 | YLT (1898) | Public domain | no | no | |
 | OEB | Public domain | no | no | NT + partial OT |
@@ -246,20 +246,18 @@ The table is generated from the pipeline manifest by `pnpm docs:check --update` 
 | `naves-topics` | 5,320 | 5.2 MB |
 | `persons` | 3,069 | 1.9 MB |
 | `places` | 1,274 | 1.1 MB |
-| `strongs-index:asv` | 10,736 | 3.7 MB |
-| `strongs-index:bsb` | 9,502 | 3.4 MB |
 | `strongs-index:dby` | 10,137 | 4.1 MB |
 | `strongs-index:kjv` | 14,076 | 4.3 MB |
 | `strongs-index:web` | 14,011 | 4.9 MB |
-| `translation:asv` | 31,086 | 22.3 MB |
-| `translation:bsb` | 31,086 | 20.9 MB |
+| `translation:asv` | 31,086 | 6.9 MB |
+| `translation:bsb` | 31,086 | 7.1 MB |
 | `translation:dby` | 31,099 | 21.7 MB |
 | `translation:kjv` | 36,807 | 18.1 MB |
 | `translation:oeb` | 11,703 | 2.4 MB |
 | `translation:web` | 36,680 | 10.9 MB |
 | `translation:ylt` | 31,102 | 6.9 MB |
 | `verse-degrees` | 30,290 | 1.0 MB |
-| **All datasets** | | **179.9 MB** |
+| **All datasets** | | **143.5 MB** |
 <!-- datasets:end -->
 
 ---

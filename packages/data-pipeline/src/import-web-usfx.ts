@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { importUsfx } from './importers/import-usfx.js';
 import { dataDir } from './core/paths.js';
+import { DATASETS } from './core/dataset-registry.js';
 
 // All USFX-format translations (eBible.org). Missing source files are
 // skipped with a hint rather than failing, so a partial fetch still
@@ -22,10 +23,12 @@ for (const { id, file, notes } of USFX_TRANSLATIONS) {
         console.warn(`[${id}] Source missing: ${file} - run: pnpm run fetch:texts`);
         continue;
     }
+    // The source's Strong's numbers are kept only for a translation the registry ships as tagged
+    const strongs = DATASETS.some((d) => d.translation?.id === id && d.translation.strongs);
     importUsfx(
         xmlPath,
         id,
         path.join(dataDir, 'processed', `${id.toLowerCase()}-verses.json`),
-        { notes },
+        { notes, strongs },
     );
 }

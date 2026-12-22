@@ -37,12 +37,12 @@ afterAll(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-function runUsfx(xml: string): OutVerse[] {
+function runUsfx(xml: string, options?: { strongs?: boolean }): OutVerse[] {
     const inPath = path.join(tmpDir, `in-${Math.random().toString(36).slice(2)}.usfx.xml`);
     const outPath = path.join(tmpDir, `out-${Math.random().toString(36).slice(2)}.json`);
     fs.writeFileSync(inPath, xml, 'utf-8');
     // A registered translation id - recordImportRun validates against the registry
-    importUsfx(inPath, 'WEB', outPath);
+    importUsfx(inPath, 'WEB', outPath, options);
     return JSON.parse(fs.readFileSync(outPath, 'utf-8'));
 }
 
@@ -246,6 +246,21 @@ describe('importUsfx - Strong\'s word markup (eBible <w s="...">)', () => {
 </book></usfx>`);
         expect(verses[0].lemmas).toBe('H7225');
         expect(verses[0].text).toBe('Beginning text.');
+    });
+
+    it('drops the numbers and the alignment, and only them, when the translation is not shipped as tagged (issue #562)', () => {
+        const xml = `<usfx><book id="GEN"><c id="1"/>
+<v id="1"/><w s="H8064">In</w> <w s="H1254">the</w> <w s="H7225">beginning</w> <w s="H8064">God</w> created<f caller="+"><ft>A note.</ft></f>.<ve/>
+<v id="2a"/><w s="H6440">And</w> the earth.<ve/>
+<v id="2b"/><wj><w s="H1961">was</w> waste</wj>.<ve/>
+</book></usfx>`;
+        const tagged = runUsfx(xml);
+        const untagged = runUsfx(xml, { strongs: false });
+        expect(tagged[0].lemmas).toBeDefined();
+        expect(tagged[0].align).toBeDefined();
+        expect(untagged.map((v) => [v.lemmas, v.align])).toEqual([[undefined, undefined], [undefined, undefined]]);
+        const strip = ({ lemmas: _l, align: _a, ...rest }: OutVerse) => rest;
+        expect(untagged).toEqual(tagged.map(strip));
     });
 
     it('keeps wj offsets aligned when w and wj markup mix', () => {

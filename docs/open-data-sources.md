@@ -14,7 +14,7 @@ This document details the assessment of publicly available biblical datasets and
 We arrange Biblical resources by domain integration, mapping their role inside the native application architecture.
 
 ### 1. Texts
-- **KJV, WEB, OEB, ASV, BSB, YLT, DBY:** shipped. KJV, ASV, BSB and DBY carry Strong's tagging and word alignment upstream; WEB is tagged by derivation from OSHB/morphhb and the Byzantine Majority Text (issue #134); YLT and OEB are untagged.
+- **KJV, WEB, OEB, ASV, BSB, YLT, DBY:** shipped. KJV and DBY ship with Strong's tagging and word alignment from upstream; ASV and BSB carry tagging upstream too, but it uses no number below 1000 and is not shipped (issue #562); WEB is tagged by derivation from OSHB/morphhb and the Byzantine Majority Text (issue #134); YLT and OEB are untagged.
 - **ULT/UST, SBLGNT, UHB:** candidates, no milestone.
 - **SWORD Modules:** Later iteration support for standard text distribution.
 
@@ -47,7 +47,7 @@ Client seeding). A catalog beyond the seven above is a v0.6.0 Resource Ecosystem
 #### Strong's-Tagged Sources (shipped in v0.4.0)
 
 The CrossWire KJV OSIS module and the eBible ASV, BSB and DBY editions carry `<w lemma>`
-markup; WEB is derived from OSHB/morphhb and the Byzantine Majority Text (issue #134).
+markup (the ASV and BSB markup is not shipped, issue #562); WEB is derived from OSHB/morphhb and the Byzantine Majority Text (issue #134).
 STEPBible TAHOT/TAGNT and MorphGNT remain the candidates for morphology search (v0.7.0):
 
 | Source | License | What it gives |

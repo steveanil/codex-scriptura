@@ -80,8 +80,8 @@ The ids below are the keys of `SOURCES` in `core/source-registry.ts`; "pinned" m
 | `kjv-text` | King James Version | Public domain | text | CrossWire OSIS with Apocrypha, Strong's-tagged and word-aligned; pinned |
 | `web-text` | World English Bible | Public domain | text | USFX with `<wj>` markup; Strong's derived from the two morphology sources below; checksum-accepted (currently a pinned release asset, see architecture.md) |
 | `oeb-text` | Open English Bible (US Edition) | CC0 | text | OSIS, NT and partial OT; pinned |
-| `asv-text` | American Standard Version (1901) | Public domain | text | eBible USFX, Strong's-tagged and word-aligned; checksum-accepted |
-| `bsb-text` | Berean Standard Bible | Public domain | text | eBible USFX, Strong's-tagged and word-aligned; checksum-accepted |
+| `asv-text` | American Standard Version (1901) | Public domain | text | eBible USFX; its Strong's tagging is not shipped (issue #562); checksum-accepted |
+| `bsb-text` | Berean Standard Bible | Public domain | text | eBible USFX; its Strong's tagging is not shipped (issue #562); checksum-accepted |
 | `ylt-text` | Young's Literal Translation (1898) | Public domain | text | eBible USFX, untagged; checksum-accepted |
 | `dby-text` | Darby Translation (1890) | Public domain | text | eBible USFX, Strong's-tagged and word-aligned; checksum-accepted |
 | `oshb-morphhb` | OpenScriptures Hebrew Bible (morphhb / WLC) | CC BY 4.0 | morphology | Feeds the WEB OT Strong's derivation (issue #134); not shipped as a reading text; pinned |
