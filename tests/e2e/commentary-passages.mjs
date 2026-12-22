@@ -785,19 +785,20 @@ async function followOnFrom(id, verse) {
     const before = { id: await passageOnShow(page), name: await barName(), top: await scrollTop() };
     await clickVerse(verse);
     await page.waitForTimeout(300);
+    const selected = await isSelected(verse);
     const offered = await notice();
     await clickAt(`${PANEL} .follow-toggle`);
     await page.waitForTimeout(500);
-    return { before, offered, after: { id: await passageOnShow(page), name: await barName(), top: await scrollTop(), following: await following() } };
+    return { before, selected, offered, after: { id: await passageOnShow(page), name: await barName(), top: await scrollTop(), following: await following() } };
 }
-const kept = ({ before, offered, after }) => after.following && after.id === before.id && after.name === before.name && after.top === before.top && before.top > 0 && offered === '';
-const told = (r) => `${r.before.name} at ${r.before.top}, line "${r.offered}", then ${r.after.name} at ${r.after.top}`;
+const kept = ({ before, selected, offered, after }) => selected && after.following && after.id === before.id && after.name === before.name && after.top === before.top && before.top > 0 && offered === '';
+const told = (r) => `${r.before.name} at ${r.before.top}, verse selected ${r.selected}, line "${r.offered}", then ${r.after.name} at ${r.after.top}`;
 await goto('John', 1);
 await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
 let r572 = await followOnFrom('catena-john-1-14_2', 14);
 check('John 1:14 (2 of 2), scrolled, verse 14 selected: no "Go there", and Follow on keeps "(2 of 2)" and its scroll', kept(r572) && r572.before.name === 'John 1:14 (2 of 2)', told(r572));
 r572 = await followOnFrom('catena-john-1-14', 14);
-check('John 1:14 (1 of 2), scrolled, verse 14 selected: no "Go there", and Follow on keeps "(1 of 2)" and its scroll', kept(r572) && r572.before.name === 'John 1:14 (1 of 2)', told(r572));
+check('control: John 1:14 (1 of 2), scrolled, verse 14 selected: no "Go there", and Follow on keeps "(1 of 2)" and its scroll', kept(r572) && r572.before.name === 'John 1:14 (1 of 2)', told(r572));
 await setFollow(false);
 await clearSelection();
 await byOutline('catena-john-1-15');

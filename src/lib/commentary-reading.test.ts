@@ -256,7 +256,7 @@ describe('a selection that mixes covered and uncovered verses', () => {
 
     it('arriving at the chapter lands on the passage covering the selection, not the chapter\'s first', () => {
         expect(resolvePassage(in2(null), mark([5, 9]), gaps).passageId).toBe('g-8-10');
-        expect(resolvePassage(in2(null), mark([5, 11]), gaps).passageId).toBe(gaps[0].id);
+        expect(resolvePassage(in2(null), mark([5, 11]), gaps).passageId).toBe('g-prev');
         // Go there from another chapter names the chapter, then lands as arriving does
         const away = at('m1-3-6', { following: false });
         const went = joinReader(away, mark([5, 9]), matt1, false);

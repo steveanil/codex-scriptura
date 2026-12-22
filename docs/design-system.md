@@ -312,7 +312,8 @@ the column.
   selected verse moves the panel, only while Following is on, and only
   when the passage being read covers none of the new verses; it then goes
   to the first passage, in stored order, that covers one. Turning
-  Following on and "Go there" apply the same rule to the whole selection:
+  Following on and "Go there" first go to the reader's chapter when it is
+  another; within it they apply the same rule to the whole selection:
   if the passage being read covers at least one selected verse, it stays
   (where two passages hold John 1:14, the one being read is kept), and
   the line under the bar offers no move. Clearing or narrowing the selection,
