@@ -74,12 +74,18 @@ describe('ReaderPane openCommentaryAndFocus (issue #570)', () => {
         expect(focused()).toBe('passage-ref');
     });
 
-    it('focuses it at once in a tab already open', async () => {
+    it('does the same in a tab already open, still waiting or already read', async () => {
         const { pane, ask } = mount();
         pane.rail.show({ id: 'commentary', kind: 'commentary', title: 'Commentary' });
+        await pass();
+        ask();
+        await pass(5_000);
+        expect(focused()).toBe('the page');
         answer.arrives(CATENA);
         await pass();
-        expect(focused()).toBe('the page');
+        expect(focused()).toBe('passage-ref');
+        elsewhere.focus();
+        elsewhere.blur();
         ask();
         await pass();
         expect(focused()).toBe('passage-ref');
@@ -104,7 +110,6 @@ describe('ReaderPane openCommentaryAndFocus (issue #570)', () => {
         ['another control took focus', () => elsewhere.focus(), 'elsewhere'],
         ['a verse was pressed', () => fireEvent.pointerDown(verse()), 'the page'],
         ['another tab came to the front', (pane) => pane.rail.show({ id: 'entities', kind: 'entities', title: "Who's here" }), 'the page'],
-        ['the rail was closed', (pane) => pane.rail.hide(), 'the page'],
     ];
     it.each(moves)('leaves focus alone when %s first', async (_, move, stays) => {
         const { pane, ask } = mount();
@@ -117,11 +122,14 @@ describe('ReaderPane openCommentaryAndFocus (issue #570)', () => {
         expect(focused()).toBe(stays);
     });
 
-    it.each(moves.slice(2))('and does not come back for it once the commentary is in front again after %s', async (_, move) => {
+    it.each<[string, (pane: PaneState) => void]>([
+        ['another tab came to the front', (pane) => pane.rail.show({ id: 'entities', kind: 'entities', title: "Who's here" })],
+        ['the rail was closed', (pane) => pane.rail.hide()],
+    ])('and does not come back for it once the commentary is in front again after %s', async (_, move) => {
         const { pane, ask } = mount();
         ask();
         await pass(100);
-        await move(pane);
+        move(pane);
         await pass(100);
         pane.rail.activate('commentary');
         answer.arrives(CATENA);

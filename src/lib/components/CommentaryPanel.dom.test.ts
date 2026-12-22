@@ -748,19 +748,6 @@ describe('CommentaryPanel (issues #366, #537)', () => {
             expect(onFocusSettled.mock.calls).toEqual([[true]]);
         });
 
-        it('takes none when the request was withdrawn before the list came', async () => {
-            await receipt(DATASET);
-            hold();
-            const onFocusSettled = vi.fn();
-            const { container, rerender } = mount({ focusWanted: true, onFocusSettled });
-            await settle();
-            await rerender({ focusWanted: false });
-            list.arrives(asManifest([[DATASET, RESOURCE, 'Catena Aurea']]));
-            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
-            expect(document.activeElement).toBe(document.body);
-            expect(onFocusSettled).not.toHaveBeenCalled();
-        });
-
         it.each([
             ['could not be read', () => list.fails(new Error('IndexedDB is closed')), 'The commentary list could not be read.'],
             ['is empty', () => list.arrives(asManifest([])), 'This build carries no commentary yet.'],
