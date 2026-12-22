@@ -1,12 +1,156 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
+import type { LexiconEntry } from '@codex-scriptura/core';
 import { db } from './database';
 import { searchLexicon } from './lexicon';
 
-describe('searchLexicon diacritic folding', () => {
-    it('matches accented transliterations from plain-ASCII queries', async () => {
-        await db.lexicon.put({ id: 'G26', strongsNumber: 'G26', language: 'greek', lemma: 'ἀγάπη', transliteration: 'agápē', gloss: 'love, benevolence' });
-        const hits = await searchLexicon('agape');
-        expect(hits.map(e => e.id)).toContain('G26');
+function entry(id: string, lemma: string, transliteration: string, gloss: string, strongsNumber = id): LexiconEntry {
+    return { id, strongsNumber, language: id.startsWith('H') ? 'hebrew' : 'greek', lemma, transliteration, gloss };
+}
+
+beforeAll(async () => {
+    await db.lexicon.bulkPut([
+        entry('G25', 'ἀγαπάω', 'agapáō', 'to love (in a social or moral sense)'),
+        entry('G26', 'ἀγάπη', 'agápē', 'love, benevolence'),
+        entry('G27', 'ἀγαπητός', 'agapētós', 'beloved'),
+        entry('G1266', 'διαμερίζω', 'diamerízō', 'cloven, divide, part'),
+        entry('G4375', 'προσφιλής', 'prosphilḗs', 'lovely, acceptable'),
+        entry('G266', 'ἁμαρτία', 'hamartía', 'sin, offence'),
+        entry('G1506', 'εἰλικρινής', 'eilikrinḗs', 'sincere'),
+        entry('G4616', 'σινδών', 'sindṓn', 'linen'),
+        entry('G444', 'ἄνθρωπος', 'ánthrōpos', 'son of man'),
+        entry('G445', 'ἀνθύπατος', 'anthýpatos', 'son of mankind'),
+        entry('G3475', 'Μωσῆς Μωϋσῆς', 'Mōsēs', 'Moses'),
+        entry('H157', 'אָהַב אָהֵב', "'âhab", 'have affection, love'),
+        entry('H158', 'אַהַב', "'ahab", 'amours, loves'),
+        entry('G2192', 'ἔχω', 'échō', 'be, have'),
+        entry('G203', 'ἀκροβυστία', 'akrobystía', 'uncircumcised (with G2192 (ἔχω))'),
+        entry('G3056', 'λόγος', 'lógos', 'account, word'),
+        entry('H7965', 'שָׁלוֹם', 'shalowm', 'safe, well'),
+        // Exact-match fixtures: the longer name sorts first in table order
+        entry('C1', 'בֵּית אֵל', "Beyth-'El", 'Bethel'),
+        entry('C2', 'בַּיִת', 'bayith', 'house'),
+        entry('D1', 'q', 'abel', 'y'),
+        entry('D2', 'q', 'ab', 'y'),
+        entry('E1', 'אֲבִי־עַלבּוֹן', 'x', 'y'),
+        entry('F1', 'q', 'x', 'godly (-ly)'),
+        // Rank fixtures: ids sort in the opposite order to the expected ranks
+        entry('A1', 'zebra', 'x', 'y'),
+        entry('A2', 'q', 'zebrakos', 'y'),
+        entry('A3', 'q', 'x', 'a zebra'),
+        entry('A4', 'q', 'x', 'y', 'Zebra'),
+        entry('B1', 'okapi', 'x', 'y'),
+        entry('B2', 'q', 'okapis', 'y'),
+        entry('B3', 'q', 'x', 'y', 'Okapi'),
+    ]);
+});
+
+const ids = (hits: LexiconEntry[]) => hits.map((e) => e.id);
+
+describe('searchLexicon', () => {
+    it('matches a gloss on whole words only', async () => {
+        expect(ids(await searchLexicon('love'))).toEqual(['G25', 'G26', 'H157']);
+        expect(ids(await searchLexicon('sin'))).toEqual(['G266']);
+    });
+
+    it('matches a multi-word query as a phrase', async () => {
+        expect(ids(await searchLexicon('son of man'))).toEqual(['G444']);
+        expect(ids(await searchLexicon('of man'))).toEqual(['G444']);
+    });
+
+    it("uses the caller's gloss pattern instead of the whole-word rule", async () => {
+        const family = /\b(?:loveth|loved|loves|love)\b/gi;
+        expect(ids(await searchLexicon('love', { gloss: family }))).toEqual(['G25', 'G26', 'H157', 'H158']);
+    });
+
+    it('gives the same answer twice from one g-flagged pattern', async () => {
+        const family = /\b(?:loves|love)\b/gi;
+        const first = ids(await searchLexicon('love', { gloss: family }));
+        const second = ids(await searchLexicon('love', { gloss: family }));
+        expect(first).toEqual(['G25', 'G26', 'H157', 'H158']);
+        expect(second).toEqual(first);
+    });
+
+    it('matches the start of a transliterated word with accents folded', async () => {
+        expect(ids(await searchLexicon('agap'))).toEqual(['G25', 'G26', 'G27']);
+        expect(ids(await searchLexicon('agape'))).toEqual(['G26', 'G27']);
+        expect(ids(await searchLexicon('gap'))).toEqual([]);
+    });
+
+    it('matches the start of a lemma, accents and points folded on both sides', async () => {
+        expect(ids(await searchLexicon('αγαπ'))).toEqual(['G25', 'G26', 'G27']);
+        expect(ids(await searchLexicon('ἀγάπη'))).toEqual(['G26', 'G27']);
+        expect(ids(await searchLexicon('אהב'))).toEqual(['H157', 'H158']);
+        expect(ids(await searchLexicon('μωυ'))).toEqual(['G3475']);
+    });
+
+    it('finds a lemma typed in its own script even when a gloss cites it', async () => {
+        expect(ids(await searchLexicon('ἔχω'))).toEqual(['G203', 'G2192']);
+    });
+
+    it('takes a final letter typed in its usual form as the same letter', async () => {
+        expect(ids(await searchLexicon('λογοσ'))).toEqual(['G3056']);
+        expect(ids(await searchLexicon('שלומ'))).toEqual(['H7965']);
+        expect(ids(await searchLexicon('λόγος'))).toEqual(['G3056']);
+    });
+
+    it('puts a lemma equal to the query before lemmas that only start with it or hold it as one word', async () => {
+        expect(ids(await searchLexicon('בית'))).toEqual(['C2', 'C1']);
+        expect(ids(await searchLexicon('בֵּית אֵל'))).toEqual(['C1']);
+    });
+
+    it('puts a transliteration equal to the query before ones that only start with it', async () => {
+        expect(ids(await searchLexicon('ab'))).toEqual(['D2', 'D1']);
+    });
+
+    it('reaches the parts of a lemma joined by a maqqef, and the whole of it however its words are joined', async () => {
+        expect(ids(await searchLexicon('עלבון'))).toEqual(['E1']);
+        expect(ids(await searchLexicon('אבי עלבון'))).toEqual(['E1']);
+        expect(ids(await searchLexicon('אבי־עלבון'))).toEqual(['E1']);
+    });
+
+    it('treats repeated spaces in the query as one', async () => {
+        expect(ids(await searchLexicon('בית  אל'))).toEqual(['C1']);
+    });
+
+    it('finds nothing for punctuation alone', async () => {
+        expect(await searchLexicon('(')).toEqual([]);
+        expect(await searchLexicon(' - ')).toEqual([]);
+    });
+
+    // Word Study (WordStudyResults.svelte) always passes buildWordPattern(q, includeVariants);
+    // in exact mode that is this ASCII \b...\b regex, which never matches Greek or Hebrew.
+    describe('called the way Word Study calls it', () => {
+        const app = (q: string) => searchLexicon(q, { gloss: new RegExp(`\\b${q}\\b`, 'gi') });
+
+        it('an English word finds the glosses that hold it', async () => {
+            expect(ids(await app('love'))).toEqual(['G25', 'G26', 'H157']);
+        });
+
+        it('a Greek word finds its lemma, not the gloss that cites it', async () => {
+            expect(ids(await app('ἔχω'))).toEqual(['G2192']);
+        });
+
+        it('a Hebrew word finds its lemma', async () => {
+            expect(ids(await app('שָׁלוֹם'))).toEqual(['H7965']);
+        });
+    });
+
+    it("matches a Strong's number exactly", async () => {
+        expect(ids(await searchLexicon('g26'))).toEqual(['G26']);
+        expect(ids(await searchLexicon('G2'))).toEqual([]);
+    });
+
+    it("gives Strong's number, gloss, then lemma, and drops transliteration hits when a gloss matches", async () => {
+        expect(ids(await searchLexicon('zebra'))).toEqual(['A4', 'A3', 'A1']);
+    });
+
+    it("gives Strong's number, then transliteration, then lemma when no gloss matches", async () => {
+        expect(ids(await searchLexicon('okapi'))).toEqual(['B3', 'B2', 'B1']);
+    });
+
+    it('returns nothing for an empty or blank query', async () => {
+        expect(await searchLexicon('')).toEqual([]);
+        expect(await searchLexicon('   ')).toEqual([]);
     });
 });
