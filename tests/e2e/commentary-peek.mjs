@@ -67,6 +67,10 @@ async function tap(selector) {
 async function load(book, ch) {
     await page.goto(`${BASE}/read?book=${book}&chapter=${ch}`);
     await page.waitForSelector('.verse[data-verse="1"]', { timeout: 120000 });
+    // A dataset still installing shows a strip above the bar, which moves everything measured here
+    await page.waitForSelector('.seed-progress-strip', { state: 'detached', timeout: 300000 }).catch(() => {
+        throw new Error('the "Preparing your library" strip (.seed-progress-strip) was still on show after 5 minutes');
+    });
     if (await page.locator('.wn-got-it').count()) {
         await page.click('.wn-got-it');
         await page.waitForSelector('.wn-overlay', { state: 'detached', timeout: 5000 }).catch(() => {});
@@ -347,6 +351,28 @@ try {
         await sleep(500);
         check(`[${at}] a tap on the scrim hides the rail`, await page.locator('.study-rail').count() === 0);
     }
+
+    // Landscape keeps the 45vh peek of develop, for every tab: the 40% cap is for portrait only
+    if (ctx) await ctx.close();
+    ctx = await launch({ hasTouch: true, isMobile: true, viewport: { width: 640, height: 360 } });
+    page = await ctx.newPage();
+    page.on('pageerror', (e) => pageErrors.push(String(e)));
+    step = 'landscape 640x360: opening the reader on KJV, solo';
+    await openReader(page);
+    step = 'landscape 640x360: Who\'s here';
+    await load('Matt', 1);
+    await openRail();
+    await tap('.rail-empty-item:has-text("Who\'s here")');
+    await sleep(600);
+    const sheet = () => page.locator('.study-rail').evaluate((el) => ({ h: el.getBoundingClientRect().height, want: 0.45 * innerHeight, full: el.classList.contains('sheet-full') }));
+    const who = await sheet();
+    check('[640x360 landscape] Who\'s here at the peek stop is 45vh, as on develop', !who.full && Math.abs(who.h - who.want) <= 1, `${who.h.toFixed(1)}px, 45vh is ${who.want.toFixed(1)}px`);
+    step = 'landscape 640x360: Commentary';
+    await load('Matt', 1);
+    await openCommentary();
+    await sleep(600);
+    const com = await sheet();
+    check('[640x360 landscape] Commentary at the peek stop is 45vh, as on develop', !com.full && Math.abs(com.h - com.want) <= 1, `${com.h.toFixed(1)}px, 45vh is ${com.want.toFixed(1)}px`);
 } catch (e) {
     check(`the suite ran to the end`, false, `${step}: ${String(e).split('\n')[0]}`);
     if (page) {
