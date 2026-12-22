@@ -289,3 +289,17 @@ describe('a passage over a chapter end (issue #541)', () => {
         expect(unjoinedChapterHeads(report, [{ ...join, item: 'other' }])).toHaveLength(1);
     });
 });
+
+describe('a versification note and the entries (issue #546)', () => {
+    it('fails when an entry covers a verse the note says no entry covers, so the two cannot disagree', () => {
+        const entry = (book: string, ch: number, from: number, to: number) => ({ id: `${book}.${ch}.${from}`, startRef: `${book}.${ch}.${from}`, endRef: `${book}.${ch}.${to}`, content: '', source: { item: 'x', leafStart: 1, leafEnd: 1 } }) as never;
+        const all = ['Matt', 'Mark', 'Luke', 'John'].flatMap((book) => Array.from({ length: { Matt: 28, Mark: 16, Luke: 24, John: 21 }[book]! }, (_, i) => i + 1).filter((c) => !(book === 'Matt' && c === 5)).map((c) => entry(book, c, 1, 3)));
+        const counts = () => Object.fromEntries(Array.from({ length: 28 }, (_, i) => [i + 1, 3]));
+        const note = { gospel: 'Matt', chapter: 5, verses: [2, 3], leaf: 185, item: 'x', note: 'no lemma block for verses 2-3' };
+        // The entry printed for verse 1 now answers for 1-3: the note is stale
+        expect(completenessProblems([...all, entry('Matt', 5, 1, 3)], [note], counts)).toEqual(['Matt 5: verse(s) 2, 3 have a versification note saying no entry covers them, but an entry does']);
+        expect(completenessProblems([...all, entry('Matt', 5, 1, 2)], [note], counts)).toEqual(['Matt 5: verse(s) 2 have a versification note saying no entry covers them, but an entry does']);
+        expect(completenessProblems([...all, entry('Matt', 5, 1, 1)], [note], counts)).toEqual([]);
+        expect(completenessProblems([...all, entry('Matt', 5, 1, 3)], [], counts)).toEqual([]);
+    });
+});

@@ -480,9 +480,10 @@ export function verify(entries: RawCommentaryEntry[], oracleDir: string, review:
         const html = fs.readFileSync(path.join(oracleDir, GOSPEL_FILE[gospel]), 'latin1');
         // Read once for the Gospel, and only when a passage runs over a chapter end
         let chapterLengths: Record<number, number> | undefined;
-        // The part of each chapter an entry answers for: a passage over a chapter end has one in each chapter it touches
+        // The part of each chapter an entry's lemma prints, as the transcription sets it: a passage over a chapter end
+        // has one in each chapter it touches, and a range widened for navigation is compared by its printed verses
         const spans = (e: RawCommentaryEntry): Array<{ chapter: number; range: string }> => {
-            const a = verseRef(e.startRef), b = verseRef(e.endRef);
+            const a = verseRef((e.lemmaRange ?? e).startRef), b = verseRef((e.lemmaRange ?? e).endRef);
             if (a.chapter === b.chapter) return [{ chapter: a.chapter, range: `${a.verse}-${b.verse}` }];
             const counts = (chapterLengths ??= verseCounts(gospel as Gospel));
             return Array.from({ length: b.chapter - a.chapter + 1 }, (_, k) => a.chapter + k).map((c) => ({ chapter: c, range: `${c === a.chapter ? a.verse : 1}-${c === b.chapter ? b.verse : counts[c]}` }));
@@ -530,7 +531,7 @@ export function verify(entries: RawCommentaryEntry[], oracleDir: string, review:
             for (const { e, parts } of mine) {
                 // A passage over a chapter end is compared once, in its first chapter, with the transcription's
                 // blocks for it in every chapter it touches, in order
-                if (verseRef(e.startRef).chapter !== ch) continue;
+                if (spans(e)[0].chapter !== ch) continue;
                 const found = spans(e).map((s) => pendingFor(s.chapter).get(s.range)?.shift());
                 const ob = found.every((b) => b) ? { ...found[0]!, excerpts: found.flatMap((b) => b!.excerpts) } : undefined;
                 const page = pageOf(e);

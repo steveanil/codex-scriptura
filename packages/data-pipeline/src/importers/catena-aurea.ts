@@ -46,6 +46,8 @@ export type CatenaBlock = {
     verseEnd: number;
     /** The chapter `verseEnd` is in, set only on a passage joined over a chapter end (BlockJoin). */
     endChapter?: number;
+    /** The verses the lemma prints, set only where a navigation range (NavigationRange) extends the block past them. */
+    lemmaVerses?: [number, number];
     lemma: string;
     excerpts: CatenaExcerpt[];
     /** Inner re-quotations of the lemma with their excerpts, in order after `excerpts`. */
@@ -1037,7 +1039,9 @@ export function blockToEntry(block: CatenaBlock, gospel: Gospel): RawCommentaryE
     if (block.lemma) paragraphs.push(`> ${escapeCommentaryText(block.lemma)}`);
     let currentVerse: number | undefined;
     const every = allExcerpts(block);
-    const hasMarkers = every.some((e) => e.verse !== undefined && e.verse !== block.verseStart) || block.verseStart !== block.verseEnd;
+    // By the verses the lemma prints, so a range extended for navigation adds no heading
+    const [printedStart, printedEnd] = block.lemmaVerses ?? [block.verseStart, block.verseEnd];
+    const hasMarkers = every.some((e) => e.verse !== undefined && e.verse !== printedStart) || printedStart !== printedEnd;
     const render = (excerpts: CatenaExcerpt[]) => {
         for (const e of excerpts) {
             if (hasMarkers && e.verse !== undefined && e.verse !== currentVerse) {
@@ -1057,6 +1061,7 @@ export function blockToEntry(block: CatenaBlock, gospel: Gospel): RawCommentaryE
         id: `catena-${gospel.toLowerCase()}-${block.chapter}-${range.replace(':', '-')}`,
         startRef: `${gospel}.${block.chapter}.${block.verseStart}`,
         endRef: `${gospel}.${block.endChapter ?? block.chapter}.${block.verseEnd}`,
+        ...(block.lemmaVerses ? { lemmaRange: { startRef: `${gospel}.${block.chapter}.${block.lemmaVerses[0]}`, endRef: `${gospel}.${block.chapter}.${block.lemmaVerses[1]}` } } : {}),
         heading: `${GOSPEL_NAMES[gospel]} ${block.chapter}:${range}`,
         content: paragraphs.join('\n\n'),
         source: block.source,

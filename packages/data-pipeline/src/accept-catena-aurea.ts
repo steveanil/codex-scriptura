@@ -99,6 +99,11 @@ export function completenessProblems(entries: RawCommentaryEntry[], notes: Versi
         }
     }
     const explained = new Set(notes.flatMap((n) => n.verses.map((v) => `${n.gospel}.${n.chapter}.${v}`)));
+    // A note explains a verse no entry covers; one whose verse an entry does cover says something the corpus contradicts
+    for (const n of notes) {
+        const both = n.verses.filter((v) => covered.get(`${n.gospel}.${n.chapter}`)?.has(v));
+        if (both.length) problems.push(`${n.gospel} ${n.chapter}: verse(s) ${both.join(', ')} have a versification note saying no entry covers them, but an entry does`);
+    }
     for (const [gospel, count] of Object.entries(GOSPEL_CHAPTERS)) {
         const missing = Array.from({ length: count }, (_, i) => i + 1).filter((c) => !covered.has(`${gospel}.${c}`));
         if (missing.length) problems.push(`${gospel}: no entries for chapter(s) ${missing.join(', ')}`);

@@ -133,3 +133,12 @@ describe('the occurrence a citation correction names, beside a passage joined ov
         expect(status([fix(1, 180)])).toEqual(['checked', 'unverified', 'unverified']);
     });
 });
+
+describe('a passage whose range is wider than its printed lemma (issue #546)', () => {
+    it('takes a citation correction made on its block, which is named by the verses the lemma prints', () => {
+        const widened: TracedEntry = { id: 'catena-matt-5-14-16', startRef: 'Matt.5.14', endRef: 'Matt.5.16', lemmaRange: { startRef: 'Matt.5.14', endRef: 'Matt.5.14' }, content: '> Ye are the light of the world.\n\n**Augustine.** (*Aug. ubi sup.*) By the world here.', source: { item: 'scan', leafStart: 185, leafEnd: 188 }, item: 'scan', excerptLeaves: [185] };
+        const fix = { item: 'scan', chapter: 5, verseStart: 14, verseEnd: 14, occurrence: 1, excerpt: 1, citation: 'Aug. ubi sup.', leaf: 185, note: 'Margin read on the page image, 2026-12-21.' };
+        expect(excerptProvenance([widened], { ...none, citationCorrections: [fix] }).get(widened.id)![0]).toMatchObject({ citation: 'checked', reviewed: '2026-12-21' });
+        expect(excerptProvenance([widened], { ...none, citationCorrections: [{ ...fix, verseEnd: 16 }] }).get(widened.id)![0].citation).toBe('unverified');
+    });
+});

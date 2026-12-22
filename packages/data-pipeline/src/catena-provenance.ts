@@ -92,10 +92,10 @@ export function excerptProvenance(entries: TracedEntry[], records: ProvenanceRec
     const seenRange = new Map<string, number>();
     const out = new Map<string, CommentaryExcerptMeta[]>();
     for (const e of entries) {
-        const start = verseRef(e.startRef), end = verseRef(e.endRef);
-        // Corrections name the block an excerpt was parsed in; in a passage joined over a chapter end every
-        // excerpt is the second block's, which begins at verse 1 of the last chapter (BlockJoin). The occurrence is
-        // counted over those block ranges too, so a later block of the same range is the second, as corrections count it
+        // Corrections name the block an excerpt was parsed in, by the verses its lemma prints; in a passage joined over a
+        // chapter end every excerpt is the second block's, which begins at verse 1 of the last chapter (BlockJoin). The
+        // occurrence is counted over those block ranges too, so a later block of the same range is the second, as corrections count it
+        const start = verseRef((e.lemmaRange ?? e).startRef), end = verseRef((e.lemmaRange ?? e).endRef);
         const crosses = start.chapter !== end.chapter;
         const chapter = crosses ? end.chapter : start.chapter, verseStart = crosses ? 1 : start.verse, verseEnd = end.verse;
         const range = `${e.item}|${chapter}|${verseStart}|${verseEnd}`;

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { OcrPage, OcrLine } from './djvu-xml.js';
 import { NO_FORMS } from './transform-log.js';
 import { parseCatenaPages, splitChain, resolveAuthor, blockToEntry, escapeCommentaryText, cleanOcr, dropStrayMarks, emptyReport, roman } from './catena-aurea.js';
-import { applyCorrections, applyJoins, type BlockJoin } from './catena-corrections.js';
+import { applyCorrections, applyJoins, applyNavigationRanges, type BlockJoin, type NavigationRange } from './catena-corrections.js';
 import { commentaryEntryProblem } from '@codex-scriptura/core';
 
 /** Justified lines on a 2000-wide page with the column at 300..1700; `indent` shifts the first word, `margin` adds a note beyond the column, `h` sets word height. */
@@ -651,5 +651,66 @@ describe('a lemma the edition runs over a chapter end (issue #541)', () => {
         const marked = parse().blocks;
         marked[2].excerpts[1].verse = 2;
         expect(() => applyJoins(marked, [join], 'scan', verseCounts, heads)).toThrow(/no verse marker in it/);
+    });
+});
+
+describe('a passage whose chain comments on verses its lemma does not print (issue #546)', () => {
+    const body = (n: number) => Array.from({ length: n }, (_, i) => line(`and the text of the chain runs on in the body type here ${i}`));
+    // Pages 162 to 165 of the first Matthew part: the lemma prints verse 14, the chain goes on to 15 and 16, the next lemma is 17-19
+    const pages = () => [page(185,
+        line('CHAP. V.'),
+        line('13. Ye are the salt of the earth.', { indent: 90, h: 59 }),
+        line('CHRYS. When He had delivered to His Apostles such sublime precepts.'),
+        ...body(3),
+        line('14. Ye are the light of the world. A city that is', { indent: 90, h: 59 }),
+        line('set on an hill cannot be hid.', { h: 59 }),
+        line('GLOSS. As the doctors by their good conversation are the salt.'),
+        line('PSEUDO-CHRYS. How Christ manifests His saints, suffering them not to be hid.'),
+        line('HILARY; He instructs the Apostles to shine with such a light.'),
+        ...body(3),
+        line('17. Think not that I am come to destroy the Law,', { indent: 90, h: 59 }),
+        line('18. For verily I say unto you, Till heaven and', { indent: 90, h: 59 }),
+        line('19. Whosoever therefore shall break one of these', { indent: 90, h: 59 }),
+        line('GLOSS. Having now exhorted His hearers to undergo all things.'),
+        ...body(3))];
+    const verseCounts = { 5: 48 };
+    const parse = () => parseCatenaPages(pages(), 'scan', verseCounts, emptyReport());
+    const range: NavigationRange = { item: 'scan', leaf: 185, block: { chapter: 5, verseStart: 14, verseEnd: 14 }, lemma: 'Ye are the light of the world. A city that is set on an hill cannot be hid.', covers: { verseStart: 14, verseEnd: 16 }, reviewer: 'test', reviewed: '2026-12-21', note: 'test' };
+
+    it('answers for the verses its chain covers in navigation, with its lemma and chain exactly as printed', () => {
+        const before = parse();
+        expect(before.map((b) => [b.verseStart, b.verseEnd])).toEqual([[13, 13], [14, 14], [17, 19]]);
+        const printed = blockToEntry(before[1], 'Matt');
+        const after = applyNavigationRanges(parse(), [range], 'scan', verseCounts);
+        expect(after.map((b) => [b.verseStart, b.verseEnd, b.lemmaVerses ?? null])).toEqual([[13, 13, null], [14, 16, [14, 14]], [17, 19, null]]);
+        const entry = blockToEntry(after[1], 'Matt');
+        expect({ id: entry.id, startRef: entry.startRef, endRef: entry.endRef, heading: entry.heading, lemmaRange: entry.lemmaRange }).toEqual({ id: 'catena-matt-5-14-16', startRef: 'Matt.5.14', endRef: 'Matt.5.16', heading: 'Matthew 5:14-16', lemmaRange: { startRef: 'Matt.5.14', endRef: 'Matt.5.14' } });
+        expect(entry.content).toBe(printed.content);
+        expect(entry.content.split('\n\n')[0]).toBe('> Ye are the light of the world. A city that is set on an hill cannot be hid.');
+        expect(commentaryEntryProblem(entry)).toBeNull();
+        // Every other block's entry is as it was, with no lemma range
+        expect(blockToEntry(after[0], 'Matt')).toEqual(blockToEntry(before[0], 'Matt'));
+        expect(blockToEntry(after[2], 'Matt')).not.toHaveProperty('lemmaRange');
+        // A record for another scan part leaves these blocks alone
+        expect(applyNavigationRanges(parse(), [{ ...range, item: 'other' }], 'scan', verseCounts)[1].verseEnd).toBe(14);
+    });
+
+    it('adds no "Verse" heading where the chain carries no verse marker of its own', () => {
+        const after = applyNavigationRanges(parse(), [range], 'scan', verseCounts);
+        expect(blockToEntry(after[1], 'Matt').content).not.toMatch(/^## /m);
+    });
+
+    it('is refused unless it finds exactly the block it names, on its leaf, with the lemma it quotes', () => {
+        expect(() => applyNavigationRanges(parse(), [{ ...range, block: { chapter: 5, verseStart: 15, verseEnd: 15 } }], 'scan', verseCounts)).toThrow(/parsed 0 times, not once/);
+        expect(() => applyNavigationRanges(parse(), [{ ...range, leaf: 186 }], 'scan', verseCounts)).toThrow(/begins on leaf 185, not 186/);
+        expect(() => applyNavigationRanges(parse(), [{ ...range, lemma: 'Ye are the light of the world.' }], 'scan', verseCounts)).toThrow(/but the block's lemma is "Ye are the light of the world\. A city/);
+    });
+
+    it('is refused unless every verse it adds is one no other block covers, within the chapter, around the block\'s own', () => {
+        expect(() => applyNavigationRanges(parse(), [{ ...range, covers: { verseStart: 14, verseEnd: 17 } }], 'scan', verseCounts)).toThrow(/adds verse\(s\) 17, which another block covers/);
+        expect(() => applyNavigationRanges(parse(), [{ ...range, covers: { verseStart: 13, verseEnd: 16 } }], 'scan', verseCounts)).toThrow(/adds verse\(s\) 13, which another block covers/);
+        expect(() => applyNavigationRanges(parse(), [{ ...range, covers: { verseStart: 15, verseEnd: 16 } }], 'scan', verseCounts)).toThrow(/widens the block's own verses/);
+        expect(() => applyNavigationRanges(parse(), [{ ...range, covers: { verseStart: 14, verseEnd: 14 } }], 'scan', verseCounts)).toThrow(/widens the block's own verses/);
+        expect(() => applyNavigationRanges(parse(), [{ ...range, covers: { verseStart: 14, verseEnd: 16 } }], 'scan', { 5: 15 })).toThrow(/runs outside chapter 5/);
     });
 });
