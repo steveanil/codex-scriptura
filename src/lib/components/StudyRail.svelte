@@ -642,6 +642,34 @@
             max-height: calc(100dvh - var(--mobile-nav-height) - 48px);
         }
     }
+    /* A phone on its side has width to spare and no height: the grip, the
+       header and the tab strip share one row, in their document order, for
+       every tab and at both stops. A window that short but under 480px wide
+       has no width to spare and keeps the rows. */
+    @media (min-width: 480px) and (max-width: 768px) and (max-height: 480px) {
+        .study-rail {
+            display: grid;
+            grid-template: 45px minmax(0, 1fr) / 44px minmax(0, 1fr);
+        }
+        .study-rail:has(> .rail-tabs) { grid-template-columns: 44px fit-content(50%) minmax(0, 1fr); }
+        .sheet-handle {
+            width: auto;
+            height: auto;
+            border-bottom: 1px solid var(--color-border);
+        }
+        .sheet-grip { width: 24px; }
+        .rail-header {
+            height: auto;
+            min-width: 0;
+            padding-left: var(--space-2);
+        }
+        .rail-tabs { border-left: 1px solid var(--color-border); }
+        .rail-body { grid-column: 1 / -1; }
+        /* Beside a tab strip the header keeps its title whole, which says what the close button closes, and
+           its menu opens to the right, since the button is near the sheet's left edge */
+        .study-rail:has(> .rail-tabs) :is(.rail-kind, .rail-qualifier) { display: none; }
+        .study-rail:has(> .rail-tabs) .rail-menu { right: auto; left: 0; }
+    }
     /* The smallest phones drop the decorative icon so the title and qualifier stay whole */
     @media (max-width: 340px) { .rail-kind { display: none; } }
 </style>

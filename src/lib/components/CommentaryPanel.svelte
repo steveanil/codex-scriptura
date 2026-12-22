@@ -373,12 +373,12 @@
             <button class="bar-btn follow-toggle" aria-pressed={place.following} aria-label="Follow the reader's selection" title={place.following ? "Following the reader's selection" : "Not following the reader's selection"} onclick={toggleFollow}>Follow</button>
         </nav>
         {#if line?.kind === 'elsewhere' && reader}
-            <p class="reader-line">Reader is at {bookDisplayName(reader.book)} {reader.chapter}. <button class="go-there" onclick={goThere}>Go there</button></p>
+            <p class="reader-line"><span class="line-words">Reader is at {bookDisplayName(reader.book)} {reader.chapter}.</span> <button class="go-there" onclick={goThere}>Go there</button></p>
         {:else if line?.kind === 'selected'}
             {@const sel = byId(line.passageId)}
-            <p class="reader-line">Selected: {sel ? nameOf(sel) : ''}. <button class="go-there" onclick={goThere}>Go there</button></p>
+            <p class="reader-line"><span class="line-words">Selected: {sel ? nameOf(sel) : ''}.</span> <button class="go-there" onclick={goThere}>Go there</button></p>
         {:else if uncovered !== null && place.following}
-            <p class="reader-line" role="status">Nothing in this commentary covers verse {uncovered}.</p>
+            <p class="reader-line" role="status"><span class="line-words">Nothing in this commentary covers verse {uncovered}.</span></p>
         {/if}
         <p class="visually-hidden" aria-live="polite">{announcement}</p>
         <div class="passage-scroll" bind:this={scroller} onscroll={onScroll}>
@@ -676,5 +676,20 @@
     }
     @media (max-width: 768px) and (width < 20em) {
         .passage-scroll { min-height: 72px; }
+    }
+    /* A phone on its side (StudyRail): the reader line sits beside the bar, not under it. Its words take
+       two short lines before they are cut; its button never is. */
+    @media (min-width: 480px) and (max-width: 768px) and (max-height: 480px) {
+        .commentary-panel:has(> .reader-line) {
+            display: grid;
+            grid-template: auto minmax(0, 1fr) / fit-content(62%) minmax(0, 1fr);
+        }
+        /* So a long name is cut at its share of the row, rather than pushing the line's button out of it */
+        .passage-bar { min-width: 0; }
+        /* Its size comes from the row alone, so a long passage never asks the sheet to grow */
+        .commentary-panel:has(> .reader-line) .passage-scroll { grid-column: 1 / -1; contain: size; }
+        .reader-line { flex-wrap: nowrap; padding: 0 var(--space-2); }
+        .line-words { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; line-height: 1.3; }
+        .go-there { flex: none; min-width: 44px; }
     }
 </style>
