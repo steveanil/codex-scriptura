@@ -20,7 +20,8 @@ import { dataDir } from './core/paths.js';
 import { sha256String } from './core/checksums.js';
 import { verseRef } from './core/verse-ref.js';
 import { WORD_VARIANTS } from './verify-catena-variants.js';
-import { resolveAuthor } from './importers/catena-aurea.js';
+import { resolveAuthor, type Gospel } from './importers/catena-aurea.js';
+import { verseCountsFor } from './import-catena-aurea.js';
 
 type OracleExcerpt = { author: string; text: string; citation?: string };
 type OracleBlock = { chapter: number; verseStart: number; verseEnd: number; excerpts: OracleExcerpt[] };
@@ -466,7 +467,7 @@ function citationNumbers(s: string): Set<number> {
 /** One excerpt compared with the oracle's, whatever the result: what the review tools audit. */
 export type ComparedPair = { id: string; item?: string; leaf?: number; kind: TextReview; author: string; oracleAuthor: string; ours: string; oracle: string };
 
-export function verify(entries: RawCommentaryEntry[], oracleDir: string, review: ReviewIndex = {}, onPair?: (p: ComparedPair) => void): { findings: Finding[]; summary: Record<string, unknown> } {
+export function verify(entries: RawCommentaryEntry[], oracleDir: string, review: ReviewIndex = {}, onPair?: (p: ComparedPair) => void, verseCounts: (gospel: Gospel) => Record<number, number> = verseCountsFor): { findings: Finding[]; summary: Record<string, unknown> } {
     const findings: Finding[] = [];
     let compared = 0, close = 0, benign = 0, lexical = 0;
     const where = (e: RawCommentaryEntry, excerpt?: number) => ({
@@ -477,13 +478,40 @@ export function verify(entries: RawCommentaryEntry[], oracleDir: string, review:
     for (const e of entries) { const g = verseRef(e.startRef).book; byGospel.set(g, [...(byGospel.get(g) ?? []), e]); }
     for (const [gospel, ours] of byGospel) {
         const html = fs.readFileSync(path.join(oracleDir, GOSPEL_FILE[gospel]), 'latin1');
-        const chapters = new Set(ours.map((e) => verseRef(e.startRef).chapter));
+        // The part of each chapter an entry answers for: a passage over a chapter end has one in each chapter it touches
+        const spans = (e: RawCommentaryEntry): Array<{ chapter: number; range: string }> => {
+            const a = verseRef(e.startRef), b = verseRef(e.endRef);
+            if (a.chapter === b.chapter) return [{ chapter: a.chapter, range: `${a.verse}-${b.verse}` }];
+            const counts = verseCounts(gospel as Gospel);
+            return Array.from({ length: b.chapter - a.chapter + 1 }, (_, k) => a.chapter + k).map((c) => ({ chapter: c, range: `${c === a.chapter ? a.verse : 1}-${c === b.chapter ? b.verse : counts[c]}` }));
+        };
+        const chapters = new Set(ours.flatMap((e) => spans(e).map((s) => s.chapter)));
+        const blocksIn = new Map<number, OracleBlock[]>();
+        const oracleIn = (ch: number): OracleBlock[] => blocksIn.get(ch) ?? blocksIn.set(ch, oracleBlocks(html, ch)).get(ch)!;
+        // The transcription's blocks still unpaired in each chapter, by range, read once
+        const pendingIn = new Map<number, Map<string, OracleBlock[]>>();
+        const pendingFor = (ch: number): Map<string, OracleBlock[]> => {
+            let pending = pendingIn.get(ch);
+            if (pending) return pending;
+            // The transcription sometimes splits one verse range over consecutive blocks; ours keep such a range in
+            // one entry, so the oracle's consecutive same-range blocks are merged before pairing
+            const merged: OracleBlock[] = [];
+            for (const b of oracleIn(ch)) {
+                const last = merged[merged.length - 1];
+                if (last && last.verseStart === b.verseStart && last.verseEnd === b.verseEnd) last.excerpts.push(...b.excerpts);
+                else merged.push({ ...b, excerpts: [...b.excerpts] });
+            }
+            pending = new Map();
+            for (const b of merged) { const k = `${b.verseStart}-${b.verseEnd}`; pending.set(k, [...(pending.get(k) ?? []), b]); }
+            pendingIn.set(ch, pending);
+            return pending;
+        };
         for (const ch of chapters) {
-            const oracle = oracleBlocks(html, ch);
+            const oracle = oracleIn(ch);
             // Where the edition numbers both halves of a split verse (John 1:14 twice), ours are two entries and the
             // transcription one block or two; both sides are compared as one range. Each excerpt keeps the entry it
             // was read in and its number there, so a finding names that entry and that excerpt's leaf
-            const raw = ours.filter((e) => verseRef(e.startRef).chapter === ch);
+            const raw = ours.filter((e) => spans(e).some((s) => s.chapter === ch));
             const mine: Array<{ e: RawCommentaryEntry; parts: Array<{ entry: RawCommentaryEntry; at: number }> }> = [];
             for (const e of raw) {
                 const parts = ourExcerpts(e).map((_, at) => ({ entry: e, at }));
@@ -492,24 +520,17 @@ export function verify(entries: RawCommentaryEntry[], oracleDir: string, review:
                 else mine.push({ e, parts });
             }
             const oracleRanges = oracle.map((b) => `${b.verseStart}-${b.verseEnd}`).filter((r, i, all) => i === 0 || all[i - 1] !== r);
-            const mineRanges = mine.map(({ e }) => `${verseRef(e.startRef).verse}-${verseRef(e.endRef).verse}`);
+            const mineRanges = mine.map(({ e }) => spans(e).find((s) => s.chapter === ch)!.range);
             if (oracleRanges.join(' ') !== mineRanges.join(' ')) {
                 const first = mine[0]?.e;
                 findings.push({ id: `${gospel}.${ch}`, page: '', kind: 'block-boundaries', detail: `ours ${mineRanges.join(' ')} | oracle ${oracleRanges.join(' ')}`, ...(first ? where(first) : {}) });
             }
-            // The transcription sometimes splits one verse range over consecutive blocks; ours keep such a range in
-            // one entry, so the oracle's consecutive same-range blocks are merged before pairing
-            const merged: OracleBlock[] = [];
-            for (const b of oracle) {
-                const last = merged[merged.length - 1];
-                if (last && last.verseStart === b.verseStart && last.verseEnd === b.verseEnd) last.excerpts.push(...b.excerpts);
-                else merged.push({ ...b, excerpts: [...b.excerpts] });
-            }
-            const pending = new Map<string, OracleBlock[]>();
-            for (const b of merged) { const k = `${b.verseStart}-${b.verseEnd}`; pending.set(k, [...(pending.get(k) ?? []), b]); }
             for (const { e, parts } of mine) {
-                const range = `${verseRef(e.startRef).verse}-${verseRef(e.endRef).verse}`;
-                const ob = pending.get(range)?.shift();
+                // A passage over a chapter end is compared once, in its first chapter, with the transcription's
+                // blocks for it in every chapter it touches, in order
+                if (verseRef(e.startRef).chapter !== ch) continue;
+                const found = spans(e).map((s) => pendingFor(s.chapter).get(s.range)?.shift());
+                const ob = found.every((b) => b) ? { ...found[0]!, excerpts: found.flatMap((b) => b!.excerpts) } : undefined;
                 const page = pageOf(e);
                 if (!ob) { findings.push({ id: e.id, page, kind: 'no-oracle-block', detail: '', ...where(e) }); continue; }
                 const oe = ourExcerpts(e);
