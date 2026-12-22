@@ -28,6 +28,7 @@
 		"test:e2e:picker": "node tests/e2e/passage-picker.mjs",
 		"test:e2e:phone-bar": "node tests/e2e/phone-top-bar.mjs",
 		"docs:check": "node scripts/docs-check.mjs",
+		"test:e2e:rail-width": "node tests/e2e/study-rail-width.mjs",
 		"data:all": "cd packages/data-pipeline && pnpm run setup",
 		"data:texts": "cd packages/data-pipeline && pnpm run setup:texts",
 		"data:theographic": "cd packages/data-pipeline && pnpm run setup:theographic",

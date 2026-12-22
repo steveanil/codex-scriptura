@@ -277,6 +277,12 @@ the column.
   the last active tab back.
 - **Resize**: drag the left edge, 320 to 520px, persisted as
   `studyRailWidth` in preferences.
+- **Bounded by its pane**: the rail never leaves its pane's text less than
+  20rem (`--rail-min-column`), so on screen it can be narrower than the
+  saved width, and a drag saves only what was shown. A pane too narrow
+  for that column beside the rail's 320px lays the rail over its text,
+  edge to edge with its close button in reach, and the covered text leaves
+  the tab order until the rail closes.
 - **Empty state**: the rail open with no tabs lists what it can show and
   how to get there: Who's here (a button, disabled when the chapter has no
   entities), commentary (a button), word lookup (double-click any word),

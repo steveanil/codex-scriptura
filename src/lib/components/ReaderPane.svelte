@@ -861,6 +861,15 @@
         overflow: hidden;
         /* The rail overlays this box on phones */
         position: relative;
+        /* The Study Rail sizes itself against this box, its pane */
+        container: reader-body / inline-size;
+    }
+
+    .reader-column {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        position: relative;
     }
 
     .reader-column {
