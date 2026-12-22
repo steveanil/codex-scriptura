@@ -42,42 +42,33 @@
     let sheetStop = $state<SheetStop>('peek');
     let dragStartY: number | null = null;
     let dragMoved = false;
+    // A mouse drag ends in a click on the grip, which holds the pointer, and that click is not a press of it
+    let dragClick = false;
 
     function onHandleDown(e: PointerEvent) {
         dragStartY = e.clientY;
         dragMoved = false;
+        dragClick = false;
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     }
     function onHandleMove(e: PointerEvent) {
         if (dragStartY !== null && Math.abs(e.clientY - dragStartY) > 4) dragMoved = true;
     }
     function onHandleUp(e: PointerEvent) {
-        if (dragStartY === null) return;
-        const delta = e.clientY - dragStartY;
-        sheetStop = dragMoved ? nextSheetStop(sheetStop, delta) : toggleSheetStop(sheetStop);
-        // A touch drag is followed by no click, so its press must not linger for a later one
-        if (dragMoved) pressed = null;
+        if (dragStartY !== null && dragMoved) {
+            sheetStop = nextSheetStop(sheetStop, e.clientY - dragStartY);
+            // A finger that moved far enough to drag gets no click; one that gets it was tapping
+            dragClick = e.pointerType !== 'touch';
+        }
         dragStartY = null;
     }
-    // A click counts where its press began. A sheet that changes height at
-    // once (no animation to the commentary's content height) can leave the
-    // scrim, or the sheet's own content, under a finger that tapped the grip,
-    // and the click that follows would land there: only a press that began
-    // on the scrim hides the rail, and a press on the grip clicks nothing else.
-    let scrim = $state<HTMLElement>();
-    let handle = $state<HTMLElement>();
-    let pressed: EventTarget | null = null;
-    function onClickCapture(e: MouseEvent) {
-        // A keyboard click (detail 0) has no press
-        const from = e.detail > 0 ? pressed : null;
-        pressed = null;
-        if (from instanceof Node && handle?.contains(from) && !(e.target instanceof Node && handle.contains(e.target))) {
-            e.preventDefault();
-            e.stopPropagation();
-        }
-        clickFrom = from;
+    // The one way to activate the grip: a tap, Enter, Space and a screen reader's click all arrive here
+    function onHandleClick(e: MouseEvent) {
+        // A keyboard click (detail 0) never ends a drag
+        const endsDrag = dragClick && e.detail > 0;
+        dragClick = false;
+        if (!endsDrag) sheetStop = toggleSheetStop(sheetStop);
     }
-    let clickFrom: EventTarget | null = null;
 
     const ICONS: Record<RailTabKind, string> = {
         entities: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" />',
@@ -127,10 +118,10 @@
     }
 </script>
 
-<svelte:window onkeydown={(e) => { if (menuOpen && e.key === 'Escape') menuOpen = false; }} onpointerdowncapture={(e) => { pressed = e.target; }} onclickcapture={onClickCapture} />
+<svelte:window onkeydown={(e) => { if (menuOpen && e.key === 'Escape') menuOpen = false; }} />
 
 <!-- Scrim behind the phone sheet; tapping it hides the rail (tabs stay) -->
-<div class="rail-scrim" bind:this={scrim} onclick={(e) => { if (e.detail === 0 || clickFrom === scrim) rail.hide(); }} role="presentation"></div>
+<div class="rail-scrim" onclick={() => rail.hide()} role="presentation"></div>
 
 <aside
     class="study-rail"
@@ -140,14 +131,15 @@
     aria-label="Study rail"
 >
     <button
-        bind:this={handle}
         class="sheet-handle"
-        aria-label={sheetStop === 'peek' ? 'Expand study rail' : 'Collapse study rail'}
+        aria-label="Study rail at full height"
+        aria-expanded={sheetStop === 'full'}
         title={sheetStop === 'peek' ? 'Drag up or tap to expand' : 'Drag down or tap to collapse'}
         onpointerdown={onHandleDown}
         onpointermove={onHandleMove}
         onpointerup={onHandleUp}
-        onpointercancel={() => { dragStartY = null; pressed = null; }}
+        onpointercancel={() => { dragStartY = null; }}
+        onclick={onHandleClick}
     ><span class="sheet-grip" aria-hidden="true"></span></button>
     <div
         class="rail-resize-handle"
@@ -611,6 +603,9 @@
             border-radius: var(--radius-pill);
             background: var(--color-border-control);
         }
+        /* The sheet clips at the grip's edges, so the ring goes round the bar in it */
+        .sheet-handle:focus-visible { box-shadow: none; }
+        .sheet-handle:focus-visible .sheet-grip { box-shadow: var(--focus-ring); }
         .rail-header {
             height: 45px;
         }
