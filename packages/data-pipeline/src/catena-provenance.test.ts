@@ -110,3 +110,14 @@ describe('references in the Catena gate and its records', () => {
         expect(() => verify([bad], '/nonexistent')).toThrow('John.1.1a');
     });
 });
+
+describe('a passage joined over a chapter end (issue #541)', () => {
+    it('takes a citation correction made on the block its excerpts were parsed in, which begins the last chapter', () => {
+        const joined: TracedEntry = { id: 'catena-matt-15-39-16-4', startRef: 'Matt.15.39', endRef: 'Matt.16.4', content: '> And he sent away the multitude. The Pharisees also came.\n\n**Chrysostom.** As the Lord sent the multitudes away.\n\n**Augustine.** (*Aug. de Cons. Ev. ii. 51.*) Mark says Dalmanutha.', source: { item: 'scan', leafStart: 180, leafEnd: 181 }, item: 'scan', excerptLeaves: [180, 181] };
+        const fix = { item: 'scan', chapter: 16, verseStart: 1, verseEnd: 4, occurrence: 1, excerpt: 2, citation: 'Aug. de Cons. Ev. ii. 51.', leaf: 181, note: 'Margin read on the page image, 2026-12-21.' };
+        const got = excerptProvenance([joined], { ...none, citationCorrections: [fix] }).get(joined.id)!;
+        expect(got[1]).toMatchObject({ leaf: 181, citation: 'checked', reviewed: '2026-12-21', reviewer: 'ai' });
+        // Named by the passage's own start, the correction names no block that was parsed
+        expect(excerptProvenance([joined], { ...none, citationCorrections: [{ ...fix, chapter: 15, verseStart: 39 }] }).get(joined.id)![1].citation).toBe('unverified');
+    });
+});

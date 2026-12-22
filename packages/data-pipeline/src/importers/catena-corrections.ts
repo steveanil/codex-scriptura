@@ -101,3 +101,48 @@ export function applyCorrections(blocks: CatenaBlock[], corrections: Correction[
     }
     return blocks;
 }
+
+/**
+ * A lemma the edition runs over a chapter end (issue #541). The parser
+ * closes a block at every chapter head, so such a lemma comes out as two
+ * blocks: the verses before the head, with no chain of their own, and the
+ * verses after it with the whole chain. A join, read from the page image,
+ * makes them one passage again: both lemmas as one, then the second
+ * block's chain as it is. Each block is named by its chapter and verses as
+ * parsed and corrected, and both begin on `leaf`. Joining after the parse
+ * leaves every block, and every span id a verified record is bound to, as
+ * it was.
+ */
+export type BlockRange = { chapter: number; verseStart: number; verseEnd: number };
+export type BlockJoin = { item: string; leaf: number; first: BlockRange; second: BlockRange; reviewer: string; reviewed: string; note: string };
+
+export const JOINS_FILE = path.resolve(import.meta.dirname, '..', '..', 'corrections', 'catena-aurea.joins.json');
+
+export function loadJoins(file: string = JOINS_FILE): BlockJoin[] {
+    if (!fs.existsSync(file)) return [];
+    return JSON.parse(fs.readFileSync(file, 'utf-8')) as BlockJoin[];
+}
+
+/** Apply every join for `item`; one that does not find exactly the two blocks it describes throws. `verseCounts` are the chapter lengths of the part's Gospel. */
+export function applyJoins(blocks: CatenaBlock[], joins: BlockJoin[], item: string, verseCounts: Record<number, number>): CatenaBlock[] {
+    let out = blocks;
+    for (const j of joins) {
+        if (j.item !== item) continue;
+        const where = `${item} ${j.first.chapter}:${j.first.verseStart}-${j.first.verseEnd} into ${j.second.chapter}:${j.second.verseStart}-${j.second.verseEnd} (leaf ${j.leaf})`;
+        const is = (b: CatenaBlock | undefined, r: BlockRange) => !!b && b.endChapter === undefined && b.chapter === r.chapter && b.verseStart === r.verseStart && b.verseEnd === r.verseEnd;
+        const at = out.flatMap((b, i) => (is(b, j.first) ? [i] : []));
+        if (at.length !== 1) throw new Error(`[catena] a join names a first block that was parsed ${at.length} times, not once: ${where}`);
+        const a = out[at[0]], b = out[at[0] + 1];
+        if (!a.lemma || allExcerpts(a).length || a.continuations.length) throw new Error(`[catena] a join takes a first block with a lemma and no chain of its own: ${where}`);
+        if (a.verseEnd !== verseCounts[a.chapter]) throw new Error(`[catena] a join takes a first block that ends the chapter (verse ${verseCounts[a.chapter]}): ${where}`);
+        if (!is(b, j.second)) throw new Error(`[catena] a join takes as its second block the next one in reading order, which is ${b ? `${b.chapter}:${b.verseStart}-${b.verseEnd}` : 'none'}: ${where}`);
+        if (b.chapter !== a.chapter + 1 || b.verseStart !== 1) throw new Error(`[catena] a join takes a second block that begins at verse 1 of the next chapter: ${where}`);
+        if (a.source.leafStart !== j.leaf || b.source.leafStart !== j.leaf) throw new Error(`[catena] a join takes two blocks that both begin on leaf ${j.leaf}, not ${a.source.leafStart} and ${b.source.leafStart}: ${where}`);
+        // A "Verse N" heading inside the passage would not say which chapter it means
+        if (allExcerpts(b).some((e) => e.verse !== undefined)) throw new Error(`[catena] a join takes a chain with no verse marker in it: ${where}`);
+        const source = { item: b.source.item, leafStart: a.source.leafStart, leafEnd: b.source.leafEnd, ...(a.source.pageStart !== undefined ? { pageStart: a.source.pageStart } : {}), ...(b.source.pageEnd !== undefined ? { pageEnd: b.source.pageEnd } : {}) };
+        const joined: CatenaBlock = { chapter: a.chapter, verseStart: a.verseStart, verseEnd: b.verseEnd, endChapter: b.chapter, lemma: `${a.lemma} ${b.lemma}`, excerpts: b.excerpts, continuations: b.continuations, source };
+        out = [...out.slice(0, at[0]), joined, ...out.slice(at[0] + 2)];
+    }
+    return out;
+}

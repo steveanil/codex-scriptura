@@ -95,7 +95,11 @@ export function excerptProvenance(entries: TracedEntry[], records: ProvenanceRec
         const range = `${e.item}|${e.startRef}|${e.endRef}`;
         const occurrence = (seenRange.get(range) ?? 0) + 1;
         seenRange.set(range, occurrence);
-        const { chapter, verse: verseStart } = verseRef(e.startRef), verseEnd = verseRef(e.endRef).verse;
+        const start = verseRef(e.startRef), end = verseRef(e.endRef);
+        // Corrections name the block an excerpt was parsed in; in a passage joined over a chapter end every
+        // excerpt is the second block's, which begins at verse 1 of the last chapter (BlockJoin)
+        const crosses = start.chapter !== end.chapter;
+        const chapter = crosses ? end.chapter : start.chapter, verseStart = crosses ? 1 : start.verse, verseEnd = end.verse;
         const keys = commentaryBlockKeys(e.content);
         const paragraphs = paragraphsOf(e.content);
         if (paragraphs.length !== keys.length) throw new Error(`[catena] ${e.id}: the content does not divide into the blocks its keys were made for`);
