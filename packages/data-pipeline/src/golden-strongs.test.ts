@@ -18,7 +18,7 @@ import { strongsIndexDatasetId, type DatasetManifest } from '@codex-scriptura/co
 import { dataDir, staticDataDir } from './core/paths.js';
 import { DATASETS } from './core/dataset-registry.js';
 import { GOLDEN_DATA_REQUIRED } from './core/golden.js';
-import { anchorShare, lemmaRecall, lemmaSets, shareBelow1000, type TaggedVerse } from './core/strongs-quality.js';
+import { anchorShare, lemmaRecall, lemmaSets, shareBelow1000, wrongLanguage, type Anchor, type TaggedVerse } from './core/strongs-quality.js';
 
 const processed = path.join(dataDir, 'processed');
 const translations = DATASETS.flatMap((d) => (d.translation ? [{ meta: d.translation, file: path.join(processed, d.file) }] : []));
@@ -63,10 +63,10 @@ const MIN_SHARE_BELOW_1000 = 0.05;
  * 98.9 (89), DBY 100.0 (86), ASV 0.0 (84), BSB 0.0 (87). Fewer than
  * MIN_ANCHOR_SPANS spans fails rather than passing on too little evidence.
  */
-const ANCHORS: Array<{ word: string; testament: 'OT' | 'NT'; expected: string[]; caseSensitive?: boolean }> = [
-    { word: 'God', testament: 'OT', expected: ['H430', 'H410', 'H433', 'H426', 'G2316'], caseSensitive: true },
-    { word: 'earth', testament: 'OT', expected: ['H776', 'H127', 'H772', 'H778', 'H6083', 'G1093', 'G3625'] },
-    { word: 'king', testament: 'NT', expected: ['H4428', 'H4430', 'H4427', 'G935', 'G936'] },
+const ANCHORS: Anchor[] = [
+    { word: 'God', testament: 'OT', expected: ['H430', 'H410', 'H433', 'H426'], caseSensitive: true },
+    { word: 'earth', testament: 'OT', expected: ['H776', 'H127', 'H772', 'H778', 'H6083'] },
+    { word: 'king', testament: 'NT', expected: ['G935', 'G936'] },
 ];
 const MIN_ANCHOR_SHARE = 0.8;
 const MIN_ANCHOR_SPANS = 50;
@@ -104,11 +104,16 @@ for (const { meta, file } of translations) {
                     .map((r) => `${r.testament}: ${r.below} of ${r.tokens} tokens below 1000`);
                 expect(low).toEqual([]);
             });
+
+            // Measured 2026-12-22: no exception in KJV, DBY or WEB
+            it('names only Hebrew numbers in the Old Testament and only Greek ones in the New', () => {
+                expect(wrongLanguage(verses).slice(0, 10)).toEqual([]);
+            });
         });
 
         if (meta.aligned) it('credits anchor words to their own originals', () => {
             const bad = ANCHORS
-                .map((a) => ({ ...a, ...anchorShare(verses, a.testament, a.word, new Set(a.expected), a.caseSensitive) }))
+                .map((a) => ({ ...a, ...anchorShare(verses, a) }))
                 .filter((r) => r.spans < MIN_ANCHOR_SPANS || r.share < MIN_ANCHOR_SHARE)
                 .map((r) => `"${r.word}" (${r.testament}): ${r.carrying} of ${r.spans} spans carry an expected number`);
             expect(bad).toEqual([]);

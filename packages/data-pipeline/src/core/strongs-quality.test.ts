@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { anchorShare, lemmaRecall, lemmaSets, shareBelow1000, type TaggedVerse } from './strongs-quality.js';
+import { anchorShare, lemmaRecall, lemmaSets, shareBelow1000, wrongLanguage, type Anchor, type TaggedVerse } from './strongs-quality.js';
 
 // Synthetic fixtures, not corpus data. `faulty` has the shape of the defect
 // in eBible's ASV and BSB tagging (issue #562): no number below 1000, and
@@ -13,6 +13,8 @@ const faulty: TaggedVerse[] = [
     { osisId: 'Matt.2.2', text: 'Where is he that is born King of the Jews?', lemmas: 'G4226 G5088 G2453', align: '[[0,5,"G4226"],[25,29,"G2453"]]' },
 ];
 const reference = lemmaSets(sound);
+const GOD: Anchor = { word: 'God', testament: 'OT', expected: ['H430', 'H410', 'H433', 'H426'], caseSensitive: true };
+const KING: Anchor = { word: 'king', testament: 'NT', expected: ['G935'] };
 
 describe("semantic checks of Strong's tagging reject the #562 defect shape", () => {
     it('a lost foundational lemma has no recall', () => {
@@ -29,11 +31,27 @@ describe("semantic checks of Strong's tagging reject the #562 defect shape", () 
     });
 
     it('"God" tagged as H8064 is not credited to God, and "God" is matched as a name only', () => {
-        const god = new Set(['H430', 'H410', 'H433', 'H426', 'G2316']);
-        expect(anchorShare(sound, 'OT', 'God', god, true)).toEqual({ spans: 1, carrying: 1, share: 1 });
-        expect(anchorShare(faulty, 'OT', 'God', god, true)).toEqual({ spans: 1, carrying: 0, share: 0 });
-        expect(anchorShare(faulty, 'OT', 'earth', new Set(['H776']))).toEqual({ spans: 1, carrying: 0, share: 0 });
-        expect(anchorShare(faulty, 'NT', 'king', new Set(['G935']))).toEqual({ spans: 1, carrying: 0, share: 0 });
-        expect(anchorShare(sound, 'NT', 'king', new Set(['G935'])).share).toBe(1);
+        expect(anchorShare(sound, GOD)).toEqual({ spans: 1, carrying: 1, share: 1 });
+        expect(anchorShare(faulty, GOD)).toEqual({ spans: 1, carrying: 0, share: 0 });
+        expect(anchorShare(faulty, { word: 'earth', testament: 'OT', expected: ['H776'] })).toEqual({ spans: 1, carrying: 0, share: 0 });
+        expect(anchorShare(faulty, KING)).toEqual({ spans: 1, carrying: 0, share: 0 });
+        expect(anchorShare(sound, KING).share).toBe(1);
+    });
+
+    it('a Greek number on "God" in Genesis does not count as the right original, and is reported as the wrong language', () => {
+        const greek: TaggedVerse[] = [{ ...sound[0], lemmas: 'H7225 G2316', align: '[[0,16,"H7225"],[17,20,"G2316"]]' }];
+        expect(anchorShare(greek, GOD)).toEqual({ spans: 1, carrying: 0, share: 0 });
+        expect(wrongLanguage(greek)).toEqual(['Gen.1.1']);
+        // @ts-expect-error a Greek number cannot be listed for the Old Testament
+        const wrongAnchor: Anchor = { word: 'God', testament: 'OT', expected: ['H430', 'G2316'] };
+        // @ts-expect-error nor a Hebrew one for the New
+        const wrongAnchorToo: Anchor = { word: 'king', testament: 'NT', expected: ['H4428', 'G935'] };
+        expect([wrongAnchor, wrongAnchorToo]).toHaveLength(2);
+    });
+
+    it('a number from the other testament\'s language is found in the verse numbers or in the alignment alone', () => {
+        expect(wrongLanguage(sound)).toEqual([]);
+        expect(wrongLanguage([{ ...sound[1], lemmas: 'G4226 H4428' }])).toEqual(['Matt.2.2']);
+        expect(wrongLanguage([{ ...sound[1], align: '[[25,29,"G935 H4428"]]' }])).toEqual(['Matt.2.2']);
     });
 });

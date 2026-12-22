@@ -11,6 +11,16 @@ import { findBook } from '@codex-scriptura/core';
 
 export type TaggedVerse = { osisId: string; text: string; lemmas?: string; align?: string };
 
+/**
+ * An English word and the lexicon's numbers for it in one testament. The Old
+ * Testament's originals are Hebrew and Aramaic (H) and the New's are Greek
+ * (G), so a number from the other lexicon cannot be listed as a right answer.
+ */
+export type Anchor = { word: string; caseSensitive?: boolean } & (
+    | { testament: 'OT'; expected: readonly `H${number}`[] }
+    | { testament: 'NT'; expected: readonly `G${number}`[] }
+);
+
 const testamentOf = (osisId: string) => findBook(osisId.slice(0, osisId.indexOf('.')))?.testament;
 
 const tokens = (lemmas: string | undefined) => (lemmas ?? '').split(' ').filter(Boolean);
@@ -55,7 +65,8 @@ export function shareBelow1000(verses: TaggedVerse[], testament: 'OT' | 'NT'): {
  * different word), how many carry one of `expected`, the lexicon's numbers
  * for that word. Catches an English word credited to the wrong original.
  */
-export function anchorShare(verses: TaggedVerse[], testament: 'OT' | 'NT', word: string, expected: ReadonlySet<string>, caseSensitive = false): { spans: number; carrying: number; share: number } {
+export function anchorShare(verses: TaggedVerse[], { testament, word, expected, caseSensitive = false }: Anchor): { spans: number; carrying: number; share: number } {
+    const right: ReadonlySet<string> = new Set(expected);
     const re = new RegExp(`\\b${word}\\b`, caseSensitive ? '' : 'i');
     let spans = 0;
     let carrying = 0;
@@ -64,10 +75,22 @@ export function anchorShare(verses: TaggedVerse[], testament: 'OT' | 'NT', word:
         for (const [start, end, ids] of JSON.parse(v.align) as [number, number, string][]) {
             if (!re.test(v.text.slice(start, end))) continue;
             spans++;
-            if (ids.split(' ').some((id) => expected.has(id))) carrying++;
+            if (ids.split(' ').some((id) => right.has(id))) carrying++;
         }
     }
     return { spans, carrying, share: spans === 0 ? 0 : carrying / spans };
+}
+
+/** Verses whose numbers or alignment name the other testament's language: a Greek number in the Old Testament or a Hebrew one in the New. */
+export function wrongLanguage(verses: TaggedVerse[]): string[] {
+    return verses
+        .filter((v) => {
+            const foreign = { OT: 'G', NT: 'H', AP: undefined }[testamentOf(v.osisId) ?? 'AP'];
+            if (!foreign) return false;
+            const aligned = v.align ? (JSON.parse(v.align) as [number, number, string][]).flatMap(([, , ids]) => tokens(ids)) : [];
+            return [...tokens(v.lemmas), ...aligned].some((id) => id.startsWith(foreign));
+        })
+        .map((v) => v.osisId);
 }
 
 /** Verse lemmas by reference, for `lemmaRecall`. */
