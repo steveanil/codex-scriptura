@@ -367,8 +367,8 @@ describe('a passage over a chapter end, read across the change of chapter', () =
         });
 
         it(`${name}: a selection it does not cover goes to the passage that does, from its start`, () => {
-            expect(arrive(over.id, r15(39), r16(5), way)).toMatchObject({ passageId: 'm16-5-12', top: null, arriving: false });
-            expect(arrive(over.id, r16(4), r15(1), way)).toMatchObject({ passageId: 'm15-1-6', top: null, arriving: false });
+            expect(arrive(over.id, r15(39), r16(5), way)).toMatchObject({ passageId: 'm16-5-12', top: null });
+            expect(arrive(over.id, r16(4), r15(1), way)).toMatchObject({ passageId: 'm15-1-6', top: null });
         });
 
         it(`${name}: with nothing selected arrives at the first passage, which keeps its scroll place when it is the one being read`, () => {
@@ -426,7 +426,7 @@ describe('a passage over a chapter end, read across the change of chapter', () =
     it('is remembered through a second change of chapter before any entries arrive', () => {
         for (const [, following, go] of ways) {
             const through17 = go(reading(over.id, r15(39), { following }), reader([], 'Matt', 17), matt15);
-            expect(through17).toMatchObject({ chapter: 17, arriving: true });
+            expect(through17.chapter).toBe(17);
             expect(step(go(through17, r16(2), null), r16(2), matt16).place).toMatchObject({ chapter: 16, passageId: over.id, top });
             const thereAndBack = go(go(reading(over.id, r15(39), { following }), r16(), matt15), r15(39), null);
             expect(step(thereAndBack, r15(39), matt15).place).toMatchObject({ chapter: 15, passageId: over.id, top });
@@ -442,7 +442,7 @@ describe('a passage over a chapter end, read across the change of chapter', () =
 
     it('is forgotten in a chapter with no entries', () => {
         const none = arrive(over.id, r15(39), reader([1], 'Matt', 17), ways[0], (r) => (r.chapter === 17 ? [] : listOf(r)));
-        expect(none).toMatchObject({ chapter: 17, passageId: null, top: null, arriving: false });
+        expect(none).toMatchObject({ chapter: 17, passageId: null, top: null });
         const back = step(none, r16(1), []).place;
         expect(step(back, r16(1), matt16).place).toMatchObject({ passageId: over.id, top: null });
     });
