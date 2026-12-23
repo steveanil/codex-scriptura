@@ -13,9 +13,9 @@
  * reproduce the dataset from the scan plus this file alone.
  */
 
-import fs from 'node:fs';
 import path from 'node:path';
 import { allExcerpts, type CatenaBlock, type CatenaParseReport, type LineCorrection } from './catena-aurea.js';
+import { loadRecords, notAWord, pageProblems, pageReadingProblems, recordProblems, type Fields } from './catena-records.js';
 
 export type { LineCorrection };
 
@@ -43,20 +43,39 @@ export type Correction = {
     leaf: number;
     /** What was wrong, in a few words. */
     note?: string;
+    /** Who read the page, where a person did; a correction without it is taken as an AI model's reading. */
+    reviewer?: 'ai' | 'human';
 };
 
 export const CORRECTIONS_FILE = path.resolve(import.meta.dirname, '..', '..', 'corrections', 'catena-aurea.json');
 /** Line corrections applied before parsing (see LineCorrection); the excerpt-keyed file above is for text the parser already placed. */
 export const LINE_CORRECTIONS_FILE = path.resolve(import.meta.dirname, '..', '..', 'corrections', 'catena-aurea.ocr.json');
 
+const LINE_CORRECTION_FIELDS: Fields<LineCorrection> = { item: true, leaf: true, y: true, restores: true, find: true, replace: true, removes: true, note: true };
+const CORRECTION_FIELDS: Fields<Correction> = { item: true, chapter: true, verseStart: true, verseEnd: true, occurrence: true, excerpt: true, find: true, replace: true, setRange: true, citation: true, citationWas: true, leaf: true, note: true, reviewer: true };
+
+/** Recorded fields of each line correction that are missing or of the wrong type, one line per record; that it applies exactly once is checked on the page. */
+export function lineCorrectionProblems(corrections: LineCorrection[], items?: string[]): string[] {
+    return recordProblems(corrections, 'line correction', LINE_CORRECTION_FIELDS, (c) => `${c.item} leaf ${c.leaf}, "${c.find}"`, (c) => [
+        ...pageProblems(c, items),
+        ...(['y', 'restores'] as const).filter((k) => c[k] !== undefined && !Number.isInteger(c[k])).map((k) => `${k} ${JSON.stringify(c[k])} is not a line's y`),
+    ]);
+}
+
+/** Recorded fields of each excerpt correction that are missing or of the wrong type, one line per record; that it finds its block and text is checked when it is applied. */
+export function correctionProblems(corrections: Correction[], items?: string[]): string[] {
+    return recordProblems(corrections, 'correction', CORRECTION_FIELDS, (c) => `${c.item} ${c.chapter}:${c.verseStart}-${c.verseEnd} excerpt ${c.excerpt}`, (c) => [
+        ...pageProblems(c, items),
+        ...(c.reviewer === undefined ? [] : notAWord('reviewer', c.reviewer, ['ai', 'human'])),
+    ]);
+}
+
 export function loadLineCorrections(file: string = LINE_CORRECTIONS_FILE): LineCorrection[] {
-    if (!fs.existsSync(file)) return [];
-    return JSON.parse(fs.readFileSync(file, 'utf-8')) as LineCorrection[];
+    return loadRecords(file, lineCorrectionProblems);
 }
 
 export function loadCorrections(file: string = CORRECTIONS_FILE): Correction[] {
-    if (!fs.existsSync(file)) return [];
-    return JSON.parse(fs.readFileSync(file, 'utf-8')) as Correction[];
+    return loadRecords(file, correctionProblems);
 }
 
 /** Apply every correction for `item`; a correction whose target or text is not found throws, because a silent no-op would hide drift. */
@@ -119,9 +138,16 @@ export type BlockJoin = { item: string; leaf: number; first: BlockRange; second:
 
 export const JOINS_FILE = path.resolve(import.meta.dirname, '..', '..', 'corrections', 'catena-aurea.joins.json');
 
+export const BLOCK_RANGE_FIELDS: Fields<BlockRange> = { chapter: true, verseStart: true, verseEnd: true };
+const JOIN_FIELDS: Fields<BlockJoin> = { item: true, leaf: true, first: BLOCK_RANGE_FIELDS, second: BLOCK_RANGE_FIELDS, reviewer: true, reviewed: true, note: true };
+
+/** Recorded fields of each join that are missing or of the wrong type, one line per record. */
+export function joinRecordProblems(joins: BlockJoin[], items?: string[]): string[] {
+    return recordProblems(joins, 'join', JOIN_FIELDS, (j) => `${j.item} ${j.first?.chapter}:${j.first?.verseStart}`, (j) => pageReadingProblems(j, { reviewer: j.reviewer, note: j.note }, items));
+}
+
 export function loadJoins(file: string = JOINS_FILE): BlockJoin[] {
-    if (!fs.existsSync(file)) return [];
-    return JSON.parse(fs.readFileSync(file, 'utf-8')) as BlockJoin[];
+    return loadRecords(file, joinRecordProblems);
 }
 
 /**
@@ -167,9 +193,11 @@ export type NavigationRange = { item: string; leaf: number; block: BlockRange; l
 
 export const NAVIGATION_FILE = path.resolve(import.meta.dirname, '..', '..', 'corrections', 'catena-aurea.navigation.json');
 
+export const NAVIGATION_FIELDS: Fields<NavigationRange> = { item: true, leaf: true, block: BLOCK_RANGE_FIELDS, lemma: true, covers: { verseStart: true, verseEnd: true }, reviewer: true, reviewed: true, note: true };
+
+/** Checked by the import against the chapters each scan part owns (navigationRangeProblems). */
 export function loadNavigationRanges(file: string = NAVIGATION_FILE): NavigationRange[] {
-    if (!fs.existsSync(file)) return [];
-    return JSON.parse(fs.readFileSync(file, 'utf-8')) as NavigationRange[];
+    return loadRecords(file, () => []);
 }
 
 /** Apply every navigation range for `item`, after joins. `verseCounts` are the chapter lengths of the part's Gospel. */

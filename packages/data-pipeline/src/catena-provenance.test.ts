@@ -109,19 +109,6 @@ describe('question records', () => {
     });
 });
 
-describe('page review records', () => {
-    it('are refused for an unknown scan or scope, a leaf or date of the wrong type, or no reviewer', async () => {
-        const { pageReviewProblems } = await import('./catena-provenance.js');
-        const good = review(14, 'margin citations');
-        expect(pageReviewProblems([good, review(15, 'whole page'), review(16, 'strips')], ['scan'])).toEqual([]);
-        expect(pageReviewProblems([good, { ...good, item: 'scna' }, { ...good, scope: 'margin citation' as 'margin citations' }, { ...good, leaf: '14' as unknown as number, reviewed: '14 Nov 2026', reviewer: ' ' }], ['scan'])).toEqual([
-            'page review 2 (scna leaf 14): item "scna" is not a scan part',
-            'page review 3 (scan leaf 14): scope "margin citation" is not one of whole page, strips, margin citations',
-            'page review 4 (scan leaf 14): leaf "14" is not a leaf number; no reviewer; reviewed is not a YYYY-MM-DD date',
-        ]);
-    });
-});
-
 describe('references in the Catena gate and its records', () => {
     const bad = { ...entry, startRef: 'John.1.1a' };
 

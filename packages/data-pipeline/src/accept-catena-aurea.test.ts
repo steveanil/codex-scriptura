@@ -15,7 +15,7 @@ describe('Catena acceptance gate (issue #85)', () => {
     const text = { id: 'catena-matt-3-5-6#3', kind: 'text', detail: 'Jerome vs Jerome: similarity 0.9; extra [a] missing [b]' };
     const author = { id: 'catena-matt-3-5-6#3', kind: 'author', detail: 'ours Jerome | oracle Aug.' };
     const other = { id: 'catena-john-1-1#2', kind: 'text', detail: 'x' };
-    const reviewed = [{ id: text.id, kind: 'text', findingFingerprint: findingFingerprint(text), note: 'oracle carries an editorial note the page lacks', reviewed: '2026-09-28' }];
+    const reviewed = [{ id: text.id, kind: 'text', findingFingerprint: findingFingerprint(text), item: 'scan', leaf: 60, note: 'oracle carries an editorial note the page lacks', reviewed: '2026-09-28' }];
 
     it('lets only the reviewed finding through, bound to its kind, id and disagreement', () => {
         expect(unresolved([text, author, other], reviewed)).toEqual([author, other]);
@@ -64,7 +64,7 @@ describe('sequential tiers', () => {
 
 describe('suspected omissions', () => {
     const f = { id: 'catena-mark-2-1-12#4', kind: 'text', detail: 'd', compared: 'Bede: a b\nBede: a w x y z b', omissions: ['w x y z'] };
-    const record = { id: f.id, kind: 'text', findingFingerprint: findingFingerprint(f), note: 'the page does not print it', reviewed: '2026-11-15' };
+    const record = { id: f.id, kind: 'text', findingFingerprint: findingFingerprint(f), item: 'scan', leaf: 30, note: 'the page does not print it', reviewed: '2026-11-15' };
 
     it('are cleared only by a review of that finding naming every omitted run', async () => {
         const { openOmissions } = await import('./accept-catena-aurea.js');

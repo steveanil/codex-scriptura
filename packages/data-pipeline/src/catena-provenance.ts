@@ -10,64 +10,49 @@
  * An excerpt with a citation and none of these is the OCR's reading, unverified.
  */
 
+import path from 'node:path';
 import { commentaryBlockKeys, type CommentaryExcerptMeta, type RawCommentaryEntry } from '@codex-scriptura/core';
 import type { PageReview } from './catena-review-queue.js';
 import { verseRef } from './core/verse-ref.js';
+import { loadRecords, notAWord, pageProblems, recordProblems, unsaid, type Fields } from './importers/catena-records.js';
 
 export type CitationCorrectionRecord = { item: string; chapter: number; verseStart: number; verseEnd: number; occurrence?: number; excerpt: number; citation?: string; leaf?: number; note?: string; reviewer?: 'ai' | 'human' };
 /** `excerpt` is text found once in the excerpt the question is about; `concerns` says what of it is in doubt. */
-export type QuestionRecord = { kind: string; status: string; issue?: number; item: string; leaf: number; entry: string; question: string; excerpt?: string; concerns?: 'citation' | 'attribution' | 'text'; /** The gate finding the question stands for, when it defers one. */ finding?: string };
+export type QuestionRecord = { kind: string; status: string; issue?: number; item: string; leaf: number; entry: string; question: string; excerpt?: string; concerns?: 'citation' | 'attribution' | 'text'; /** The gate finding the question stands for, when it defers one. */ finding?: string } & QuestionNotes;
+/** What a question says for whoever settles it; the pipeline reads none of these. */
+type QuestionNotes = { recorded?: string; corpus?: string; evidence?: string[]; notChecked?: string; note?: string };
 export type ProvenanceRecords = { reviews: PageReview[]; citationCorrections: CitationCorrectionRecord[]; questions: QuestionRecord[] };
 export type TracedEntry = RawCommentaryEntry & { item: string; excerptLeaves: number[] };
-
-/**
- * What is missing or of the wrong type in what a record says of its own
- * page reading: the scan and leaf read, the date, and each text in `said`
- * by its field name.
- */
-export function pageReadingProblems(r: { item?: unknown; leaf?: unknown; reviewed?: unknown }, items: string[], said: Record<string, unknown>): string[] {
-    const wrong: string[] = [];
-    if (!items.includes(r.item as string)) wrong.push(`item ${JSON.stringify(r.item)} is not a scan part`);
-    if (!Number.isInteger(r.leaf) || (r.leaf as number) < 0) wrong.push(`leaf ${JSON.stringify(r.leaf)} is not a leaf number`);
-    for (const [field, text] of Object.entries(said)) if (typeof text !== 'string' || !text.trim()) wrong.push(`no ${field}`);
-    if (typeof r.reviewed !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(r.reviewed)) wrong.push('reviewed is not a YYYY-MM-DD date');
-    return wrong;
-}
-
-const REVIEW_SCOPES: string[] = ['whole page', 'strips', 'margin citations'] satisfies PageReview['scope'][];
-
-/** Recorded fields of each page review that are missing or of the wrong type, one line per record: a review of an unknown scope would count for nothing, and its date is shipped to the reader. */
-export function pageReviewProblems(reviews: PageReview[], items: string[]): string[] {
-    return reviews.flatMap((r, at) => {
-        const wrong = pageReadingProblems(r, items, { reviewer: r.reviewer });
-        if (!REVIEW_SCOPES.includes(r.scope)) wrong.push(`scope ${JSON.stringify(r.scope)} is not one of ${REVIEW_SCOPES.join(', ')}`);
-        return wrong.length ? [`page review ${at + 1} (${String(r.item)} leaf ${String(r.leaf)}): ${wrong.join('; ')}`] : [];
-    });
-}
 
 /** Only an open question marks its excerpt; the other two words say it is settled. */
 const QUESTION_STATUSES = ['open', 'answered', 'resolved'];
 const QUESTION_CONCERNS = ['citation', 'attribution', 'text'];
+const QUESTION_FIELDS: Fields<QuestionRecord> = { kind: true, status: true, issue: true, item: true, leaf: true, entry: true, question: true, excerpt: true, concerns: true, finding: true, recorded: true, corpus: true, evidence: true, notChecked: true, note: true };
 
 /**
  * Recorded fields of each question that are missing or of the wrong type,
- * one line per record. `issue` is shipped to the reader as it stands, and
- * a status that is not one of the known words is refused: read as closed,
- * a mistyped "open" would show the reader the unresolved citation as checked.
+ * one line per record. `question` and `issue` are shipped to the reader as
+ * they stand. An open question marks its excerpt only when the status is
+ * the known word and the excerpt is quoted; read as closed, or as a
+ * question about the page, it would show the reader the unresolved
+ * citation as checked. So a status that is not a known word is refused,
+ * and so is a question that says what of an excerpt is in doubt and quotes none.
  */
-export function questionRecordProblems(questions: QuestionRecord[], items: string[]): string[] {
-    const problems: string[] = [];
-    questions.forEach((q, at) => {
-        const wrong: string[] = [];
-        if (!QUESTION_STATUSES.includes(q.status)) wrong.push(`status ${JSON.stringify(q.status)} is not one of ${QUESTION_STATUSES.join(', ')}`);
-        if (q.concerns !== undefined && !QUESTION_CONCERNS.includes(q.concerns)) wrong.push(`concerns ${JSON.stringify(q.concerns)} is not one of ${QUESTION_CONCERNS.join(', ')}`);
-        if (typeof q.entry !== 'string' || !q.entry) wrong.push('no entry');
-        if (!items.includes(q.item)) wrong.push(`item ${JSON.stringify(q.item)} is not a scan part`);
-        if (!Number.isInteger(q.leaf) || q.leaf < 0) wrong.push(`leaf ${JSON.stringify(q.leaf)} is not a leaf number`);
-        if (q.issue !== undefined && (!Number.isInteger(q.issue) || q.issue < 1)) wrong.push(`issue ${JSON.stringify(q.issue)} is not an issue number`);
-        if (wrong.length) problems.push(`question ${at + 1} (${String(q.entry)}, leaf ${String(q.leaf)}): ${wrong.join('; ')}`);
-    });
-    return problems;
+export function questionRecordProblems(questions: QuestionRecord[], items?: string[]): string[] {
+    return recordProblems(questions, 'question', QUESTION_FIELDS, (q) => `${q.entry}, leaf ${q.leaf}`, (q) => [
+        ...notAWord('status', q.status, QUESTION_STATUSES),
+        ...(q.concerns === undefined ? [] : notAWord('concerns', q.concerns, QUESTION_CONCERNS)),
+        ...((q.concerns === undefined && q.excerpt === undefined) || q.excerpt?.trim() ? [] : ['quotes no excerpt, so the reader would mark none']),
+        ...unsaid({ question: q.question, entry: q.entry }),
+        ...pageProblems(q, items),
+        ...(q.issue === undefined || (Number.isInteger(q.issue) && q.issue > 0) ? [] : [`issue ${JSON.stringify(q.issue)} is not an issue number`]),
+    ]);
+}
+
+export const QUESTIONS_FILE = path.resolve(import.meta.dirname, '..', 'corrections', 'catena-aurea.questions.json');
+
+export function loadQuestions(file: string = QUESTIONS_FILE): QuestionRecord[] {
+    return loadRecords(file, questionRecordProblems);
 }
 
 const unescape = (s: string) => s.replace(/\\(.)/g, '$1');

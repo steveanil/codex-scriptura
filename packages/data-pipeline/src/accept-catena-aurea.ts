@@ -36,7 +36,8 @@ import { catenaOcrProblems, loadCatenaOcrManifest } from './core/catena-ocr-arch
 import { catenaOracleProblems } from './core/catena-oracle-files.js';
 import { sha256String } from './core/checksums.js';
 import { verseRef } from './core/verse-ref.js';
-import { excerptSpan, findingQuestionProblem, pageReadingProblems, type QuestionRecord } from './catena-provenance.js';
+import { excerptSpan, findingQuestionProblem, type QuestionRecord } from './catena-provenance.js';
+import { loadRecords, pageProblems, pageReadingProblems, recordProblems, unsaid, type Fields } from './importers/catena-records.js';
 import type { RawCommentaryEntry } from '@codex-scriptura/core';
 
 export type ReviewedDiscrepancy = {
@@ -46,8 +47,8 @@ export type ReviewedDiscrepancy = {
     /** findingFingerprint() of the finding as reviewed: the review covers that disagreement and no other. */
     findingFingerprint: string;
     /** The scan leaf whose image was read to decide it. */
-    item?: string;
-    leaf?: number;
+    item: string;
+    leaf: number;
     /** Why the scan text stands, in a few words. */
     note: string;
     /**
@@ -56,6 +57,8 @@ export type ReviewedDiscrepancy = {
      * finding lists them. A review that does not name them clears none.
      */
     omissions?: string[];
+    /** The date those runs were read, where that was after the review. */
+    omissionsReviewed?: string;
     /** Who read the page, when the record says. */
     reviewer?: string;
     /** YYYY-MM-DD. */
@@ -71,12 +74,23 @@ export type VersificationNote = { gospel: string; chapter: number; verses: numbe
 
 export const VERSIFICATION_FILE = path.resolve(import.meta.dirname, '..', 'corrections', 'catena-aurea.versification.json');
 
-export function loadVersificationNotes(file: string = VERSIFICATION_FILE): VersificationNote[] {
-    if (!fs.existsSync(file)) return [];
-    return JSON.parse(fs.readFileSync(file, 'utf-8')) as VersificationNote[];
+const GOSPEL_CHAPTERS: Record<string, number> = { Matt: 28, Mark: 16, Luke: 24, John: 21 };
+
+const VERSIFICATION_FIELDS: Fields<VersificationNote> = { gospel: true, chapter: true, verses: true, item: true, leaf: true, note: true };
+
+/** Recorded fields of each versification note that are missing or of the wrong type, one line per record. */
+export function versificationNoteProblems(notes: VersificationNote[], items?: string[]): string[] {
+    return recordProblems(notes, 'versification note', VERSIFICATION_FIELDS, (n) => `${n.gospel} ${n.chapter}`, (n) => [
+        ...(Number.isInteger(n.chapter) && n.chapter >= 1 && n.chapter <= (GOSPEL_CHAPTERS[n.gospel] ?? 0) ? [] : [`${JSON.stringify(n.gospel)} ${JSON.stringify(n.chapter)} is not a chapter of a Gospel`]),
+        ...(Array.isArray(n.verses) && n.verses.length && n.verses.every((v) => Number.isInteger(v) && v > 0) ? [] : ['verses is not a list of verse numbers']),
+        ...pageProblems(n, items),
+        ...unsaid({ note: n.note }),
+    ]);
 }
 
-const GOSPEL_CHAPTERS: Record<string, number> = { Matt: 28, Mark: 16, Luke: 24, John: 21 };
+export function loadVersificationNotes(file: string = VERSIFICATION_FILE): VersificationNote[] {
+    return loadRecords(file, versificationNoteProblems);
+}
 
 /**
  * Completeness proven from the scans themselves, not from the transcription:
@@ -135,20 +149,15 @@ export function unjoinedChapterHeads(report: Record<string, Pick<CatenaParseRepo
 
 export const DISCREPANCIES_FILE = path.resolve(import.meta.dirname, '..', 'corrections', 'catena-aurea.discrepancies.json');
 
+const DISCREPANCY_FIELDS: Fields<ReviewedDiscrepancy> = { id: true, kind: true, findingFingerprint: true, item: true, leaf: true, note: true, omissions: true, omissionsReviewed: true, reviewer: true, reviewed: true };
+
 /** Recorded fields of each reviewed discrepancy that are missing or of the wrong type, one line per record: a review that lifts a finding says which page was read, when and what it shows. */
-export function discrepancyRecordProblems(reviewed: ReviewedDiscrepancy[], items: string[] = CATENA_SCANS.map((s) => s.item)): string[] {
-    return reviewed.flatMap((d, at) => {
-        const wrong = pageReadingProblems(d, items, { note: d.note });
-        return wrong.length ? [`reviewed discrepancy ${at + 1} (${String(d.kind)} ${String(d.id)}): ${wrong.join('; ')}`] : [];
-    });
+export function discrepancyRecordProblems(reviewed: ReviewedDiscrepancy[], items?: string[]): string[] {
+    return recordProblems(reviewed, 'reviewed discrepancy', DISCREPANCY_FIELDS, (d) => `${d.kind} ${d.id}`, (d) => pageReadingProblems(d, { note: d.note }, items));
 }
 
 export function loadDiscrepancies(file: string = DISCREPANCIES_FILE): ReviewedDiscrepancy[] {
-    if (!fs.existsSync(file)) return [];
-    const reviewed = JSON.parse(fs.readFileSync(file, 'utf-8')) as ReviewedDiscrepancy[];
-    const problems = discrepancyRecordProblems(reviewed);
-    if (problems.length) throw new Error(`[accept:catena] ${file}:\n  ${problems.join('\n  ')}`);
-    return reviewed;
+    return loadRecords(file, discrepancyRecordProblems);
 }
 
 /** Findings the review has not resolved: everything the allowlist does not name by id, kind and fingerprint. */
@@ -183,10 +192,11 @@ export type GateException = { finding: string; findingFingerprint: string; item:
 
 export const EXCEPTIONS_FILE = path.resolve(import.meta.dirname, '..', 'corrections', 'catena-aurea.gate-exceptions.json');
 
+const EXCEPTION_FIELDS: Fields<GateException> = { finding: true, findingFingerprint: true, item: true, leaf: true, reason: true, approvedBy: true, approved: true };
+
 /** Recorded fields of each exception that are missing or of the wrong type, one line per record. */
 export function gateExceptionProblems(exceptions: GateException[], items: string[] = CATENA_SCANS.map((s) => s.item)): string[] {
-    const problems: string[] = [];
-    exceptions.forEach((x, at) => {
+    return recordProblems(exceptions, 'gate exception', EXCEPTION_FIELDS, (x) => String(x.finding), (x) => {
         const wrong: string[] = [];
         if (typeof x.finding !== 'string' || !/^[^#]+#\d+$/.test(x.finding)) wrong.push('finding is not an entry id and excerpt number');
         if (typeof x.findingFingerprint !== 'string' || !/^[0-9a-f]{16}$/.test(x.findingFingerprint)) wrong.push('findingFingerprint is not 16 hex digits');
@@ -195,16 +205,12 @@ export function gateExceptionProblems(exceptions: GateException[], items: string
         if (typeof x.reason !== 'string' || !x.reason.trim()) wrong.push('no reason');
         if (typeof x.approvedBy !== 'string' || !x.approvedBy.trim()) wrong.push('no approvedBy');
         if (typeof x.approved !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(x.approved)) wrong.push('approved is not a YYYY-MM-DD date');
-        if (wrong.length) problems.push(`gate exception ${at + 1} (${String(x.finding)}): ${wrong.join('; ')}`);
+        return wrong;
     });
-    return problems;
 }
 
 export function loadGateExceptions(file: string = EXCEPTIONS_FILE): GateException[] {
-    const exceptions = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf-8')) as GateException[]) : [];
-    const problems = gateExceptionProblems(exceptions);
-    if (problems.length) throw new Error(`[accept:catena] ${file}:\n  ${problems.join('\n  ')}`);
-    return exceptions;
+    return loadRecords(file, gateExceptionProblems);
 }
 
 /** Benchmark pages kept untouched to measure the pipeline: no correction or review may be written from them. */
@@ -301,7 +307,9 @@ if (process.argv[1] && process.argv[1].endsWith('accept-catena-aurea.ts')) {
         console.error(`[accept:catena] Corpus not accepted: ${why}`);
         process.exit(1);
     };
-    // Source integrity first: a corpus built from documents nobody else can retrieve is not reproducible
+    // The records first, before the minutes the builds take; the import checks its own before it reads a page
+    const notes = loadVersificationNotes(), reviewed = loadDiscrepancies(), exceptions = loadGateExceptions(), questions = loadProvenanceRecords().questions;
+    // Source integrity next: a corpus built from documents nobody else can retrieve is not reproducible
     const manifest = loadCatenaOcrManifest();
     const sourceProblems = catenaOcrProblems(manifest, path.join(dataDir, 'texts', 'catena', 'ocr'));
     if (sourceProblems.length) {
@@ -313,7 +321,7 @@ if (process.argv[1] && process.argv[1].endsWith('accept-catena-aurea.ts')) {
     const again = importCatena({ log: () => {} }).entries;
     const corpus = JSON.stringify(entries);
     if (JSON.stringify(again) !== corpus) fail('two builds from the same inputs differ.');
-    const incomplete = completenessProblems(entries, loadVersificationNotes());
+    const incomplete = completenessProblems(entries, notes);
     if (incomplete.length) {
         for (const p of incomplete) console.log(`  ${p}`);
         fail('the scans do not account for every Gospel chapter and verse.');
@@ -330,7 +338,6 @@ if (process.argv[1] && process.argv[1].endsWith('accept-catena-aurea.ts')) {
         fail('the comparison transcription is not the pinned one the reviews were made against; run fetch:catena-oracle.');
     }
     const { findings, summary } = verify(entries, oracleDir, review);
-    const reviewed = loadDiscrepancies();
     const stale = staleDiscrepancies(findings, reviewed);
     if (stale.length) {
         for (const d of stale) console.log(`  ${d.kind.padEnd(16)} ${d.id} (reviewed ${d.reviewed})`);
@@ -338,8 +345,6 @@ if (process.argv[1] && process.argv[1].endsWith('accept-catena-aurea.ts')) {
     }
     const open = unresolved(findings, reviewed);
     const unread = openOmissions(findings, reviewed);
-    const exceptions = loadGateExceptions();
-    const questions = loadProvenanceRecords().questions;
     const lapsed = staleFindingQuestions(questions, unread);
     if (lapsed.length) {
         for (const q of lapsed) console.log(`  ${q.finding}: the question on leaf ${q.leaf} of ${q.entry}`);

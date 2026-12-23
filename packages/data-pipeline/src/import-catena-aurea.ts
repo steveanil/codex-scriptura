@@ -25,10 +25,11 @@ import { formsProblems, loadReaderForms, loadVerifiedTransforms, readerLog, type
 import { parseRapidOcrPages, rapidOcrProblem, vocabularyOf, settleVocabulary, type Lexicon, type RapidOcrDocument, type Vocabulary } from './importers/rapidocr-json.js';
 import { SOURCE_CHECKSUMS } from './core/source-checksums.js';
 import { parseCatenaPages, blockToEntry, allExcerpts, emptyReport, type CatenaBlock, type Gospel, type CatenaParseReport, type ScanEnd } from './importers/catena-aurea.js';
-import { applyCorrections, applyJoins, applyNavigationRanges, loadCorrections, loadJoins, loadLineCorrections, loadNavigationRanges, type BlockJoin, type Correction, type LineCorrection, type NavigationRange } from './importers/catena-corrections.js';
+import { applyCorrections, applyJoins, applyNavigationRanges, loadCorrections, loadJoins, loadLineCorrections, loadNavigationRanges, CORRECTIONS_FILE, LINE_CORRECTIONS_FILE, NAVIGATION_FIELDS, NAVIGATION_FILE, type BlockJoin, type Correction, type LineCorrection, type NavigationRange } from './importers/catena-corrections.js';
 import { unicodeAnomalies, unicodeSummary } from './catena-unicode-report.js';
-import { excerptProvenance, pageReadingProblems, pageReviewProblems, questionRecordProblems, type ProvenanceRecords, type QuestionRecord } from './catena-provenance.js';
-import type { PageReview } from './catena-review-queue.js';
+import { recordProblems, refuseRecords } from './importers/catena-records.js';
+import { excerptProvenance, loadQuestions, type ProvenanceRecords } from './catena-provenance.js';
+import { loadPageReviews } from './catena-review-queue.js';
 
 /**
  * The 1841 scans, one per part, in reading order. `chapters` is the range
@@ -147,14 +148,6 @@ export function correctionScopeProblems(corrections: Correction[], lineCorrectio
     return problems;
 }
 
-/** Recorded fields of each join that are missing or of the wrong type, one line per record, as navigation ranges are checked. */
-export function joinRecordProblems(joins: BlockJoin[], scans = CATENA_SCANS): string[] {
-    return joins.flatMap((j, at) => {
-        const wrong = pageReadingProblems(j, scans.map((s) => s.item), { reviewer: j.reviewer, note: j.note });
-        return wrong.length ? [`join ${at + 1} (${String(j.item)} ${j.first?.chapter}:${j.first?.verseStart}): ${wrong.join('; ')}`] : [];
-    });
-}
-
 /**
  * Recorded fields of each navigation range that are missing or of the wrong
  * type, one line per record, as gate exceptions are checked; and a block in
@@ -162,8 +155,7 @@ export function joinRecordProblems(joins: BlockJoin[], scans = CATENA_SCANS): st
  * with the part's foreign blocks without a word.
  */
 export function navigationRangeProblems(ranges: NavigationRange[], scans = CATENA_SCANS): string[] {
-    const problems: string[] = [];
-    ranges.forEach((n, at) => {
+    return recordProblems(ranges, 'navigation range', NAVIGATION_FIELDS, (n) => `${n.item} ${n.block?.chapter}:${n.block?.verseStart}`, (n) => {
         const wrong: string[] = [];
         const scan = scans.find((s) => s.item === n.item);
         if (!scan) wrong.push(`item ${JSON.stringify(n.item)} is not a scan part`);
@@ -172,9 +164,8 @@ export function navigationRangeProblems(ranges: NavigationRange[], scans = CATEN
         if (typeof n.reviewer !== 'string' || !n.reviewer.trim()) wrong.push('no reviewer');
         if (typeof n.reviewed !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(n.reviewed)) wrong.push('reviewed is not a YYYY-MM-DD date');
         if (typeof n.note !== 'string' || !n.note.trim()) wrong.push('no note');
-        if (wrong.length) problems.push(`navigation range ${at + 1} (${String(n.item)} ${n.block?.chapter}:${n.block?.verseStart}): ${wrong.join('; ')}`);
+        return wrong;
     });
-    return problems;
 }
 
 /**
@@ -265,17 +256,8 @@ export function traceableProblem(entry: RawCommentaryEntry, pages: OcrPage[]): s
 export type ReviewIndex = Record<string, { item: string; excerptLeaves: number[] }>;
 
 /** The records excerpt provenance is derived from, as the correction files hold them. */
-export function loadProvenanceRecords(dir: string = path.resolve(import.meta.dirname, '..', 'corrections')): ProvenanceRecords {
-    const read = <T>(name: string): T[] => {
-        const file = path.join(dir, name);
-        return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf-8')) as T[]) : [];
-    };
-    const questions = read<QuestionRecord>('catena-aurea.questions.json');
-    const reviews = read<PageReview>('catena-aurea.page-reviews.json');
-    const items = CATENA_SCANS.map((s) => s.item);
-    const wrong = [...questionRecordProblems(questions, items), ...pageReviewProblems(reviews, items)];
-    if (wrong.length) throw new Error(`[catena] ${wrong.length} provenance records refused:\n  ${wrong.join('\n  ')}`);
-    return { reviews, citationCorrections: read('catena-aurea.json'), questions };
+export function loadProvenanceRecords(): ProvenanceRecords {
+    return { reviews: loadPageReviews(), citationCorrections: loadCorrections(), questions: loadQuestions() };
 }
 
 export function importCatena(opts: ImportOptions = {}): { entries: RawCommentaryEntry[]; report: Record<string, CatenaParseReport>; review: ReviewIndex; transforms: Transform[]; retired: Transform[]; staleVerdicts: Transform[] } {
@@ -296,14 +278,14 @@ export function importCatena(opts: ImportOptions = {}): { entries: RawCommentary
     if (wanted) for (const c of wanted) if (!CATENA_SCANS.some((s) => owns(s, c))) throw new Error(`[catena] no scan owns ${c}`);
     const corrections = opts.corrections ?? loadCorrections();
     const lineCorrections = opts.lineCorrections ?? loadLineCorrections();
-    const unplaced = correctionScopeProblems(corrections, lineCorrections);
-    if (unplaced.length) throw new Error(`[catena] ${unplaced.length} corrections refused:\n  ${unplaced.join('\n  ')}`);
+    refuseRecords(CORRECTIONS_FILE, correctionScopeProblems(corrections, []));
+    refuseRecords(LINE_CORRECTIONS_FILE, correctionScopeProblems([], lineCorrections));
     const joins = opts.joins ?? loadJoins();
-    const badJoins = joinRecordProblems(joins);
-    if (badJoins.length) throw new Error(`[catena] ${badJoins.length} joins refused:\n  ${badJoins.join('\n  ')}`);
+    for (const j of joins) if (!CATENA_SCANS.some((s) => s.item === j.item)) throw new Error(`[catena] a join for an item no scan has: ${j.item} leaf ${j.leaf}`);
     const navigationRanges = opts.navigationRanges ?? loadNavigationRanges();
-    const badRanges = navigationRangeProblems(navigationRanges);
-    if (badRanges.length) throw new Error(`[catena] ${badRanges.length} navigation ranges refused:\n  ${badRanges.join('\n  ')}`);
+    refuseRecords(NAVIGATION_FILE, navigationRangeProblems(navigationRanges));
+    // A run on other scans or with its own corrections has no review log of its own unless it brings one
+    const records = opts.provenance ?? (opts.textsDir || opts.corrections ? { reviews: [], citationCorrections: [], questions: [] } : loadProvenanceRecords());
     let vocab: Vocabulary | undefined;
     let english: Lexicon | undefined;
     for (const scan of CATENA_SCANS) {
@@ -366,8 +348,6 @@ export function importCatena(opts: ImportOptions = {}): { entries: RawCommentary
     log(`[catena] changes made: ${count(true)}`);
     log(`[catena] suggestions not made: ${count(false)}`);
     if (retired.length || staleVerdicts.length) log(`[catena] suggestions retired with the reading a line correction replaced: ${retired.length}; verdicts on such a reading, kept and reported as stale: ${staleVerdicts.length}`);
-    // A run on other scans or with its own corrections has no review log of its own unless it brings one
-    const records = opts.provenance ?? (opts.textsDir || opts.corrections ? { reviews: [], citationCorrections: [], questions: [] } : loadProvenanceRecords());
     const excerpts = excerptProvenance(entries, records, { partial: !!wanted });
     const shipped = entries.map(({ item: _item, excerptLeaves: _leaves, ...e }) => ({ ...e, excerpts: excerpts.get(e.id)! }));
     for (const e of shipped) {
