@@ -10,10 +10,10 @@
  * click here is real mouse input at a point taken from the word's client
  * rects and confirmed with elementFromPoint.
  */
-import { BASE, ensureServer, launch, makeChecker, openReader } from './harness.mjs';
+import { atRest, BASE, ensureServer, launch, makeChecker, openReader, waitForAsync } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish } = makeChecker();
+const { check, finish } = makeChecker({ plan: 35 });
 const pageErrors = [];
 
 const ctx = await launch();
@@ -101,44 +101,46 @@ async function fresh(chapter) {
     if (!clean) throw new Error(`could not reach a clean start on Gen ${chapter}`);
 }
 
-/** Lets the rail open, the lookup (if any) resolve and the dblclick settle. */
-const settle = () => page.waitForTimeout(1200);
+/**
+ * Wait for the rail to show these tabs, then half a second more in which
+ * nothing else may open. What the rail holds in the end is for the checks.
+ */
+async function settle(expected, root = SOLO) {
+    for (const until = Date.now() + 10000; show(await railTabs(root)) !== show(expected) && Date.now() < until;) await page.waitForTimeout(50);
+    await atRest(page, `${root} .study-rail, ${root} .reader-content`);
+    await page.waitForTimeout(500);
+}
 
-/** Reads the Entities layer and, given `on`, switches it to that. Returns the state it found. */
+/** Switch the Entities layer, which is off to begin with. */
 async function entitiesLayer(on) {
     await page.click('button.layers-btn');
     const row = page.locator('.layer-row', { hasText: 'Entities' });
-    await row.waitFor({ timeout: 5000 });
-    const was = (await row.getAttribute('aria-checked')) === 'true';
-    if (on !== undefined && on !== was) {
-        await row.click();
-        await page.waitForFunction((on) => [...document.querySelectorAll('.layer-row')].find((r) => r.textContent.includes('Entities'))?.getAttribute('aria-checked') === String(on), on, { timeout: 5000 });
-        // Preferences save about 500 ms after a change
-        await page.waitForTimeout(1000);
-    }
+    await row.click();
+    await page.waitForFunction((on) => [...document.querySelectorAll('.layer-row')].find((r) => r.textContent.includes('Entities'))?.getAttribute('aria-checked') === String(on), on, { timeout: 5000 });
     await page.keyboard.press('Escape');
     await page.waitForSelector('.layers-menu', { state: 'detached', timeout: 5000 });
-    return was;
+    // The next page load reads the layer from the saved layout
+    await waitForAsync(page, `new Promise((resolve) => {
+        const req = indexedDB.open('codex-scriptura');
+        req.onsuccess = () => {
+            const get = req.result.transaction('kv').objectStore('kv').get('splitPanes');
+            get.onsuccess = () => { resolve(get.result?.value?.showEntities === ${on}); req.result.close(); };
+        };
+    })`, { what: `the Entities layer to be saved as ${on ? 'on' : 'off'}` });
 }
-let layerAtStart;
 
 /** Ids of the lineage marks the rail is focused on. */
 const lineageFocus = () => page.evaluate(() => [...new Set([...document.querySelectorAll('mark.lineage-active')].map((m) => m.dataset.entityId))]);
 
 try {
     await openReader(page);
-    if (await page.locator('#translation-picker').inputValue() !== 'KJV') {
-        await page.selectOption('#translation-picker', 'KJV');
-        await page.waitForTimeout(1000);
-    }
-    layerAtStart = await entitiesLayer(false);
 
     // ── Double-click with the rail closed ──
     for (const verse of [1, 6]) {
         await fresh(8);
         const p = await wordPoint(SOLO, verse, 'Noah', { lineage: true });
         await page.mouse.dblclick(p.x, p.y);
-        await settle();
+        await settle(['Lineage*']);
         const tabs = await railTabs();
         check(`Gen 8:${verse} double-click on Noah opens Lineage and nothing else`, show(tabs) === show(['Lineage*']), show(tabs));
         check(`Gen 8:${verse} double-click on Noah leaves no verse selected`, (await selected()).length === 0, show(await selected()));
@@ -147,21 +149,21 @@ try {
 
     // ── A name that sits where the rail opens: the second click lands inside the rail ──
     {
+        // In a window this wide the rail opens over the right half of the column, so the end of Gen 6:10,
+        // "Shem, Ham, and Japheth", is under it wherever the lines happen to break
+        await page.setViewportSize({ width: 1100, height: 900 });
         await fresh(6);
         await page.click('.rail-toggle-btn');
-        await page.waitForSelector('.study-rail');
+        await atRest(page, '.study-rail');
         const railLeft = await page.locator('.study-rail').evaluate((el) => el.getBoundingClientRect().left);
         await closeRail();
-        // Gen 6:10 "Shem, Ham, and Japheth" ends near the right edge of the column at 1440x900
-        let p = null;
-        for (const name of ['Japheth', 'Ham', 'Shem']) {
-            const q = await wordPoint(SOLO, 10, name, { lineage: true });
-            if (q.x > railLeft + 10) { p = q; break; }
-        }
-        check('a lineage name sits under where the rail opens', p !== null, `rail left ${Math.round(railLeft)}`);
+        const names = [];
+        for (const name of ['Japheth', 'Ham', 'Shem']) names.push(await wordPoint(SOLO, 10, name, { lineage: true }));
+        const p = names.find((q) => q.x > railLeft + 10);
+        check('a lineage name sits under where the rail opens', !!p, `rail left ${Math.round(railLeft)}, ${names.map((q) => `${q.word} at ${Math.round(q.x)}`).join(', ')}`);
         if (p) {
             await page.mouse.dblclick(p.x, p.y);
-            await settle();
+            await settle(['Lineage*']);
             const under = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.study-rail'), p);
             const tabs = await railTabs();
             const focus = await lineageFocus();
@@ -171,6 +173,7 @@ try {
             check('the rail still names the source verse', /Gen 6:10/.test(await page.locator('.study-rail .rail-header').innerText()), await page.locator('.study-rail .rail-header').innerText());
             check(`double-click on ${p.word} at the edge leaves nothing selected`, (await selected()).length === 0 && (await wordSelection()) === '', `${show(await selected())} ${show(await wordSelection())}`);
         }
+        await page.setViewportSize({ width: 1440, height: 900 });
     }
 
     // ── A plain word still looks itself up ──
@@ -178,7 +181,7 @@ try {
         await fresh(8);
         const p = await wordPoint(SOLO, 20, 'altar');
         await page.mouse.dblclick(p.x, p.y);
-        await settle();
+        await settle(['altar*']);
         const tabs = await railTabs();
         check('Gen 8:20 double-click on altar opens a lookup for altar', show(tabs) === show(['altar*']), show(tabs));
         check('Gen 8:20 double-click on altar leaves no verse selected', (await selected()).length === 0, show(await selected()));
@@ -189,8 +192,7 @@ try {
         await fresh(8);
         let p = await wordPoint(SOLO, 1, 'Noah', { lineage: true });
         await page.mouse.click(p.x, p.y);
-        await page.waitForSelector('.study-rail');
-        await settle();
+        await settle(['Lineage*']);
         check('a single click on Noah opens Lineage', show(await railTabs()) === show(['Lineage*']), show(await railTabs()));
         check('a single click on Noah selects no verse', (await selected()).length === 0, show(await selected()));
 
@@ -204,7 +206,7 @@ try {
         // ── The rail is already open on Lineage, so nothing reflows ──
         p = await wordPoint(SOLO, 1, 'Noah', { lineage: true });
         await page.mouse.dblclick(p.x, p.y);
-        await settle();
+        await settle(['Lineage*']);
         const tabs = await railTabs();
         check('with Lineage already open, a double-click on Noah opens no lookup', show(tabs) === show(['Lineage*']), show(tabs));
         check('with Lineage already open, a double-click on Noah leaves nothing selected', (await selected()).length === 0 && (await wordSelection()) === '', `${show(await selected())} ${show(await wordSelection())}`);
@@ -219,7 +221,7 @@ try {
             await fresh(12);
             const p = await wordPoint(SOLO, verse, name, { entity: true });
             await page.mouse.dblclick(p.x, p.y);
-            await settle();
+            await settle([`${name}*`]);
             const tabs = await railTabs();
             const sel = await selected();
             const word = await wordSelection();
@@ -229,7 +231,7 @@ try {
         // The rail is open on Egypt from the last double-click, so nothing reflows
         const p = await wordPoint(SOLO, 4, 'Lot', { entity: true });
         await page.mouse.dblclick(p.x, p.y);
-        await settle();
+        await settle(['Egypt', 'Lot*']);
         const tabs = await railTabs();
         check('entities on, rail open on Egypt: a double-click on Lot makes Lot active and adds no lookup tab', show(tabs) === show(['Egypt', 'Lot*']), show(tabs));
         check('entities on, rail open: a double-click on Lot leaves nothing selected', (await selected()).length === 0 && (await wordSelection()) === '', `${show(await selected())} ${show(await wordSelection())}`);
@@ -238,8 +240,7 @@ try {
         await fresh(12);
         let p = await wordPoint(SOLO, 4, 'Lot', { entity: true });
         await page.mouse.click(p.x, p.y);
-        await page.waitForSelector('.study-rail');
-        await settle();
+        await settle(['Lot*']);
         check('entities on: a single click on Lot opens Lot', show(await railTabs()) === show(['Lot*']), show(await railTabs()));
         p = await wordPoint(SOLO, 6, null);
         await page.mouse.click(p.x, p.y);
@@ -254,7 +255,7 @@ try {
         await fresh(12);
         const p = await wordPoint(SOLO, 4, 'Lot', { entity: true });
         await page.mouse.dblclick(p.x, p.y);
-        await settle();
+        await settle(['Lot*']);
         const tabs = await railTabs();
         const sel = await selected();
         const word = await wordSelection();
@@ -279,7 +280,7 @@ try {
 
         let p = await wordPoint(LEFT, 1, 'Noah', { lineage: true });
         await page.mouse.dblclick(p.x, p.y);
-        await settle();
+        await settle(['Lineage*'], LEFT);
         check('split: a double-click on Noah in the left pane opens only Lineage there', show(await railTabs(LEFT)) === show(['Lineage*']), show(await railTabs(LEFT)));
 
         p = await wordPoint(RIGHT, 3, null);
@@ -291,7 +292,7 @@ try {
 
         p = await wordPoint(RIGHT, 3, null);
         await page.mouse.dblclick(p.x, p.y);
-        await settle();
+        await settle([`${p.word}*`], RIGHT);
         const rightTabs = await railTabs(RIGHT);
         check(`split: a double-click on "${p.word}" in the right pane still looks it up`, rightTabs?.length === 1 && rightTabs[0].toLowerCase().startsWith(p.word.toLowerCase()), show(rightTabs));
 
@@ -304,14 +305,6 @@ try {
     check('no page errors', pageErrors.length === 0, pageErrors.join(' | '));
 } catch (e) {
     check('suite ran to the end', false, String(e).split('\n')[0]);
-}
-if (layerAtStart !== undefined) {
-    try {
-        if (await page.locator('.pane-extra').count() > 0) await page.keyboard.press('Control+\\');
-        await entitiesLayer(layerAtStart);
-    } catch (e) {
-        check('the Entities layer was put back as found', false, String(e).split('\n')[0]);
-    }
 }
 
 await ctx.close();

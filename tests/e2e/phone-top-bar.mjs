@@ -4,16 +4,16 @@
  * for the book and the chapter.
  *
  * Run with `pnpm test:e2e:phone-bar`. Needs system Chrome (CHROME_PATH to
- * override) and seeded app data, plus a second installed translation (WEB
- * is installed when only one is). The phone part runs in a touch context
- * and drives every control with touchscreen taps. The desktop guard runs in
- * an ordinary context and compares the bar's boxes with the ones measured
- * on develop before the change.
+ * override). The phone part runs in a touch context and drives every
+ * control with touchscreen taps. The desktop guard runs in an ordinary
+ * context and compares the bar's boxes with the ones measured on develop
+ * before the change; those depend on the widest translation label and on
+ * the font, which the harness's fixture fixes.
  */
-import { BASE, ensureServer, ensureTranslationInstalled, launch, makeChecker, openReader } from './harness.mjs';
+import { atRest, BASE, ensureServer, launch, makeChecker, openReader, STUDY } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish } = makeChecker();
+const { check, finish } = makeChecker({ plan: 193 });
 const pageErrors = [];
 
 const PASSAGES = [
@@ -34,11 +34,13 @@ const CONTROLS = {
     rail: '#study-rail-toggle',
 };
 
-// Measured on develop 89077c8 (before #545) with Matthew 1 on KJV: x, y, width, height
+// Measured on develop 89077c8 (before #545) with Matthew 1 on KJV and OEB installed, whose "OEB (partial)" is the widest label: x, y, width, height
 const DESKTOP_BASELINE = {
     '1440x900': { prev: [224, 11.5, 32, 32], next: [260, 11.5, 32, 32], trigger: [296, 11.5, 133.7, 32], layers: [1084.3, 11.5, 94.7, 32], translation: [1187, 15, 109, 25], rail: [1384, 11.5, 32, 32] },
     '800x900': { prev: [224, 11.5, 32, 32], next: [260, 11.5, 32, 32], trigger: [296, 11.5, 133.7, 32], layers: [501.7, 11.5, 94.7, 32], translation: [604.4, 15, 109, 25], rail: [801.4, 11.5, 32, 32] },
 };
+
+const BAR = '.reader-header, .reader-header button, .reader-header select, .library-note';
 
 async function openPassage(page, p) {
     await page.goto(`${BASE}/read?book=${p.book}&chapter=${p.chapter}`);
@@ -46,7 +48,7 @@ async function openPassage(page, p) {
     await page.waitForSelector('#book-selector-toggle');
     // The fit of the name settles after fonts and the first layout
     await page.evaluate(() => document.fonts.ready);
-    await page.waitForTimeout(250);
+    await atRest(page, BAR);
 }
 
 /** Every control's box, the bar's box and overflow, and what sits under each control's centre. */
@@ -98,6 +100,8 @@ function measureTrigger(page) {
 
 const overlaps = (a, b) => Math.min(a.right, b.right) - Math.max(a.x, b.x) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y) > 0.5;
 
+const OPENED = '.passage-picker, .layers-menu, .study-rail';
+
 /** What is open after a tap: the passage picker, the Layers menu, the rail sheet. */
 const openThings = (page) => page.evaluate(() => [
     document.querySelector('.passage-picker') && 'passage picker',
@@ -108,7 +112,14 @@ const openThings = (page) => page.evaluate(() => [
 async function tapControl(page, name) {
     const b = await page.locator(CONTROLS[name]).boundingBox();
     await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
-    await page.waitForTimeout(400);
+}
+
+/** Tap a control that opens something, and what is open once it has come to rest. */
+async function openedBy(page, name) {
+    await tapControl(page, name);
+    await page.waitForSelector(OPENED, { timeout: 5000 }).catch(() => {});
+    await atRest(page, OPENED);
+    return openThings(page);
 }
 
 const triggerText = async (page) => {
@@ -118,18 +129,18 @@ const triggerText = async (page) => {
 const verseText = (page) => page.locator('.verse[data-verse="1"]').first().innerText();
 
 async function closeAll(page) {
-    for (let i = 0; i < 3 && (await openThings(page)).length > 0; i++) {
+    for (let i = 0; i < 3; i++) {
+        const before = (await openThings(page)).length;
+        if (before === 0) return;
         if (await page.locator('.study-rail').count()) {
             // A tap on the scrim above the sheet, below the bar
             await page.touchscreen.tap(page.viewportSize().width / 2, 80);
         } else {
             await page.keyboard.press('Escape');
         }
-        await page.waitForTimeout(300);
+        await page.waitForFunction(([sel, n]) => document.querySelectorAll(sel).length < n, [OPENED, before], { timeout: 5000 }).catch(() => {});
     }
 }
-
-let translationIds = [];
 
 try {
     // ── Desktop guard (ordinary context) ──
@@ -138,12 +149,6 @@ try {
         const page = await ctx.newPage();
         page.on('pageerror', (e) => pageErrors.push(String(e)));
         await openReader(page);
-        if (await page.locator('#translation-picker').count() === 0) await ensureTranslationInstalled(page, 'WEB');
-        if ((await page.locator('#translation-picker').inputValue()) !== 'KJV') {
-            await page.selectOption('#translation-picker', 'KJV');
-            await page.waitForTimeout(500);
-        }
-        translationIds = await page.locator('#translation-picker option').evaluateAll((os) => os.map((o) => o.value));
         for (const [w, h] of [[1440, 900], [800, 900]]) {
             const key = `${w}x${h}`;
             await page.setViewportSize({ width: w, height: h });
@@ -208,8 +213,7 @@ try {
             const named = page.getByRole('button', { name: `${p.full} ${p.chapter}`, exact: true });
             check(`${at} the trigger's accessible name is "${p.full} ${p.chapter}"`, await named.count() === 1 && (await named.getAttribute('id')) === 'book-selector-toggle');
 
-            await tapControl(page, 'trigger');
-            const opened = await openThings(page);
+            const opened = await openedBy(page, 'trigger');
             check(`${at} a tap on the trigger opens the passage picker`, opened.length === 1 && opened[0] === 'passage picker', `opened: ${opened.join(', ') || 'nothing'}`);
             await closeAll(page);
         }
@@ -218,8 +222,7 @@ try {
         const at = `[${size}]`;
         await openPassage(page, PASSAGES[3]);
         await closeAll(page);
-        await tapControl(page, 'layers');
-        let opened = await openThings(page);
+        let opened = await openedBy(page, 'layers');
         check(`${at} a tap on Layers opens its menu`, opened.length === 1 && opened[0] === 'Layers menu', `opened: ${opened.join(', ') || 'nothing'}`);
         await closeAll(page);
 
@@ -231,11 +234,11 @@ try {
         check(`${at} a tap on previous moves back and the trigger follows`, (await triggerText(page)) === 'Psalms 119' && await page.getByRole('button', { name: 'Psalms 119', exact: true }).count() === 1, await triggerText(page));
 
         const ids = await page.locator('#translation-picker option').evaluateAll((os) => os.map((o) => o.value));
-        check(`${at} the translation control lists every installed translation`, JSON.stringify(ids) === JSON.stringify(translationIds), ids.join(' '));
+        check(`${at} the translation control lists every installed translation`, ids.toSorted().join() === STUDY.translations.toSorted().join(), ids.join(' '));
         const before = await verseText(page);
         await tapControl(page, 'translation');
         await page.keyboard.press('Escape').catch(() => {});
-        const other = ['WEB', 'ASV', 'BSB', 'DBY'].find((id) => translationIds.includes(id) && id !== 'KJV');
+        const other = 'WEB';
         await page.selectOption('#translation-picker', other);
         await page.waitForFunction((b) => document.querySelector('.verse[data-verse="1"]')?.innerText !== b, before, { timeout: 15000 }).catch(() => {});
         const after = await verseText(page);
@@ -262,8 +265,7 @@ try {
             check(`${at} every installed translation's code shows whole`, cut.length === 0, `room ${codes.room}px; ${codes.list.map((c) => `${c.label} ${c.needs}`).join(', ')}`);
         }
 
-        await tapControl(page, 'rail');
-        opened = await openThings(page);
+        opened = await openedBy(page, 'rail');
         check(`${at} a tap on the rail toggle opens the sheet`, opened.includes('rail sheet'), `opened: ${opened.join(', ') || 'nothing'}`);
         await closeAll(page);
         check(`${at} the sheet closes again`, (await openThings(page)).length === 0);
@@ -281,7 +283,7 @@ try {
         await page.waitForSelector('.translation-row');
         const row = page.locator('.translation-row').filter({ has: page.getByRole('button', { name: 'Download', exact: true }) }).first();
         if (await row.count() === 0) {
-            check('a translation is left to download for the status line checks', false);
+            throw new Error('no translation is left to download, so the status line checks cannot run');
         } else {
             await row.getByRole('button', { name: 'Download', exact: true }).click();
             const states = [['downloading', /^Downloading /], ['failed', /download failed/]];
@@ -296,7 +298,7 @@ try {
                 for (const [w, h] of PHONES) {
                     const at = `[${w}x${h} ${state}]`;
                     await page.setViewportSize({ width: w, height: h });
-                    await page.waitForTimeout(250);
+                    await atRest(page, BAR);
                     const note = await page.locator('.library-note').textContent().catch(() => '');
                     check(`${at} the reader shows the download's status`, text.test(note ?? ''), note);
                     const bar = await measureBar(page);
@@ -315,8 +317,7 @@ try {
                     }
                     check(`${at} each control's centre and right-hand corners reach that control`, wrong.length === 0, wrong.slice(0, 3).join('; '));
                 }
-                await tapControl(page, 'rail');
-                check(`[${state}] a tap on the rail toggle opens the sheet`, (await openThings(page)).includes('rail sheet'));
+                check(`[${state}] a tap on the rail toggle opens the sheet`, (await openedBy(page, 'rail')).includes('rail sheet'));
                 await closeAll(page);
                 if (state === 'downloading') await page.goBack();
             }

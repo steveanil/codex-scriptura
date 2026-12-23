@@ -10,10 +10,10 @@
  * behind by a move is seen (issue #530). All input is real: clicks, keys,
  * page.goBack() and page.goForward().
  */
-import { ensureServer, launch, makeChecker, openReader } from './harness.mjs';
+import { atRest, BASE, ensureServer, launch, makeChecker, openReader, settingsSaved } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish } = makeChecker();
+const { check, finish, abort } = makeChecker({ plan: 71 });
 
 const ctx = await launch();
 const page = await ctx.newPage();
@@ -31,9 +31,6 @@ await page.addInitScript(() => {
     }).observe(document, { subtree: true, attributes: true, attributeFilter: ['class'] });
 });
 
-// Preference saves are debounced by 500 ms with no flush on unload
-const SAVE_WAIT = 900;
-
 function readIdb(store, key) {
     return page.evaluate(async ([store, key]) => {
         const db = await new Promise((res, rej) => { const r = indexedDB.open('codex-scriptura'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -45,7 +42,7 @@ function readIdb(store, key) {
 
 /** What the reader shows, what the address bar says, what is stored, and the trail. */
 async function snapshot() {
-    await page.waitForTimeout(SAVE_WAIT);
+    await settingsSaved(page);
     const heading = (await page.locator('.pane-wrapper').first().locator('.chapter-heading').textContent()).trim();
     const url = new URL(page.url());
     const prefs = await readIdb('settings', 'default');
@@ -80,15 +77,8 @@ async function waitForHeading(text, timeout = 30000) {
     );
 }
 
-/** Open Genesis 1 with an empty trail. The trail lives in kv, so it is cleared between full loads. */
+/** Open Genesis 1 with an empty trail: the fixture has none. */
 async function freshAtGenesis1() {
-    await openReader(page);
-    await page.waitForTimeout(SAVE_WAIT);
-    await page.evaluate(async () => {
-        const db = await new Promise((res, rej) => { const r = indexedDB.open('codex-scriptura'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-        await new Promise((res, rej) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').delete('navHistory'); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
-        db.close();
-    });
     await openReader(page);
     await waitForHeading('Genesis 1');
 }
@@ -125,7 +115,7 @@ async function paletteJump(query) {
     await page.keyboard.press('Enter');
 }
 
-let aborted = false;
+let stopped = null;
 try {
     // ── #471: Alt+Left ──
     await freshAtGenesis1();
@@ -205,17 +195,24 @@ try {
     // ── #520: the route announcer names the passage a palette jump goes to ──
     await freshAtGenesis1();
     await next('Genesis 2');
+    // Everything it says from the jump on, so what it says first does not depend on when the suite looks
+    await page.evaluate(() => {
+        window.__said = [];
+        const region = document.querySelector('#svelte-announcer');
+        new MutationObserver(() => { const said = region.textContent.trim(); if (said && said !== window.__said.at(-1)) window.__said.push(said); }).observe(region, { childList: true, characterData: true, subtree: true });
+    });
     await paletteJump('Ps 23:4');
-    await page.waitForTimeout(200);
-    const announced = await page.evaluate(() => document.querySelector('#svelte-announcer')?.textContent?.trim());
-    check('palette jump: the announcer names Psalms 23 at once', announced === 'Psalms 23 - Codex Scriptura', announced);
     await waitForHeading('Psalms 23');
-    const announcedAfter = await page.evaluate(() => document.querySelector('#svelte-announcer')?.textContent?.trim());
-    check('palette jump: the announcer still names Psalms 23 once it lands', announcedAfter === 'Psalms 23 - Codex Scriptura', announcedAfter);
+    await page.waitForFunction(() => window.__said.length > 0, null, { timeout: 10000 }).catch(() => {});
+    await atRest(page, '.pane-wrapper .chapter-heading');
+    const said = await page.evaluate(() => window.__said);
+    const announced = await page.evaluate(() => document.querySelector('#svelte-announcer')?.textContent?.trim());
+    check('palette jump: the first thing the announcer says is Psalms 23', said[0] === 'Psalms 23 - Codex Scriptura', said.join(' | ') || 'nothing');
+    check('palette jump: the announcer still names Psalms 23 once it lands', announced === 'Psalms 23 - Codex Scriptura' && said.length === 1, announced);
 
     // ── #530: a verse anchor does not follow the reader to the next chapter ──
     await freshAtGenesis1();
-    await page.goto(`${new URL(page.url()).origin}/read?book=John&chapter=3#verse-16`);
+    await page.goto(`${BASE}/read?book=John&chapter=3#verse-16`);
     await waitForHeading('John 3');
     await page.waitForFunction(() => window.__flashed.includes('16'), null, { timeout: 5000 }).catch(() => {});
     const flashedOnOpen = await page.evaluate(() => window.__flashed);
@@ -249,22 +246,20 @@ try {
     await freshAtGenesis1();
     await next('Genesis 2');
     expectAt('#531: next', await snapshot(), 'Genesis 2', 'Gen 2');
-    await page.goto(`${new URL(page.url()).origin}/read?book=Isa&chapter=40`);
+    await page.goto(`${BASE}/read?book=Isa&chapter=40`);
     await waitForHeading('Isaiah 40');
     expectAt('#531: opened from a link', await snapshot(), 'Isaiah 40', 'Isa 40');
-    await page.goto(`${new URL(page.url()).origin}/read`);
+    await page.goto(`${BASE}/read`);
     await waitForHeading('Isaiah 40', 10000).catch(() => {});
     expectAt('#531: a bare /read afterwards', await snapshot(), 'Isaiah 40', 'Isa 40');
 
     check('no page errors', pageErrors.length === 0, pageErrors.join(' | '));
 } catch (err) {
-    aborted = true;
-    console.error(`ABORTED: ${err?.stack ?? err}`);
+    stopped = String(err).split('\n')[0];
+    console.error(err);
     if (pageErrors.length) console.error(`page errors: ${pageErrors.join(' | ')}`);
 }
 
 await ctx.close();
-if (server) server.kill();
-// A run that bailed out has not checked everything, so it must not print a pass summary (issue #481)
-if (aborted) process.exit(1);
+if (stopped) abort(stopped);
 finish();
