@@ -112,5 +112,7 @@ describe('a translation removed in another tab while the search page is open', (
         await waitFor(() => expect(picked()).toEqual(left));
         await waitFor(() => expect(verses()).toBe(1));
         expect(document.querySelector('.search-results')?.textContent).not.toMatch(/No results/);
+        // Nor does it stay selected out of sight; the default selection is not spelled out in the address
+        await waitFor(() => expect((new URLSearchParams(location.search).get('translations') ?? 'KJV').split(',')).toEqual(left));
     });
 });

@@ -298,11 +298,11 @@ describe.each<[string, string[]]>([['is empty', []], ['names nothing in the cata
         await start(untagged('old', [NEW_VERSES.slice(0, 3)]));
         await seedEnhancements();
         expect((await held('KJV')).verses).toHaveLength(3);
-        expect((await db.kv.get('wantedTranslations'))?.value).toEqual(['KJV']);
 
         await start(untagged('new', [NEW_VERSES]));
         await seedEnhancements();
         expect((await held('KJV')).verses).toHaveLength(4);
+        expect((await db.kv.get('wantedTranslations'))?.value).toEqual(['KJV']);
     });
 });
 
