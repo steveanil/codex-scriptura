@@ -141,8 +141,8 @@ await page.click('.commentary-panel .passage-ref');
 await page.waitForSelector('.commentary-panel .entry');
 const link = page.locator('.commentary-panel .page-link').first();
 await link.scrollIntoViewIfNeeded();
-const lb = await link.boundingBox();
-check('a scanned-page link is big enough to tap and inside the sheet', lb.height >= 44 && lb.width >= 44 && lb.y >= box.y && lb.y + lb.height <= box.y + box.height + 1, JSON.stringify(lb));
+const lb = await link.evaluate((a) => { const l = a.getBoundingClientRect(), sheet = a.closest('.study-rail').getBoundingClientRect(); return { width: l.width, height: l.height, inside: l.top >= sheet.top && l.bottom <= sheet.bottom + 1 }; });
+check('a scanned-page link is big enough to tap and inside the sheet', lb.height >= 44 && lb.width >= 44 && lb.inside, JSON.stringify(lb));
 // Every link to a scan, under an excerpt or at a passage's foot, is a 44px target on a phone, in every passage of the chapter
 const targetSizes = (sel) => page.locator(sel).evaluateAll((els) => els.map((a) => { const words = document.createRange(); words.selectNodeContents(a); const r = a.getBoundingClientRect(); return { label: a.textContent.trim(), words: words.getBoundingClientRect().width, w: r.width, h: r.height }; }));
 const chapterTargets = async (sel) => { const all = []; await eachPassage(page, async () => { all.push(...await targetSizes(sel)); }); return all; };

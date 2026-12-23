@@ -27,7 +27,9 @@ const PHONES = [[390, 844], [360, 640], [320, 568]];
 
 const pane0 = () => page.locator('.pane-wrapper').first();
 const pane1 = () => page.locator('.pane-extra');
-const box = (loc) => loc.evaluate((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; });
+/** The boxes of these elements, all from one frame, so they can be compared. */
+const boxes = async (...locs) => page.evaluate((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; }), await Promise.all(locs.map((l) => l.elementHandle())));
+const box = async (loc) => (await boxes(loc))[0];
 const fmt = (r) => `${Math.round(r.left)}..${Math.round(r.right)} x ${Math.round(r.top)}..${Math.round(r.bottom)}`;
 const inside = (a, b, slack = 0.5) => a.left >= b.left - slack && a.right <= b.right + slack && a.top >= b.top - slack && a.bottom <= b.bottom + slack;
 /** Wait until everything measured here has stopped moving. */
@@ -177,9 +179,7 @@ for (const railWidth of [360, 520]) {
         await ensureSelected();
         const where = `${w}x${h}, rail ${railWidth}`;
         const tbLoc = page.locator('.selection-toolbar');
-        const tb = await box(tbLoc);
-        const col = await box(page.locator('.reader-content'));
-        const rail = await box(page.locator('.study-rail'));
+        const [tb, col, rail] = await boxes(tbLoc, page.locator('.reader-content'), page.locator('.study-rail'));
 
         check(`${where}: the toolbar is inside the text column, 16px clear of each side`, inside(tb, col) && tb.left >= col.left + 16 - 0.5 && tb.right <= col.right - 16 + 0.5, `toolbar ${fmt(tb)}, column ${fmt(col)}`);
         check(`${where}: the toolbar does not meet the rail`, tb.right <= rail.left + 0.5, `toolbar ends ${Math.round(tb.right)}, rail starts ${Math.round(rail.left)}`);
@@ -257,9 +257,8 @@ for (const railWidth of [360, 520]) {
     h = await realClick(tbLoc.getByRole('button', { name: 'Theme', exact: true }));
     await page.locator('.theme-popover').waitFor({ timeout: 5000 }).catch(() => {});
     if (await page.locator('.theme-popover').count()) {
-        const pop = await box(page.locator('.theme-popover'));
-        const tb = await box(tbLoc);
-        const col = await box(page.locator('.reader-content'));
+        await settle();
+        const [pop, tb, col] = await boxes(page.locator('.theme-popover'), tbLoc, page.locator('.reader-content'));
         const input = await hitCentre(page.locator('.theme-popover .theme-input'));
         check('icon-only Theme opens its popover above the toolbar, inside the text column', h.ok && inside(pop, col) && pop.bottom <= tb.top && input.ok, `popover ${fmt(pop)}, toolbar ${fmt(tb)}, column ${fmt(col)}, input centre reached ${input.got}`);
         await page.keyboard.press('Escape');
@@ -316,7 +315,7 @@ for (const [w, h, railWidth] of [[1024, 768, 520], [1440, 900, 520], [1440, 900,
         const reads = (await tbLoc.locator('.selection-count').textContent()).trim();
         const edit = await tbLoc.getByRole('button', { name: 'Edit note', exact: true }).count();
         const { controls, scroll, outside, missed } = await fit(tbLoc);
-        const tb = await box(tbLoc), col = await box(page.locator('.reader-content'));
+        const [tb, col] = await boxes(tbLoc, page.locator('.reader-content'));
         const what = c.note ? 'with the Edit note button' : `"${c.reads}"`;
         check(`${w}x${h}, rail ${railWidth}, ${what}: every control fits inside the column and takes its click`, reads === c.reads && (!c.note || edit === 1) && outside.length === 0 && missed.length === 0 && scroll.sw <= scroll.cw && tb.left >= col.left + 16 - 0.5 && tb.right <= col.right - 16 + 0.5, `reads "${reads}"${c.note ? `, Edit note ${edit}` : ''}, ${controls.length} controls, ${Math.round(tb.width)}x${Math.round(tb.height)} in column ${Math.round(col.width)}${outside.length ? `, outside: ${outside.join(', ')}` : ''}${missed.length ? `, missed: ${missed.join(', ')}` : ''}, scrollWidth ${scroll.sw} / ${scroll.cw}`);
         await clearSelection();
@@ -333,8 +332,7 @@ await closeRail();
 await ensureSelected();
 {
     const tbLoc = page.locator('.selection-toolbar');
-    const tb = await box(tbLoc);
-    const col = await box(page.locator('.reader-content'));
+    const [tb, col] = await boxes(tbLoc, page.locator('.reader-content'));
     const labels = await tbLoc.locator('.action-btn').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width - (el.querySelector('svg')?.getBoundingClientRect().width ?? 0) > 20));
     const off = (tb.left + tb.right) / 2 - (col.left + col.right) / 2;
     check('rail closed at 1440: labelled and centred on the text column', labels.length > 0 && labels.every(Boolean) && Math.abs(off) <= 1, `centre ${Math.round((tb.left + tb.right) / 2)} vs column ${Math.round((col.left + col.right) / 2)}`);
@@ -349,7 +347,7 @@ await settle();
 await ensureSelected();
 {
     const tbLoc = page.locator('.selection-toolbar');
-    const tb = await box(tbLoc), pad = await box(page.locator('.scratch-pad'));
+    const [tb, pad] = await boxes(tbLoc, page.locator('.scratch-pad'));
     const { controls, missed } = await fit(tbLoc);
     check('with the scratch pad open the toolbar stays clear of it and every control takes its click', tb.right <= pad.left + 0.5 && missed.length === 0, `toolbar ${fmt(tb)}, pad starts ${Math.round(pad.left)}, ${controls.length} controls${missed.length ? `, missed: ${missed.join(', ')}` : ''}`);
     await clearSelection();
@@ -365,8 +363,7 @@ for (const [w, h] of PHONES) {
     await closeRail();
     await ensureSelected();
     const where = `${w}x${h}`;
-    const tb = await box(page.locator('.selection-toolbar'));
-    const nav = await box(page.locator('.mobile-nav'));
+    const [tb, nav] = await boxes(page.locator('.selection-toolbar'), page.locator('.mobile-nav'));
     check(`${where}: the toolbar sits 16px above the tab bar`, Math.abs(nav.top - tb.bottom - 16) <= 1, `toolbar bottom ${Math.round(tb.bottom)}, tab bar top ${Math.round(nav.top)}`);
     const items = page.locator('.mobile-nav-item');
     const missed = [];
@@ -419,8 +416,7 @@ await tapVerse(pane0(), 2);
 await tapVerse(pane1(), 3);
 {
     const n = await page.locator('.selection-toolbar').count();
-    const b0 = await box(pane0()), b1 = await box(pane1());
-    const t0 = await box(pane0().locator('.selection-toolbar')), t1 = await box(pane1().locator('.selection-toolbar'));
+    const [b0, b1, t0, t1] = await boxes(pane0(), pane1(), pane0().locator('.selection-toolbar'), pane1().locator('.selection-toolbar'));
     check('split: a verse selected in each pane gives two toolbars, each inside its own pane', n === 2 && inside(t0, b0) && inside(t1, b1), `${n} toolbars; left ${fmt(t0)} in ${fmt(b0)}; right ${fmt(t1)} in ${fmt(b1)}`);
     let h = await realClick(pane0().locator('.selection-toolbar').getByRole('button', { name: 'Clear', exact: true }));
     await settle();
@@ -458,7 +454,7 @@ async function narrowFit(where, words) {
     const tb = pane0().locator('.selection-toolbar');
     const f = await fit(tb);
     const count = tb.locator('.selection-count');
-    const cb = await box(count), t = await box(tb), col = await box(pane0().locator('.reader-column'));
+    const [cb, t, col] = await boxes(count, tb, pane0().locator('.reader-column'));
     const ch = await hitCentre(count);
     const read = (await count.textContent()).trim();
     check(`${where}: the count and every control are inside the toolbar, each takes its own hit test, and the toolbar is inside the column`, read === words && inside(cb, t) && ch.ok && f.outside.length === 0 && f.missed.length === 0 && inside(t, col), `column ${Math.round(col.width)}px, "${read}" ${fmt(cb)} in toolbar ${fmt(t)}${ch.ok ? '' : `, count reaches ${ch.got}`}${f.outside.length ? `, outside: ${f.outside.join(', ')}` : ''}${f.missed.length ? `, missed: ${f.missed.join(', ')}` : ''}`);

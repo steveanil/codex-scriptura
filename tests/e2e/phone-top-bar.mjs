@@ -304,17 +304,14 @@ try {
                     const bar = await measureBar(page);
                     const out = Object.entries(bar.controls).filter(([, b]) => !b || b.x < -0.5 || b.right > w + 0.5).map(([k]) => k);
                     check(`${at} every control is inside the window`, out.length === 0, out.join(', '));
-                    const wrong = [];
-                    for (const name of Object.keys(CONTROLS)) {
-                        const b = await page.locator(CONTROLS[name]).boundingBox();
-                        for (const [x, y] of [[b.x + b.width / 2, b.y + b.height / 2], [b.x + b.width - 4, b.y + 4], [b.x + b.width - 4, b.y + b.height - 4]]) {
-                            const reached = await page.evaluate(([x, y, controls]) => {
-                                const hit = document.elementFromPoint(x, y);
-                                return Object.entries(controls).find(([, s]) => hit?.closest(s))?.[0] ?? 'nothing';
-                            }, [x, y, CONTROLS]);
-                            if (reached !== name) wrong.push(`${name} at ${Math.round(x)},${Math.round(y)} reaches ${reached}`);
-                        }
-                    }
+                    const wrong = await page.evaluate((controls) => Object.entries(controls).flatMap(([name, sel]) => {
+                        const r = document.querySelector(sel).getBoundingClientRect();
+                        return [[r.left + r.width / 2, r.top + r.height / 2], [r.right - 4, r.top + 4], [r.right - 4, r.bottom - 4]].flatMap(([x, y]) => {
+                            const hit = document.elementFromPoint(x, y);
+                            const reached = Object.entries(controls).find(([, s]) => hit?.closest(s))?.[0] ?? 'nothing';
+                            return reached === name ? [] : [`${name} at ${Math.round(x)},${Math.round(y)} reaches ${reached}`];
+                        });
+                    }), CONTROLS);
                     check(`${at} each control's centre and right-hand corners reach that control`, wrong.length === 0, wrong.slice(0, 3).join('; '));
                 }
                 check(`[${state}] a tap on the rail toggle opens the sheet`, (await openedBy(page, 'rail')).includes('rail sheet'));

@@ -246,6 +246,8 @@ function measure() {
             vh: innerHeight,
             rootPx: parseFloat(getComputedStyle(document.documentElement).fontSize),
             sheet: sh.height,
+            // What the rows above the text take, and the border above them
+            rows: sheet.clientTop + ['.rail-header', '.passage-bar'].reduce((sum, s) => sum + sheet.querySelector(s).getBoundingClientRect().height, 0),
             line: document.querySelector('.commentary-panel .reader-line')?.textContent.replace(/\s+/g, ' ').trim() ?? '',
             tabs: document.querySelectorAll('.study-rail .rail-tab').length,
         };
@@ -627,8 +629,7 @@ try {
         await rest();
         const m = await measure();
         c = await controls();
-        const rows = await page.locator('.study-rail').evaluate((el) => el.clientTop + ['.rail-header', '.passage-bar'].reduce((sum, s) => sum + el.querySelector(s).getBoundingClientRect().height, 0));
-        const want = Math.max(0.45 * h, w < 20 * m.rootPx ? rows + 72 : 0);
+        const want = Math.max(0.45 * h, w < 20 * m.rootPx ? m.rows + 72 : 0);
         check(`${at} the state is set up`, m.peek && m.rootPx === 16 * pct / 100 && m.line === 'Selected: John 1:1. Go there', `root ${m.rootPx}px, "${m.line}"`);
         check(`${at} nothing passes the window's edge and every control takes a tap at its centre`, !faults(c), faults(c));
         check(`${at} at least ${need} complete line${need > 1 ? 's' : ''}, and the sheet is ${want > 0.45 * h ? 'as tall as its rows and 72px of text' : '45vh'}`, m.complete >= need && Math.abs(m.sheet - want) <= 1, `${m.complete} complete lines, ${m.sheet.toFixed(1)}px, wanted ${want.toFixed(1)}px`);
