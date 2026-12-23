@@ -97,6 +97,29 @@ describe('question records', () => {
             'question 2 (catena-matt-1-12-15, leaf 55): item "scna" is not a scan part',
         ]);
     });
+
+    it('are refused when the status is not a known word, since a mistyped "open" shows the reader an unresolved citation as checked', async () => {
+        const { questionRecordProblems } = await import('./catena-provenance.js');
+        const q = { kind: 'attribution', status: 'open', item: 'scan', leaf: 16, entry: entry.id, question: 'Whose margin note is this?', excerpt: 'ixoAou- Dicy', concerns: 'citation' as const };
+        const shown = (status: string) => of({ reviews: [review(16, 'whole page')], questions: [{ ...q, status }] })[3].citation;
+        expect([shown('open'), shown('Open')]).toEqual(['unresolved', 'checked']);
+        for (const status of ['Open', 'opne', '', undefined]) expect(questionRecordProblems([{ ...q, status: status as string }], ['scan'])).toEqual([`question 1 (${entry.id}, leaf 16): status ${JSON.stringify(status)} is not one of open, answered, resolved`]);
+        for (const status of ['open', 'answered', 'resolved']) expect(questionRecordProblems([{ ...q, status }], ['scan'])).toEqual([]);
+        expect(questionRecordProblems([{ ...q, concerns: 'txt' as 'text' }], ['scan'])).toEqual([`question 1 (${entry.id}, leaf 16): concerns "txt" is not one of citation, attribution, text`]);
+    });
+});
+
+describe('page review records', () => {
+    it('are refused for an unknown scan or scope, a leaf or date of the wrong type, or no reviewer', async () => {
+        const { pageReviewProblems } = await import('./catena-provenance.js');
+        const good = review(14, 'margin citations');
+        expect(pageReviewProblems([good, review(15, 'whole page'), review(16, 'strips')], ['scan'])).toEqual([]);
+        expect(pageReviewProblems([good, { ...good, item: 'scna' }, { ...good, scope: 'margin citation' as 'margin citations' }, { ...good, leaf: '14' as unknown as number, reviewed: '14 Nov 2026', reviewer: ' ' }], ['scan'])).toEqual([
+            'page review 2 (scna leaf 14): item "scna" is not a scan part',
+            'page review 3 (scan leaf 14): scope "margin citation" is not one of whole page, strips, margin citations',
+            'page review 4 (scan leaf 14): leaf "14" is not a leaf number; no reviewer; reviewed is not a YYYY-MM-DD date',
+        ]);
+    });
 });
 
 describe('references in the Catena gate and its records', () => {

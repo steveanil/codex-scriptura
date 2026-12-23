@@ -36,7 +36,7 @@ import { catenaOcrProblems, loadCatenaOcrManifest } from './core/catena-ocr-arch
 import { catenaOracleProblems } from './core/catena-oracle-files.js';
 import { sha256String } from './core/checksums.js';
 import { verseRef } from './core/verse-ref.js';
-import { excerptSpan, findingQuestionProblem, type QuestionRecord } from './catena-provenance.js';
+import { excerptSpan, findingQuestionProblem, pageReadingProblems, type QuestionRecord } from './catena-provenance.js';
 import type { RawCommentaryEntry } from '@codex-scriptura/core';
 
 export type ReviewedDiscrepancy = {
@@ -135,9 +135,20 @@ export function unjoinedChapterHeads(report: Record<string, Pick<CatenaParseRepo
 
 export const DISCREPANCIES_FILE = path.resolve(import.meta.dirname, '..', 'corrections', 'catena-aurea.discrepancies.json');
 
+/** Recorded fields of each reviewed discrepancy that are missing or of the wrong type, one line per record: a review that lifts a finding says which page was read, when and what it shows. */
+export function discrepancyRecordProblems(reviewed: ReviewedDiscrepancy[], items: string[] = CATENA_SCANS.map((s) => s.item)): string[] {
+    return reviewed.flatMap((d, at) => {
+        const wrong = pageReadingProblems(d, items, { note: d.note });
+        return wrong.length ? [`reviewed discrepancy ${at + 1} (${String(d.kind)} ${String(d.id)}): ${wrong.join('; ')}`] : [];
+    });
+}
+
 export function loadDiscrepancies(file: string = DISCREPANCIES_FILE): ReviewedDiscrepancy[] {
     if (!fs.existsSync(file)) return [];
-    return JSON.parse(fs.readFileSync(file, 'utf-8')) as ReviewedDiscrepancy[];
+    const reviewed = JSON.parse(fs.readFileSync(file, 'utf-8')) as ReviewedDiscrepancy[];
+    const problems = discrepancyRecordProblems(reviewed);
+    if (problems.length) throw new Error(`[accept:catena] ${file}:\n  ${problems.join('\n  ')}`);
+    return reviewed;
 }
 
 /** Findings the review has not resolved: everything the allowlist does not name by id, kind and fingerprint. */

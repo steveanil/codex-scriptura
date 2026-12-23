@@ -6,6 +6,7 @@ import path from 'node:path';
 import { CATENA_SCANS, scanMapProblem, assignUniqueIds, readScanPages, scanSourceKey, inSample, navigationRangeProblems } from './import-catena-aurea.js';
 import { SOURCE_CHECKSUMS } from './core/source-checksums.js';
 import { RAPIDOCR_FORMAT } from './importers/rapidocr-json.js';
+import type { BlockJoin } from './importers/catena-corrections.js';
 
 const entry = (id: string, item: string): RawCommentaryEntry & { item: string } =>
     ({ id, item, startRef: 'John.1.14', endRef: 'John.1.14', content: 'x' });
@@ -101,6 +102,45 @@ describe('a sample of chapters (issue #541)', () => {
         expect(inSample(plain, 'Matt', new Set(['Matt.16']))).toBe(true);
         expect(inSample(plain, 'Matt', new Set(['Matt.15']))).toBe(false);
         expect(inSample(plain, 'Matt', undefined)).toBe(true);
+    });
+});
+
+describe('join records (issue #541)', () => {
+    it('stop the import, each named, for a missing reviewer, date or note, a leaf of the wrong type or a scan no part is', async () => {
+        const { importCatena } = await import('./import-catena-aurea.js');
+        // No scan is at this path, so an import that accepts its joins stops at the first one it reads
+        const run = (...joins: object[]) => () => importCatena({ joins: joins as BlockJoin[], corrections: [], lineCorrections: [], textsDir: '/nonexistent/catena', log: () => {} });
+        const good = { item: 'a6788682p201thomuoft', leaf: 180, first: { chapter: 15, verseStart: 39, verseEnd: 39 }, second: { chapter: 16, verseStart: 1, verseEnd: 4 }, reviewer: 'Claude (AI model)', reviewed: '2026-12-21', note: 'Page 573.' };
+        expect(run(good)).toThrow(/Missing/);
+        expect(run({ ...good, reviewer: '', reviewed: '21 Dec 2026', note: ' ' })).toThrow('join 1 (a6788682p201thomuoft 15:39): no reviewer; no note; reviewed is not a YYYY-MM-DD date');
+        expect(run(good, { ...good, item: 'nowhere', leaf: '180' })).toThrow('join 2 (nowhere 15:39): item "nowhere" is not a scan part; leaf "180" is not a leaf number');
+    });
+});
+
+describe('the questions and page reviews the import loads', () => {
+    const corrections = path.resolve(import.meta.dirname, '..', 'corrections');
+    const files = ['catena-aurea.questions.json', 'catena-aurea.page-reviews.json', 'catena-aurea.json'];
+    /** The real records with the first of one file changed, loaded as the import loads them. */
+    const loadWith = async (file: string, change: object) => {
+        const { loadProvenanceRecords } = await import('./import-catena-aurea.js');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catena-records-'));
+        try {
+            for (const f of files) {
+                const records = JSON.parse(fs.readFileSync(path.join(corrections, f), 'utf-8')) as object[];
+                fs.writeFileSync(path.join(dir, f), JSON.stringify(f === file ? [{ ...records[0], ...change }, ...records.slice(1)] : records));
+            }
+            return loadProvenanceRecords(dir);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    };
+
+    it('hold as they are on file, and a mistyped one stops the import', async () => {
+        const { reviews, questions } = await loadWith(files[0], {});
+        expect([reviews.length > 0, questions.length > 0]).toEqual([true, true]);
+        await expect(loadWith(files[0], { status: 'Open' })).rejects.toThrow('status "Open" is not one of open, answered, resolved');
+        await expect(loadWith(files[1], { scope: 'margin citation' })).rejects.toThrow('scope "margin citation" is not one of whole page, strips, margin citations');
+        await expect(loadWith(files[1], { reviewed: '14 Nov 2026' })).rejects.toThrow('reviewed is not a YYYY-MM-DD date');
     });
 });
 

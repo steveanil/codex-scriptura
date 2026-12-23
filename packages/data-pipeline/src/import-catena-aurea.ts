@@ -27,7 +27,8 @@ import { SOURCE_CHECKSUMS } from './core/source-checksums.js';
 import { parseCatenaPages, blockToEntry, allExcerpts, emptyReport, type CatenaBlock, type Gospel, type CatenaParseReport, type ScanEnd } from './importers/catena-aurea.js';
 import { applyCorrections, applyJoins, applyNavigationRanges, loadCorrections, loadJoins, loadLineCorrections, loadNavigationRanges, type BlockJoin, type Correction, type LineCorrection, type NavigationRange } from './importers/catena-corrections.js';
 import { unicodeAnomalies, unicodeSummary } from './catena-unicode-report.js';
-import { excerptProvenance, questionRecordProblems, type ProvenanceRecords, type QuestionRecord } from './catena-provenance.js';
+import { excerptProvenance, pageReadingProblems, pageReviewProblems, questionRecordProblems, type ProvenanceRecords, type QuestionRecord } from './catena-provenance.js';
+import type { PageReview } from './catena-review-queue.js';
 
 /**
  * The 1841 scans, one per part, in reading order. `chapters` is the range
@@ -146,6 +147,14 @@ export function correctionScopeProblems(corrections: Correction[], lineCorrectio
     return problems;
 }
 
+/** Recorded fields of each join that are missing or of the wrong type, one line per record, as navigation ranges are checked. */
+export function joinRecordProblems(joins: BlockJoin[], scans = CATENA_SCANS): string[] {
+    return joins.flatMap((j, at) => {
+        const wrong = pageReadingProblems(j, scans.map((s) => s.item), { reviewer: j.reviewer, note: j.note });
+        return wrong.length ? [`join ${at + 1} (${String(j.item)} ${j.first?.chapter}:${j.first?.verseStart}): ${wrong.join('; ')}`] : [];
+    });
+}
+
 /**
  * Recorded fields of each navigation range that are missing or of the wrong
  * type, one line per record, as gate exceptions are checked; and a block in
@@ -256,15 +265,17 @@ export function traceableProblem(entry: RawCommentaryEntry, pages: OcrPage[]): s
 export type ReviewIndex = Record<string, { item: string; excerptLeaves: number[] }>;
 
 /** The records excerpt provenance is derived from, as the correction files hold them. */
-export function loadProvenanceRecords(): ProvenanceRecords {
+export function loadProvenanceRecords(dir: string = path.resolve(import.meta.dirname, '..', 'corrections')): ProvenanceRecords {
     const read = <T>(name: string): T[] => {
-        const file = path.resolve(import.meta.dirname, '..', 'corrections', name);
+        const file = path.join(dir, name);
         return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf-8')) as T[]) : [];
     };
     const questions = read<QuestionRecord>('catena-aurea.questions.json');
-    const wrong = questionRecordProblems(questions, CATENA_SCANS.map((s) => s.item));
-    if (wrong.length) throw new Error(`[catena] catena-aurea.questions.json:\n  ${wrong.join('\n  ')}`);
-    return { reviews: read('catena-aurea.page-reviews.json'), citationCorrections: read('catena-aurea.json'), questions };
+    const reviews = read<PageReview>('catena-aurea.page-reviews.json');
+    const items = CATENA_SCANS.map((s) => s.item);
+    const wrong = [...questionRecordProblems(questions, items), ...pageReviewProblems(reviews, items)];
+    if (wrong.length) throw new Error(`[catena] ${wrong.length} provenance records refused:\n  ${wrong.join('\n  ')}`);
+    return { reviews, citationCorrections: read('catena-aurea.json'), questions };
 }
 
 export function importCatena(opts: ImportOptions = {}): { entries: RawCommentaryEntry[]; report: Record<string, CatenaParseReport>; review: ReviewIndex; transforms: Transform[]; retired: Transform[]; staleVerdicts: Transform[] } {
@@ -288,7 +299,8 @@ export function importCatena(opts: ImportOptions = {}): { entries: RawCommentary
     const unplaced = correctionScopeProblems(corrections, lineCorrections);
     if (unplaced.length) throw new Error(`[catena] ${unplaced.length} corrections refused:\n  ${unplaced.join('\n  ')}`);
     const joins = opts.joins ?? loadJoins();
-    for (const j of joins) if (!CATENA_SCANS.some((s) => s.item === j.item)) throw new Error(`[catena] a join for an item no scan has: ${j.item} leaf ${j.leaf}`);
+    const badJoins = joinRecordProblems(joins);
+    if (badJoins.length) throw new Error(`[catena] ${badJoins.length} joins refused:\n  ${badJoins.join('\n  ')}`);
     const navigationRanges = opts.navigationRanges ?? loadNavigationRanges();
     const badRanges = navigationRangeProblems(navigationRanges);
     if (badRanges.length) throw new Error(`[catena] ${badRanges.length} navigation ranges refused:\n  ${badRanges.join('\n  ')}`);

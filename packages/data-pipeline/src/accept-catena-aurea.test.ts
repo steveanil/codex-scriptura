@@ -162,6 +162,32 @@ describe('recorded fields of gate exceptions and questions', () => {
     });
 });
 
+describe('recorded fields of reviewed discrepancies', () => {
+    const good = { id: 'catena-matt-3-5-6#3', kind: 'text', findingFingerprint: '6c6166177d979a5c', item: 'a6788682p201thomuoft', leaf: 177, note: 'the page does not print it', reviewed: '2026-11-15' };
+
+    it('refuse a review that does not say which page was read, when, or what it shows, when the file is loaded', async () => {
+        const { loadDiscrepancies } = await import('./accept-catena-aurea.js');
+        const fs = await import('node:fs');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catena-discrepancies-'));
+        const load = (record: object) => {
+            const file = path.join(dir, 'd.json');
+            fs.writeFileSync(file, JSON.stringify([good, record]));
+            return () => loadDiscrepancies(file);
+        };
+        try {
+            expect(load(good)()).toEqual([good, good]);
+            expect(load({ ...good, leaf: undefined })).toThrow('reviewed discrepancy 2 (text catena-matt-3-5-6#3): leaf undefined is not a leaf number');
+            expect(load({ ...good, leaf: '177', item: 'a6788682p201thomouft' })).toThrow('item "a6788682p201thomouft" is not a scan part; leaf "177" is not a leaf number');
+            expect(load({ ...good, note: '', reviewed: '15 Nov 2026' })).toThrow('no note; reviewed is not a YYYY-MM-DD date');
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+        expect(loadDiscrepancies().length).toBeGreaterThan(0);
+    });
+});
+
 describe('a deferred omission and the excerpt the reader warns', () => {
     // Excerpt 2 of A runs from leaf 176 on to 177, which is held out
     const A = traced('catena-matt-15-32-38', [176, 176, 177, 177]);
