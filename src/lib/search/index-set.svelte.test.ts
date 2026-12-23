@@ -93,4 +93,37 @@ describe('SearchIndexSet', () => {
         expect(manager.getOrBuildIndex).toHaveBeenCalledTimes(1);
         expect(manager.releaseIndex).not.toHaveBeenCalled();
     });
+
+    it('renew() exchanges the index of a replaced text once the new one is built, and leaves the others alone', async () => {
+        const next = deferred();
+        manager.getOrBuildIndex.mockImplementation(async (id) => `${id}-old`);
+        const set = new SearchIndexSet();
+        set.sync(['KJV', 'WEB']);
+        await settle();
+        flushSync();
+        const before = set.readyKey;
+
+        manager.getOrBuildIndex.mockImplementation((id) => (id === 'KJV' ? next.promise : Promise.resolve(`${id}-old`)));
+        const renewed = set.renew();
+        await settle();
+        expect(set.readyIndexes(['KJV', 'WEB'])).toEqual(['KJV-old', 'WEB-old']);
+        expect(set.allReady(['KJV', 'WEB'])).toBe(true);
+
+        next.resolve('KJV-new');
+        await renewed;
+        flushSync();
+        expect(set.readyIndexes(['KJV', 'WEB'])).toEqual(['KJV-new', 'WEB-old']);
+        expect(set.readyKey).not.toBe(before);
+    });
+
+    it('an index still loading when its text is replaced is asked for again', async () => {
+        const old = deferred();
+        manager.getOrBuildIndex.mockReturnValueOnce(old.promise).mockResolvedValue('KJV-new');
+        const set = new SearchIndexSet();
+        set.sync(['KJV']);
+        await set.renew();
+        old.resolve('KJV-old');
+        await settle();
+        expect(set.readyIndexes(['KJV'])).toEqual(['KJV-new']);
+    });
 });

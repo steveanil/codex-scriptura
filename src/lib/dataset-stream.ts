@@ -4,9 +4,10 @@
  * A dataset arrives as parts: the split JSON files the manifest lists
  * today, `.csdata` chunks later. `manifestSource` yields one part at a
  * time, prefetching the next while the caller inserts the current one, so
- * the whole dataset is never held in memory twice. The yielded shape is
- * the seam between transport and storage: `installDatasetStream` in the
- * db package consumes any `AsyncIterable<DatasetPart<T>>`.
+ * at most two parts are in memory here (an update of an installed
+ * translation collects them all). The yielded shape is the seam between
+ * transport and storage: `installDatasetStream` in the db package consumes
+ * any `AsyncIterable<DatasetPart<T>>`.
  */
 
 import type { DatasetManifestEntry, DatasetPart } from '@codex-scriptura/core';
@@ -34,9 +35,9 @@ export function hasShape(record: unknown, shape: readonly string[]): boolean {
 /**
  * Yield the parts of a manifest entry in order. A missing or malformed
  * part throws rather than yielding a shorter dataset, so the install it
- * feeds aborts before writing its receipt: the dataset reads as missing
- * and is reinstalled from scratch on the next boot. (The previous copy is
- * already cleared by then; see installDatasetStream.)
+ * feeds aborts before writing its receipt. What the device then holds is
+ * installDatasetStream's business: an installed translation stays as it
+ * was, any other dataset reads as missing and is reinstalled next boot.
  */
 export async function* manifestSource<T>(entry: DatasetManifestEntry, opts: SourceOptions = {}): AsyncGenerator<DatasetPart<T>> {
     const { fetchFn = fetch, shape } = opts;

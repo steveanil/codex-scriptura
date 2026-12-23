@@ -13,10 +13,13 @@ type Entry = { index: SearchIndex | null; building: boolean; ready: boolean; fai
 
 export class SearchIndexSet {
     #entries = new SvelteMap<string, Entry>();
+    /** How often a ready index was exchanged for one of a newer text, and how often that was asked for. */
+    #exchanged = $state(0);
+    #renewals = 0;
 
-    /** The ready translations, as one string, so an effect can re-run only when that set changes. */
+    /** The ready translations, as one string, so an effect can re-run only when that set changes or one of them got a new index. */
     readyKey = $derived(
-        [...this.#entries].filter(([, e]) => e.ready).map(([id]) => id).sort().join(),
+        [...this.#entries].filter(([, e]) => e.ready).map(([id]) => id).sort().join() + (this.#exchanged ? `#${this.#exchanged}` : ''),
     );
 
     /** Hold exactly these translations: start loading the new ones, release the rest. */
@@ -34,7 +37,12 @@ export class SearchIndexSet {
 
         this.#entries.set(translationId, { index: null, building: true, ready: false, failed: false });
         try {
-            const index = await getOrBuildIndex(translationId);
+            let index: SearchIndex;
+            let asked: number;
+            do {
+                asked = this.#renewals;
+                index = await getOrBuildIndex(translationId);
+            } while (asked !== this.#renewals);
             // Released while it loaded: do not resurrect it
             if (!this.#entries.has(translationId)) {
                 releaseIndex(translationId);
@@ -45,6 +53,26 @@ export class SearchIndexSet {
             console.error(`Search index build failed for ${translationId}`, err);
             this.#entries.set(translationId, { index: null, building: false, ready: false, failed: true });
         }
+    }
+
+    /**
+     * A translation on the device was replaced: ask for every ready index
+     * again. The manager hands back the same one unless its text changed, and
+     * the old one keeps answering until the new one is built.
+     */
+    async renew(): Promise<void> {
+        this.#renewals++;
+        await Promise.all([...this.#entries].map(async ([id, entry]) => {
+            if (!entry.ready) return;
+            try {
+                const index = await getOrBuildIndex(id);
+                if (index === entry.index || this.#entries.get(id) !== entry) return;
+                this.#entries.set(id, { ...entry, index });
+                this.#exchanged++;
+            } catch (err) {
+                console.error(`Search index rebuild failed for ${id}`, err);
+            }
+        }));
     }
 
     release(translationId: string): void {

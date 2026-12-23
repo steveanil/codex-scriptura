@@ -9,6 +9,8 @@ export type SeedFailure = {
     /** Human-readable dataset name, e.g. "King James Version" */
     dataset: string;
     message: string;
+    /** It was an update that failed: the copy already on the device is whole and still in use. */
+    kept: boolean;
 };
 
 function createSeedStatusStore() {
@@ -33,9 +35,9 @@ function createSeedStatusStore() {
         step(label: string | null) {
             currentStep = label;
         },
-        fail(dataset: string, err: unknown) {
+        fail(dataset: string, err: unknown, kept = false) {
             const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-            failures = [...failures, { dataset, message }];
+            failures = [...failures, { dataset, message, kept }];
         },
         /** A retry is under way for this dataset: take its failure off the banner. */
         retract(dataset: string) {

@@ -20,6 +20,8 @@ export type DatasetProgress = {
 
 function createDatasetStatusStore() {
     let installed = $state<Set<string>>(new Set());
+    /** Which copy of each installed dataset the device holds, so a view can tell when the text it shows was replaced. */
+    let copies = $state.raw<ReadonlyMap<string, string>>(new Map());
     let phase = $state<DatasetPhase>('idle');
     /** Datasets this boot intends to install, in order, whether or not they have started. */
     let queue = $state<DatasetProgress[]>([]);
@@ -32,13 +34,21 @@ function createDatasetStatusStore() {
         if (subscribed) return;
         subscribed = true;
         observeInstalledDatasets().subscribe({
-            next: (rows) => { installed = new Set(rows.map((r) => r.id)); },
+            next: (rows) => {
+                installed = new Set(rows.map((r) => r.id));
+                copies = new Map(rows.map((r) => [r.id, `${r.version}:${r.contentHash ?? ''}`]));
+            },
             error: (err) => console.error('[datasets] live query failed:', err),
         });
     }
 
     function entry(id: string): DatasetProgress | undefined {
         return queue.find((q) => q.id === id);
+    }
+
+    /** Being replaced while its installed copy stays in use: `state` says installed, the progress displays say how far along. */
+    function isUpdating(q: DatasetProgress): boolean {
+        return installed.has(q.id) && q.fraction !== null && q.fraction < 1 && !(q.id in failed);
     }
 
     return {
@@ -49,17 +59,27 @@ function createDatasetStatusStore() {
         get failed() { return failed; },
         /** The dataset currently downloading, if any. */
         get active(): DatasetProgress | undefined {
-            return queue.find((q) => q.fraction !== null && q.fraction < 1 && !installed.has(q.id));
+            return queue.find((q) => isUpdating(q) || (q.fraction !== null && q.fraction < 1 && !installed.has(q.id)));
         },
         /** True once the boot-critical datasets are in and the reader may open. */
         get criticalDone() { return phase === 'enhancing' || phase === 'done'; },
         /** Datasets still to come this boot (queued or in flight). */
         get remaining(): DatasetProgress[] {
-            return queue.filter((q) => !installed.has(q.id) && !(q.id in failed));
+            return queue.filter((q) => isUpdating(q) || (!installed.has(q.id) && !(q.id in failed)));
+        },
+        isUpdating(id: string): boolean {
+            const q = entry(id);
+            return q !== undefined && isUpdating(q);
         },
 
         watch,
         isInstalled(id: string): boolean { return installed.has(id); },
+        /** The installed copy's identity: another value once the dataset was replaced, undefined while none is installed. */
+        copyOf(id: string): string | undefined { return copies.get(id); },
+        /** Every installed translation and which copy of it, as one string that changes only when one lands, is replaced or goes. */
+        get translationCopies(): string {
+            return [...copies].filter(([id]) => id.startsWith('translation:')).map(([id, copy]) => `${id}@${copy}`).sort().join();
+        },
         state(id: string): DatasetUiState {
             if (installed.has(id)) return 'installed';
             if (id in failed) return 'failed';

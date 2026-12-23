@@ -360,7 +360,7 @@ export function importUsfx(
     xmlPath: string,
     translationId: string,
     outputPath: string,
-    { notes: importNotes = true }: { notes?: boolean } = {},
+    { notes: importNotes = true, strongs: importStrongs = true }: { notes?: boolean; strongs?: boolean } = {},
 ): void {
     const xml = fs.readFileSync(xmlPath, 'utf-8');
     const verses: RawVerse[] = [];
@@ -416,8 +416,8 @@ export function importUsfx(
             const sourceSlice = xml.slice(verseStart, tok.index);
             const rawSlice = removeElements(sourceSlice, NOTE_TAGS);
 
-            // Extract lemma identifiers BEFORE stripping tags (no-op for current sources).
-            const lemmas = extractLemmas(rawSlice, LEMMA_ATTRS);
+            // Extract lemma identifiers BEFORE stripping tags. Without them no alignment is built either.
+            const lemmas = importStrongs ? extractLemmas(rawSlice, LEMMA_ATTRS) : '';
 
             // Extract words-of-Jesus ranges BEFORE stripping tags.
             const wjRanges = extractWjRanges(rawSlice);

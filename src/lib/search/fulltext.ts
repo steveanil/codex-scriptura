@@ -31,22 +31,29 @@ async function hydrate(ids: string[]): Promise<Map<string, VerseRecord>> {
     return byId;
 }
 
+const TEXT_ONLY_OPTIONS = { ...FULLTEXT_SEARCH_OPTIONS, fields: ['text'] };
+
 /**
  * Search every given index and return the top `limit` verses overall.
  * Indexes store ids only, so the text a multi-word query is re-ranked by,
  * and the records returned, are read from the verses table.
+ *
+ * `textOnly` indexes belong to translations not offered as Strong's-tagged:
+ * their `lemmas` field is not searched, because an index built before the
+ * numbers were withdrawn (#562) still holds them until it is rebuilt.
  */
 export async function searchFullText(
     indexes: SearchIndex[],
     query: string,
-    { limit = 50, testament = 'all' }: { limit?: number; testament?: Testament } = {},
+    { limit = 50, testament = 'all', textOnly }: { limit?: number; testament?: Testament; textOnly?: ReadonlySet<SearchIndex> } = {},
 ): Promise<FullTextHit[]> {
     const q = query.trim();
     if (!q) return [];
 
     let scored: { id: string; score: number }[] = [];
     for (const index of indexes) {
-        for (const r of index.search(q, FULLTEXT_SEARCH_OPTIONS)) scored.push({ id: r.id as string, score: r.score });
+        const options = textOnly?.has(index) ? TEXT_ONLY_OPTIONS : FULLTEXT_SEARCH_OPTIONS;
+        for (const r of index.search(q, options)) scored.push({ id: r.id as string, score: r.score });
     }
     if (testament !== 'all') {
         scored = scored.filter((r) => findBook(bookOfVerseId(r.id))?.testament === testament);

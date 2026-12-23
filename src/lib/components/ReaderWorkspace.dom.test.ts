@@ -79,6 +79,7 @@ import ReaderWorkspace from './ReaderWorkspace.svelte';
 import { navHistory } from '$lib/stores/navHistory.svelte';
 import { ui } from '$lib/stores/ui.svelte';
 import { toast } from '$lib/stores/toast.svelte';
+import { readerOpened } from '$lib/reader/opening';
 import { stubLog } from '../../../tests/stubs/reader/log';
 
 // bind:clientWidth needs one; jsdom has none.
@@ -161,6 +162,45 @@ const settle = async () => {
     }
     await new Promise((r) => setTimeout(r, 120));
 };
+
+describe('what waits for the reader to open (issue #562)', () => {
+    /** Whether the background installs, which the layout starts after this, may begin. */
+    async function mayInstall() {
+        let opened = false;
+        void readerOpened().then(() => { opened = true; });
+        await settle();
+        return opened;
+    }
+
+    it('the background installs, until every restored pane shows its chapter', async () => {
+        kv.set('splitPanes', { count: 2, locations: [{ book: 'Gen', chapter: 1, translation: 'KJV' }, { book: 'Ps', chapter: 2, translation: 'WEB' }] });
+        const releaseLead = holdChapter('Gen', 1);
+        render(ReaderWorkspace);
+        expect(await mayInstall()).toBe(false);
+        const releaseSecond = holdChapter('Ps', 2);
+        releaseLead();
+        expect(await mayInstall()).toBe(false);
+        releaseSecond();
+        expect(await mayInstall()).toBe(true);
+        expect(locations()).toEqual(['KJV:Gen.1', 'WEB:Ps.2']);
+    });
+
+    it('not a reader whose first chapter cannot be read, nor one that is gone', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        db.getChapter.mockRejectedValueOnce(new Error('disk'));
+        render(ReaderWorkspace);
+        expect(await mayInstall()).toBe(true);
+        error.mockRestore();
+        cleanup();
+
+        const release = holdChapter('Gen', 1);
+        const { unmount } = render(ReaderWorkspace);
+        expect(await mayInstall()).toBe(false);
+        unmount();
+        expect(await mayInstall()).toBe(true);
+        release();
+    });
+});
 
 describe('ReaderWorkspace navigation (issue #362)', () => {
     it('a cross-reference in pane 0 records both ends, persists settings and the URL, and flashes the verse', async () => {

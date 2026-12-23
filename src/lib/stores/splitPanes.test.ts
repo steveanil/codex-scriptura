@@ -184,6 +184,51 @@ describe('PaneState goTo', () => {
     });
 });
 
+describe('refreshText: the translation on screen was replaced behind the reader (issue #562)', () => {
+    /** From here on the canon answers with a new copy: other words, and Genesis with a fourth chapter. */
+    function replaceCopy() {
+        db.getChapter.mockImplementation(async (t: string, b: string, c: number) => [{ ...verse(t, b, c), text: 'new words' }]);
+        db.getChapterList.mockImplementation(async () => [1, 2, 3, 4]);
+    }
+
+    it('shows the new text without a loading state, keeping the place and the selection', async () => {
+        const pane = await makePane({ book: 'Gen', chapter: 2 });
+        const events = trackHooks(pane);
+        pane.selectedVerses = [1];
+        replaceCopy();
+        const seen: unknown[] = [];
+        const refreshed = pane.refreshText(() => seen.push(pane.verses[0].text));
+        expect([pane.loading, pane.verses[0].text]).toEqual([false, 'Gen 2:1']);
+        await refreshed;
+
+        expect(seen).toEqual(['Gen 2:1']);
+        expect(pane.verses[0].text).toBe('new words');
+        expect([pane.book, pane.chapter, pane.selectedVerses, pane.availableChapters]).toEqual(['Gen', 2, [1], [1, 2, 3, 4]]);
+        expect(events).toEqual([]);
+        expect(db.getEntitiesForChapter).toHaveBeenCalledTimes(2);
+    });
+
+    it('gives way to a move that starts while it reads, and that move reads the lists again', async () => {
+        const pane = await makePane({ book: 'Gen', chapter: 1 });
+        replaceCopy();
+        const slow = deferred<VerseRecord[]>();
+        db.getChapter.mockImplementationOnce(() => slow.promise);
+        const refreshed = pane.refreshText();
+        await pane.navigateToChapter(2);
+        slow.resolve([{ ...verse('KJV', 'Gen', 1), text: 'late' }]);
+        await refreshed;
+
+        expect([pane.chapter, pane.verses[0].osisId, pane.availableChapters]).toEqual([2, 'Gen.2.1', [1, 2, 3, 4]]);
+    });
+
+    it('leaves a chapter the new copy lacks on screen until the next move', async () => {
+        const pane = await makePane({ book: 'Gen', chapter: 3 });
+        db.getChapter.mockImplementation(async (t: string, b: string, c: number) => c === 3 ? [] : [verse(t, b, c)]);
+        await pane.refreshText();
+        expect(pane.verses.map((v) => v.osisId)).toEqual(['Gen.3.1']);
+    });
+});
+
 describe('PaneState start', () => {
     it('sets the whole location and loads it without firing hooks', async () => {
         const pane = new PaneState();
