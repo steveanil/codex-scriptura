@@ -82,6 +82,15 @@
     async function followTranslations() {
         try {
             availableTranslations = await readInstalledTranslations();
+            defaultTranslations = defaultSelection();
+            const installed = new Set(availableTranslations.map((t) => t.id));
+            const kept = selectedTranslations.filter((id) => installed.has(id));
+            if (kept.length < selectedTranslations.length) {
+                // Removed in another tab: left selected it would answer nothing, and may not even have a pill to take it off
+                selectedTranslations = kept.length > 0 ? kept : [...defaultTranslations];
+                if (query.trim()) runSearch();
+                await tick();
+            }
             await indexes.renew();
         } catch (err) {
             console.warn('[search] Could not re-read the installed translations:', err);
@@ -236,6 +245,12 @@
     let urlReady = $state(false);
     let defaultTranslations: string[] = ['KJV'];
 
+    /** KJV when installed, else the first installed; with nothing installed, what was the default before. */
+    function defaultSelection(): string[] {
+        const id = resolveActiveTranslation(undefined, availableTranslations.map((t) => t.id)).id;
+        return id ? [id] : defaultTranslations;
+    }
+
     function writeAddress() {
         // A topic still waiting for the index stays in the address until the user types
         const pending = pendingTopic;
@@ -323,10 +338,8 @@
         // (not yet downloaded via the Translation Manager) can't be searched.
         availableTranslations = await readInstalledTranslations();
         savedSearches = await getSavedSearches();
-        // Default selection: KJV when installed, else the first installed.
-        const defaultId = resolveActiveTranslation(undefined, availableTranslations.map((t) => t.id)).id;
-        if (defaultId) selectedTranslations = [defaultId];
-        defaultTranslations = [...selectedTranslations];
+        defaultTranslations = defaultSelection();
+        selectedTranslations = [...defaultTranslations];
 
         // A bare /search leaves alone whatever was typed while this loaded
         const restoring = page.url.search ? applyLink(page.url.searchParams) : undefined;

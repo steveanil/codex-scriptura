@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { db, installTranslationDataset } from '@codex-scriptura/db';
+import { db, installTranslationDataset, removeTranslationData } from '@codex-scriptura/db';
 import { strongsIndexDatasetId, translationDatasetId } from '@codex-scriptura/core';
 import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
 import { translationLibrary } from '$lib/stores/translationLibrary.svelte';
@@ -89,5 +89,28 @@ describe('an update that lands while the search page is open', () => {
 
         await fireEvent.click(screen.getByRole('radio', { name: 'Word Study' }));
         await waitFor(() => expect(lemmaIds()).toEqual(['H8064']));
+    });
+});
+
+describe('a translation removed in another tab while the search page is open', () => {
+    const lost = { id: 'LOST', name: 'LOST', abbreviation: 'LOST', language: 'en', license: 'PD', description: '', verseCount: 0 };
+    const install = () => installTranslationDataset(
+        { id: translationDatasetId('LOST'), version: 'd1', contentHash: 'd'.repeat(64), recordCount: 1, files: ['lost.json'], resourceId: 'lost' }, lost,
+        [{ id: 'LOST.Gen.1.1', translationId: 'LOST', book: 'Gen', chapter: 1, verse: 1, osisId: 'Gen.1.1', text: 'In the beginning God created the heavens' }],
+    );
+    const picked = () => [...document.querySelectorAll('.filter-pill.active')].map((p) => p.textContent!.trim());
+
+    it.each([['the only one selected', 'LOST', ['KJV']], ['one of two selected', 'LOST,ASV', ['ASV']]])('%s: the search goes on without it', async (_what, selected, left) => {
+        await installTranslationDataset({ id: translationDatasetId('KJV'), version: 'e1', contentHash: 'e'.repeat(64), recordCount: 1, files: ['kjv.json'], resourceId: 'kjv' },
+            { ...lost, id: 'KJV', name: 'KJV', abbreviation: 'KJV' }, [{ id: 'KJV.Gen.1.1', translationId: 'KJV', book: 'Gen', chapter: 1, verse: 1, osisId: 'Gen.1.1', text: 'In the beginning God created the heaven' }]);
+        await install();
+        open(`/search?q=beginning&mode=fulltext&translations=${selected}`);
+        await waitFor(() => expect(verses()).toBe(selected.split(',').length));
+        expect(picked()).toContain('LOST');
+
+        await removeTranslationData('LOST');
+        await waitFor(() => expect(picked()).toEqual(left));
+        await waitFor(() => expect(verses()).toBe(1));
+        expect(document.querySelector('.search-results')?.textContent).not.toMatch(/No results/);
     });
 });
