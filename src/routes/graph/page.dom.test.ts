@@ -159,13 +159,25 @@ describe('graph page selection', () => {
     it('dims a book by how it is linked: strongly, weakly or not at all', async () => {
         const container = await selectGenesis();
         const opacity = (name: string) => num(book(container, name), 'opacity');
-        for (const name of ['Genesis', 'Psalms', 'Exodus', 'Romans', 'Hebrews']) expect(opacity(name), name).toBe(1);
-        expect(opacity('Obadiah')).toBeLessThan(0.5);
-        expect(opacity('Jude')).toBeLessThan(opacity('Obadiah'));
+        const fill = (name: string) => num(book(container, name), 'fill-opacity');
+        for (const name of ['Genesis', 'Psalms', 'Exodus', 'Romans', 'Hebrews']) expect([opacity(name), fill(name)], name).toEqual([1, 1]);
+        // Only the fill of a weakly linked book fades; its outline has to stay readable
+        expect(opacity('Obadiah')).toBe(1);
+        expect(fill('Obadiah')).toBeLessThan(0.5);
+        expect(num(book(container, 'Obadiah'), 'stroke-width')).toBeGreaterThan(0);
+        expect(opacity('Jude')).toBeLessThan(0.5);
 
-        // The panel still names seven
-        expect(container.querySelectorAll('.link-row')).toHaveLength(7);
         await fireEvent.keyDown(window, { key: 'Escape' });
-        for (const name of ['Obadiah', 'Jude']) expect(opacity(name), name).toBe(1);
+        for (const name of ['Obadiah', 'Jude']) expect([opacity(name), fill(name)], name).toEqual([1, 1]);
+    });
+
+    it('lists the books the ring draws strong, both of a tie at the cut included', async () => {
+        const container = await selectGenesis();
+        const listed = [...container.querySelectorAll('.side-panel .row-name')].map((e) => e.textContent!.trim());
+        expect(listed).toEqual(['Psalms', 'Isaiah', 'Matthew', 'Job', 'Deuteronomy', 'Exodus', 'Romans', 'Hebrews']);
+        const drawn = [...container.querySelectorAll('circle.node')]
+            .filter((c) => num(c, 'opacity') === 1 && num(c, 'fill-opacity') === 1)
+            .map((c) => c.getAttribute('aria-label')!.replace('Focus ', ''));
+        expect(drawn.sort()).toEqual([...listed, 'Genesis'].sort());
     });
 });

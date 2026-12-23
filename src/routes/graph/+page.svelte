@@ -24,7 +24,6 @@
         rankByCrossReferences,
         rankLinks,
         strongestLinkFloor,
-        STRONGEST_LINKS,
         type Adjacency,
         type BookTotals,
         type RingEdge,
@@ -57,7 +56,9 @@
 
     // Nearly every book is linked to nearly every other, so drawing a
     // selection's links does not show which matter. The strongest, the ones the
-    // panel lists, keep full strength; the rest stay on the ring but faint.
+    // panel lists, keep full strength; the rest stay on the ring but faint. The
+    // books they reach fade too, by their fill alone: each circle is a button,
+    // on a phone without a label beside it, so its outline has to stay clear.
     const ownLinks = $derived(selectedBook ? rankLinks(adjacency, selectedBook) : []);
     const strongFloor = $derived(strongestLinkFloor(ownLinks));
 
@@ -307,10 +308,12 @@
         if (!selectedBook) return null;
         const node = layout.nodeById.get(selectedBook);
         if (!node) return null;
-        const links = ownLinks.slice(0, STRONGEST_LINKS).map(([id, weight]) => {
-            const n = layout.nodeById.get(id);
-            return { id, name: n?.name ?? id, weight, fill: n?.fill ?? OT_NODE_COLOR };
-        });
+        const links = ownLinks
+            .filter(([, weight]) => weight >= strongFloor)
+            .map(([id, weight]) => {
+                const n = layout.nodeById.get(id);
+                return { id, name: n?.name ?? id, weight, fill: n?.fill ?? OT_NODE_COLOR };
+            });
         return {
             name: node.name,
             section: node.section,
@@ -453,7 +456,8 @@
                         cy={n.y}
                         r={n.r}
                         fill={n.fill}
-                        opacity={dim ? 0.14 : isWeaklyLinked(n.id) ? 0.4 : 1}
+                        opacity={dim ? 0.14 : 1}
+                        fill-opacity={isWeaklyLinked(n.id) ? 0.4 : 1}
                         stroke={n.id === selectedBook ? 'var(--color-text-primary)' : connected && selectedBook ? 'color-mix(in srgb, var(--color-text-primary) 55%, transparent)' : 'transparent'}
                         stroke-width={n.id === selectedBook ? 3 : connected && selectedBook ? 1.5 : 0}
                         role="button"
@@ -688,14 +692,18 @@
     }
     .node {
         cursor: pointer;
-        transition: opacity 0.18s ease;
+        transition: opacity 0.18s ease, fill-opacity 0.18s ease;
         outline: none;
+    }
+    .node:hover,
+    .node:focus-visible {
+        opacity: 1;
+        fill-opacity: 1;
     }
     /* SVG ignores the global box-shadow focus ring, so draw it as a stroke */
     .node:focus-visible {
         stroke: var(--color-accent);
         stroke-width: 3px;
-        opacity: 1;
     }
     .ring-band {
         cursor: pointer;
