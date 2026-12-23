@@ -9,14 +9,18 @@
  * covers a selected verse, surviving a reload without downloading again,
  * reading with the network off, and every entry of the corpus shown, one
  * passage at a time (#537), with none of its markup left as text.
+ *
+ * It asks nothing of the Internet Archive. With E2E_NETWORK=1 it also
+ * checks that a scanned-page link still resolves there; without, the
+ * summary says that was not measured.
  */
-import { BASE, eachPassage, ensureServer, launch, makeChecker, openOutline, openReader, showPassage } from './harness.mjs';
+import { BASE, eachPassage, ensureServer, forgetDataset, launch, letTimersRun, makeChecker, openOutline, openReader, showPassage } from './harness.mjs';
 
 const DATASET = 'commentary:catena-aurea';
 const RESOURCE = 'catena-aurea';
 
 const server = await ensureServer();
-const { check, finish } = makeChecker();
+const { check, notMeasured, finish, abort } = makeChecker({ plan: 36 });
 const ctx = await launch();
 const page = await ctx.newPage();
 const pageErrors = [];
@@ -37,7 +41,7 @@ const stored = () => page.evaluate(async ([dataset, resource]) => {
 const manifest = await (await fetch(`${BASE}/data/manifest.json`)).json();
 const entry = manifest.datasets.find((d) => d.id === DATASET);
 check('the manifest carries the Catena dataset', !!entry, entry ? `${entry.recordCount} entries, version ${entry.version}` : 'missing: run setup:catena and copy');
-if (!entry) finish();
+if (!entry) abort('there is no Catena to read');
 
 async function openCommentary() {
     if (await page.locator('.study-rail').count() === 0) await page.click('.rail-toggle-btn');
@@ -67,12 +71,15 @@ async function goto(book, chapter) {
 
 // ── Installation ──
 await openReader(page);
+// Taken off the profile first, so every run sees it installed and not only the first on a fresh one
+await forgetDataset(page, DATASET, 'commentaryEntries');
 let state = await stored();
-for (let i = 0; i < 150 && state.receipt?.version !== entry.version; i++) {
-    await page.waitForTimeout(2000);
-    state = await stored();
-}
+check('to begin with the device holds no entry and no receipt', state.rows === 0 && !state.receipt, `${state.rows} rows, receipt ${state.receipt?.version}`);
+await page.goto(`${BASE}/read?book=Gen&chapter=1`);
+await page.waitForSelector('.verse[data-verse="1"]', { timeout: 60000 });
+for (const until = Date.now() + 180000; (state = await stored()).receipt?.version !== entry.version && Date.now() < until;) await page.waitForTimeout(250);
 check('the dataset installs in the background and leaves a receipt', state.receipt?.version === entry.version, `receipt ${state.receipt?.version}`);
+await page.waitForSelector('.seed-progress-strip', { state: 'detached', timeout: 60000 });
 check('every entry is stored under its resource', state.rows === entry.recordCount, `${state.rows} of ${entry.recordCount}`);
 
 // ── A book the commentary does not cover ──
@@ -116,8 +123,20 @@ check('every excerpt carries a provenance line', statuses.length > 20, JSON.stri
 check('unverified citations say so', (tally.unverified ?? 0) > 0 && unverifiedSaid);
 check('each excerpt links to its own scanned page', links.length === statuses.length && links.every((l) => /^https:\/\/archive\.org\/details\/catenaaureacomme00thomuoft\/page\/n\d+/.test(l.href) && l.target === '_blank' && /noopener/.test(l.rel)), links[0]?.href);
 check('citations are not turned into links', citationLinks === links.length);
-const leaf = await fetch(links[0].href, { redirect: 'follow' }).then((r) => r.status).catch((e) => String(e));
-check('a scanned-page link resolves at the Internet Archive', leaf === 200, String(leaf));
+// A real click opens the scan in a tab of its own. The archive's answer is stood in for, so what is checked is what the app asks for
+await ctx.route('https://archive.org/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>scan</title>' }));
+const scanLink = page.locator('.commentary-panel .page-link').first();
+const scanHref = await scanLink.getAttribute('href');
+await scanLink.scrollIntoViewIfNeeded();
+const [scan] = await Promise.all([ctx.waitForEvent('page', { timeout: 10000 }).catch(() => null), scanLink.click()]);
+await scan?.waitForLoadState().catch(() => {});
+check('a click on a scanned-page link opens that page in a new tab', !!scan && scan.url() === scanHref && scan.url() !== page.url(), `${scan?.url()} for ${scanHref}`);
+await scan?.close();
+await ctx.unroute('https://archive.org/**');
+if (process.env.E2E_NETWORK === '1') {
+    const leaf = await fetch(links[0].href, { redirect: 'follow' }).then((r) => r.status).catch((e) => String(e));
+    check('a scanned-page link resolves at the Internet Archive', leaf === 200, String(leaf));
+} else notMeasured('a scanned-page link resolves at the Internet Archive', 'it needs the network; run with E2E_NETWORK=1');
 
 // ── Following the passage ──
 await page.click('#next-chapter');
@@ -131,7 +150,7 @@ ids = await entryIds();
 check('selecting a verse goes to the passage that covers it, and only it is on show', JSON.stringify(ids) === '["catena-matt-6-13"]', ids.join(', '));
 // Straight after the move: only a double-click's second click takes a move back, never a deselect
 await page.click('.verse[data-verse="13"]');
-await page.waitForTimeout(500);
+await letTimersRun(page, 500);
 check('clearing the selection keeps that passage', JSON.stringify(await entryIds()) === '["catena-matt-6-13"]', (await entryIds()).join(', '));
 
 // ── Citation status ──
@@ -165,7 +184,9 @@ check('it links both scanned pages the excerpt runs over', JSON.stringify(await 
 requested.length = 0;
 await page.reload();
 await page.waitForSelector('.verse[data-verse="1"]', { timeout: 60000 });
-await page.waitForTimeout(4000);
+// Boot works through every dataset once the chapter is up; a download would be asked for by then
+await page.waitForSelector('.seed-progress-strip', { state: 'detached', timeout: 60000 });
+await letTimersRun(page, 2000);
 state = await stored();
 check('the receipt and rows survive a reload', state.receipt?.version === entry.version && state.rows === entry.recordCount);
 check('a reload does not download the commentary again', requested.length === 0, requested.join(' '));

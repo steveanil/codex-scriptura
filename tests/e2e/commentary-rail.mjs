@@ -3,7 +3,7 @@
  * between two commentaries (issue #366).
  *
  * Run with `pnpm test:e2e:commentary:rail` after static/data/ holds the
- * Catena. The first two parts use the shared profile. The third needs a
+ * Catena. All but the last part use the shared profile. The last needs a
  * second commentary, which no build ships yet, so it serves a small
  * fixture resource through the manifest by request interception and uses a
  * throwaway profile, which the fixture never leaves.
@@ -15,11 +15,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
-import { BASE, eachPassage, ensureServer, launch, makeChecker, openOutline, openReader, passageOnShow, showPassage } from './harness.mjs';
+import { atRest, BASE, eachPassage, ensureServer, launch, letTimersRun, makeChecker, openOutline, openReader, passageOnShow, showPassage, STUDY, wheelOver } from './harness.mjs';
 
 const shots = process.argv[2];
 const server = await ensureServer();
-const { check, finish } = makeChecker();
+const { check, finish } = makeChecker({ plan: 115 });
 const pageErrors = [];
 const watch = (page) => page.on('pageerror', (e) => pageErrors.push(String(e)));
 const entryIds = (page) => page.locator('.commentary-panel .entry').evaluateAll((els) => els.map((e) => e.dataset.entry));
@@ -36,10 +36,6 @@ await page.goto(`${BASE}/read?book=John&chapter=3`);
 await page.waitForSelector('.verse[data-verse="1"]', { timeout: 60000 });
 if (await page.locator('.study-rail').count() === 0) await page.click('.rail-toggle-btn');
 await page.waitForSelector('.study-rail');
-if (await page.locator('.rail-empty').count() === 0) {
-    await page.click('[aria-label="Rail options"]');
-    await page.getByRole('menuitem', { name: 'Close all tabs' }).click();
-}
 await page.waitForSelector('.rail-empty');
 check('the empty rail offers the commentary beside its other sections', await page.locator('.rail-empty-item', { hasText: 'Commentary' }).count() === 1);
 await page.locator('.rail-empty-item').first().click();
@@ -82,11 +78,8 @@ check('showing the rail again brings the commentary back as it was', allFrom(awa
 // Real wheel input. scrollIntoView, which the rest of this suite uses, also moves a clipped box that a person cannot scroll (issue #505).
 const textTop = () => page.locator('.commentary-panel .entry').evaluate((e) => e.getBoundingClientRect().top);
 const wheelOverCommentary = async (dy) => {
-    const body = await page.locator('.commentary-panel .passage-scroll').boundingBox();
     const before = await textTop();
-    await page.mouse.move(body.x + body.width / 2, body.y + body.height / 2);
-    await page.mouse.wheel(0, dy);
-    await page.waitForTimeout(300);
+    await wheelOver(page, '.commentary-panel .passage-scroll', dy);
     return Math.round(before - await textTop());
 };
 let moved = await wheelOverCommentary(600);
@@ -98,7 +91,7 @@ const narrowed = await page.evaluate(() => { const p = document.querySelector('.
 check('selecting a verse in another passage starts that passage at the top', narrowed.entries === 1 && narrowed.room > 600 && narrowed.top === 0, JSON.stringify(narrowed));
 await page.locator('.verse[data-verse="8"]').click();
 await page.setViewportSize({ width: 390, height: 844 });
-await page.waitForTimeout(400);
+await atRest(page, '.study-rail, .commentary-panel .entry');
 moved = await wheelOverCommentary(300);
 check('and in the phone sheet', moved === 300, `moved ${moved}px`);
 await page.setViewportSize({ width: 1440, height: 900 });
@@ -130,7 +123,7 @@ async function openSheetCommentary() {
         }
     }
     await page.waitForSelector('.commentary-panel .entry', { timeout: 20000 });
-    await page.waitForTimeout(600);
+    await atRest(page, '.study-rail, .commentary-panel .entry');
 }
 await openSheetCommentary();
 const box = await page.locator('.study-rail').boundingBox();
@@ -158,7 +151,7 @@ check('every scanned-page link and foot link in the chapter is a 44px target', t
 check('the verses stay readable above the sheet', await page.locator('.verse[data-verse="1"]').isVisible());
 if (shots) await page.screenshot({ path: path.join(shots, 'phone-sheet.png') });
 await page.locator('.rail-scrim').click({ position: { x: 195, y: 80 } }).catch(() => {});
-await page.waitForTimeout(400);
+await page.waitForSelector('.study-rail', { state: 'detached', timeout: 5000 }).catch(() => {});
 check('tapping outside the sheet puts it away', await page.locator('.study-rail').count() === 0);
 // Luke 1 has entries that sit on one page, whose label ("p. 42") is narrower than a target
 await page.goto(`${BASE}/read?book=Luke&chapter=1`);
@@ -293,7 +286,7 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
         await page.waitForFunction((p) => document.querySelector('.commentary-panel .entry')?.dataset.entry?.startsWith(p), `catena-${c.book.toLowerCase()}-${c.chapter}-`, { timeout: 20000 }).catch(() => {});
         for (const scale of [100, 150, 200]) {
             const bigger = await page.addStyleTag({ content: `html { font-size: ${scale}%; }` });
-            await page.waitForTimeout(300);
+            await atRest(page, '.study-rail, .commentary-panel .entry');
             const where = `${c.book} ${c.chapter} at ${w}px, text ${scale}%`;
             const s = await surveyTargets();
             await showPassage(page, c.entry);
@@ -341,8 +334,6 @@ const firstPassageOfJohn3 = async () => {
 async function soloJohn3() {
     await page.goto(`${BASE}/read?book=John&chapter=3`);
     await page.waitForSelector('.verse[data-verse="1"]', { timeout: 60000 });
-    if (await page.locator('.wn-got-it').count() > 0) await page.click('.wn-got-it');
-    if (await page.locator('.study-rail').count() > 0) await page.click('.study-rail .rail-close');
 }
 
 ctx = await launch();
@@ -386,7 +377,7 @@ await page.waitForFunction(() => document.activeElement?.classList.contains('pal
 await page.keyboard.type('commentary', { delay: 30 });
 // The verse hits, or that there are none, say the list has been worked out
 await page.waitForSelector('.palette .result-item, .palette-empty', { timeout: 10000 });
-await page.waitForTimeout(500);
+await letTimersRun(page, 500);
 const offeredOverDrawer = await paletteEntry().count();
 await page.keyboard.press('Escape');
 await page.waitForSelector('.palette', { state: 'detached', timeout: 5000 });
@@ -405,8 +396,8 @@ check('annotation drawer closed: the entry is back, and it opens the commentary 
 // Two panes: the first pane opens it, and the entry says so
 await soloJohn3();
 await page.keyboard.press('Control+\\');
-await page.waitForSelector('.pane-extra', { timeout: 10000 });
-await page.waitForTimeout(600);
+await page.waitForSelector('.pane-extra .verse[data-verse="1"]', { timeout: 30000 });
+await atRest(page, '.pane-wrapper');
 await typeInPalette('commentary');
 const splitSub = await paletteEntry().locator('.result-sublabel').innerText();
 check('two panes: the entry names the first pane, and no chapter', splitSub === "In the first pane's Study rail", splitSub);
@@ -422,6 +413,7 @@ await ctx.close();
 ctx = await launch({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 page = await ctx.newPage();
 watch(page);
+await openReader(page);
 await soloJohn3();
 await fromPalette('catena');
 shown = await firstPassageOfJohn3();
@@ -454,7 +446,7 @@ const letListCome = async () => {
     await page.evaluate(() => { window.__listHeld = false; });
     return waited;
 };
-const barDrawn = async () => { await page.waitForSelector('.commentary-panel .passage-ref', { timeout: 10000 }).catch(() => {}); await page.waitForTimeout(400); };
+const barDrawn = async () => { await page.waitForSelector('.commentary-panel .passage-ref', { timeout: 10000 }).catch(() => {}); await letTimersRun(page, 400); };
 async function askWhileHeld() {
     await soloJohn3();
     await holdList();
@@ -464,7 +456,7 @@ async function askWhileHeld() {
 await askWhileHeld();
 const entryBox = await paletteEntry().boundingBox();
 await page.mouse.click(entryBox.x + entryBox.width / 2, entryBox.y + entryBox.height / 2);
-await page.waitForTimeout(3500);
+await letTimersRun(page, 3500);
 const meanwhile = await focusedClass();
 let waited = await letListCome();
 await barDrawn();
@@ -484,7 +476,7 @@ const sentence = 'words typed for longer than three seconds';
 await page.keyboard.type(sentence, { delay: 90 });
 const typedIn = await page.locator('.picker-input').inputValue().catch(() => 'the input is gone');
 await letListCome();
-await page.waitForTimeout(400);
+await letTimersRun(page, 400);
 check('slow list, another tab opened and typing in an input: every letter lands there and focus stays', typedIn === sentence && await focusedClass() === 'picker-input', `"${typedIn}", focus on ${await focusedClass()}`);
 
 await askWhileHeld();
@@ -546,7 +538,7 @@ await ctx.route('**/data/manifest.json', async (route) => {
 await ctx.route(`**/data/${FIX.file}`, (route) => route.fulfill({ json: entries }));
 page = await ctx.newPage();
 watch(page);
-await openReader(page);
+await openReader(page, { ...STUDY, translations: ['KJV'] });
 const installed = () => page.evaluate(async (ids) => {
     const db = await new Promise((res, rej) => { const r = indexedDB.open('codex-scriptura'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
     const got = await Promise.all(ids.map((id) => new Promise((res) => { const q = db.transaction('datasets').objectStore('datasets').get(id); q.onsuccess = () => res(!!q.result); q.onerror = () => res(false); })));
@@ -554,7 +546,7 @@ const installed = () => page.evaluate(async (ids) => {
     return got.every(Boolean);
 }, ['commentary:catena-aurea', FIX.dataset]);
 let both = await installed();
-for (let i = 0; i < 150 && !both; i++) { await page.waitForTimeout(2000); both = await installed(); }
+for (const until = Date.now() + 180000; !both && Date.now() < until; both = await installed()) await page.waitForTimeout(250);
 check('two commentaries install side by side', both);
 await page.goto(`${BASE}/read?book=John&chapter=3`);
 await page.waitForSelector('.verse[data-verse="1"]', { timeout: 60000 });
@@ -635,16 +627,14 @@ const clickVerse = async (n) => {
 };
 await clickVerse(39);
 await panelAt(15);
-const view = await page.locator('.commentary-panel .passage-scroll').boundingBox();
-await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
-await page.mouse.wheel(0, 1500);
-await page.waitForTimeout(400);
+await wheelOver(page, '.commentary-panel .passage-scroll', 1500);
+await letTimersRun(page, 300);
 const start = await reading();
 const wentTo = [];
 await page.click('#next-chapter');
 await readerAt(16);
 await panelAt(16);
-await page.waitForTimeout(300);
+await atRest(page, '.commentary-panel .entry');
 wentTo.push(['Next chapter while following', 16, await reading()]);
 await page.click('.commentary-panel .follow-toggle');
 for (const [how, chapter, button, verse, press] of [['Go there', 15, '#prev-chapter', 39, '.go-there'], ['Follow on', 16, '#next-chapter', 1, '.follow-toggle']]) {
@@ -654,7 +644,7 @@ for (const [how, chapter, button, verse, press] of [['Go there', 15, '#prev-chap
     await page.waitForSelector('.commentary-panel .go-there');
     await page.click(`.commentary-panel ${press}`);
     await panelAt(chapter);
-    await page.waitForTimeout(300);
+    await atRest(page, '.commentary-panel .entry');
     wentTo.push([how, chapter, await reading()]);
 }
 const lostPlace = wentTo.filter(([, chapter, r]) => !(r.chapter === `Passages in Matthew ${chapter}` && r.id === start.id && r.block === start.block && Math.abs(r.offset - start.offset) <= 2));
