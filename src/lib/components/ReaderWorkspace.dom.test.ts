@@ -1055,10 +1055,32 @@ describe('a move made inside the reader is announced (issue #557)', () => {
         await heard();
         await altLeft();
         expect(await heard()).toEqual(['Genesis 2']);
+        button('Go back').focus();
         await press('Go back');
         expect(await heard()).toEqual(['Genesis 1']);
-        await press('Genesis 3');
+        // The trail has nothing further back now, and the button still has focus
+        expect(button('Go back').getAttribute('aria-disabled')).toBe('true');
+        expect(document.activeElement).toBe(button('Go back'));
+        await press('Go back');
+        expect(await heard()).toEqual([]);
+        expect(locations()).toEqual(['KJV:Gen.1']);
+
+        const crumb = button('Genesis 3');
+        crumb.focus();
+        await fireEvent.click(crumb);
         expect(await heard()).toEqual(['Genesis 3']);
+        expect(document.activeElement).toBe(crumb);
+        expect(crumb.textContent).toBe('Genesis 3');
+        expect(crumb.getAttribute('aria-current')).toBe('true');
+        expect(button('Genesis 1').getAttribute('aria-current')).toBeNull();
+        // It goes nowhere now, and is plain text again once focus has left it
+        await fireEvent.click(crumb);
+        expect(await heard()).toEqual([]);
+        crumb.blur();
+        await tick();
+        const trail = document.querySelector('.breadcrumb-trail') as HTMLElement;
+        expect(within(trail).getByText('Genesis 3').tagName).toBe('SPAN');
+        expect(within(trail).getAllByRole('button').map((b) => b.textContent)).toEqual(['Genesis 1', 'Genesis 2']);
     });
 
     it('a passage link in the text, in the notes and in a preview', async () => {

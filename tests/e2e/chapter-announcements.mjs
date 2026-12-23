@@ -124,8 +124,10 @@ try {
     await rememberFocus();
     await expectSaid('Alt+Left', () => page.keyboard.press('Alt+ArrowLeft'), 'Genesis 3', 'reader: Genesis 3');
     check('Alt+Left: focus stays where it was', await focused());
-    await expectSaid('the trail\'s Back button', () => page.click('.breadcrumb-back-btn'), 'Genesis 2', 'reader: Genesis 2');
-    await expectSaid('a crumb', () => page.click('.breadcrumb-item:has-text("Genesis 3")'), 'Genesis 3', 'reader: Genesis 3');
+    await expectPressed('the trail\'s Back button', page.locator('.breadcrumb-back-btn'), 'Genesis 2', 'reader: Genesis 2');
+    await expectPressed('the trail\'s Back button, to the start of the trail', page.locator('.breadcrumb-back-btn'), 'Genesis 1', 'reader: Genesis 1');
+    await expectPressed('the trail\'s Back button with nothing further back', page.locator('.breadcrumb-back-btn'), 'Genesis 1', null);
+    await expectPressed('a crumb', page.locator('.breadcrumb-item:has-text("Genesis 3")'), 'Genesis 3', 'reader: Genesis 3');
     // A cross-reference, and Back from it, while the trail (six chapters) still holds them all
     await pick('Gen 1');
     await waitForHeading('Genesis 1');
@@ -135,7 +137,21 @@ try {
     await expectSaid('a cross-reference', () => page.click('.xref-pill:has-text("John 1:1")'), 'John 1', 'reader: John 1');
     await setLayer(/Cross-references/, false);
     await expectSaid('Alt+Left from it', () => page.keyboard.press('Alt+ArrowLeft'), 'Genesis 1', 'reader: Genesis 1');
+    const onTrigger = () => page.evaluate(() => document.activeElement?.id === 'book-selector-toggle');
     await expectSaid('the passage picker', () => pick('Gen 50'), 'Genesis 50', 'reader: Genesis 50');
+    check('the passage picker: focus is back on its trigger', await onTrigger());
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.classList.contains('picker-input'));
+    await page.locator('.chapter-btn', { hasText: /^49$/ }).focus();
+    await expectSaid('a chapter button in the picker', () => page.keyboard.press('Enter'), 'Genesis 49', 'reader: Genesis 49');
+    check('a chapter button in the picker: focus is back on its trigger', await onTrigger());
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.classList.contains('picker-input'));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.passage-picker', { state: 'detached' });
+    check('Escape in the picker: focus is back on its trigger', await onTrigger());
+    await pick('Gen 50');
+    await waitForHeading('Genesis 50');
     await expectPressed('Next chapter over the end of a book', next, 'Exodus 1', 'reader: Exodus 1');
     await pick('Ruth 1');
     await waitForHeading('Ruth 1');

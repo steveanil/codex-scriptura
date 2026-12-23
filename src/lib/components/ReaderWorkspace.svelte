@@ -239,6 +239,11 @@
         });
     }
 
+    // The chapter on screen is plain text in the trail. The crumb that was
+    // pressed to get there stays a button until focus leaves it: turned into
+    // text at once, it would drop the focus to the page (issue #557).
+    let pressedCrumb = $state<string | null>(null);
+
     /** Breadcrumb click: records both ends like a move and brings the URL and saved location along. */
     async function jumpToHistoryEntry(entry: NavEntry) {
         if (entry.book === pane0.book && entry.chapter === pane0.chapter) return;
@@ -1090,7 +1095,7 @@
     <!-- Navigation History Breadcrumb Strip -->
     {#if navHistory.entries.length > 1}
         <div class="nav-breadcrumb-strip">
-            <button class="breadcrumb-back-btn" onclick={() => navigate({ mode: 'return' })} title="Go back (Alt+←)" aria-label="Go back" disabled={!navHistory.canGoBack}>
+            <button class="breadcrumb-back-btn" onclick={() => navigate({ mode: 'return' })} title="Go back (Alt+←)" aria-label="Go back" aria-disabled={!navHistory.canGoBack}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M19 12H5M12 19l-7-7 7-7" />
                 </svg>
@@ -1098,12 +1103,18 @@
             <div class="breadcrumb-trail">
                 {#each navHistory.entries as entry, i}
                     {#if i > 0}<span class="breadcrumb-sep">&rarr;</span>{/if}
-                    {#if entry.book === pane0.book && entry.chapter === pane0.chapter}
-                        <span class="breadcrumb-current">{bookDisplayName(entry.book)} {entry.chapter}</span>
+                    {@const here = entry.book === pane0.book && entry.chapter === pane0.chapter}
+                    {@const name = `${bookDisplayName(entry.book)} ${entry.chapter}`}
+                    {#if here && pressedCrumb !== name}
+                        <span class="breadcrumb-current">{name}</span>
                     {:else}
-                        <button class="breadcrumb-item" onclick={() => jumpToHistoryEntry(entry)}>
-                            {bookDisplayName(entry.book)} {entry.chapter}
-                        </button>
+                        <button
+                            class="breadcrumb-item"
+                            class:breadcrumb-current={here}
+                            aria-current={here ? 'true' : undefined}
+                            onclick={() => { pressedCrumb = name; jumpToHistoryEntry(entry); }}
+                            onblur={() => { pressedCrumb = null; }}
+                        >{name}</button>
                     {/if}
                 {/each}
             </div>
@@ -1298,10 +1309,14 @@
         opacity: 0.5;
     }
 
-    .breadcrumb-current {
+    .breadcrumb-current,
+    .breadcrumb-current:hover {
         color: var(--color-text-primary);
+        background: none;
         font-weight: 600;
         white-space: nowrap;
+        padding: 0;
+        cursor: default;
     }
 
     /* ─── Panes Row ─────────────────────────────────── */
