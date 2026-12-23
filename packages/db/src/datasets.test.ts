@@ -316,6 +316,22 @@ describe('reconciliation', () => {
             expect(await held()).toEqual(before);
         });
 
+        it.each<[string, () => Promise<unknown>]>([
+            ['removed', () => m.removeTranslationData('ASV')],
+            ['updated', () => m.installTranslationDataset(entry('translation:asv', 'a3', 1), asv, [verse(1, 'from the other tab')])],
+        ])('writes nothing when another tab %s the copy while the parts arrived, and that is no failure', async (_what, otherTab) => {
+            let theirs: unknown;
+            const progress: number[] = [];
+            const receipt = await update((async function* () {
+                yield { records: NEW, index: 0, count: 1 };
+                await otherTab();
+                theirs = await held();
+            })(), 3, (f) => progress.push(f));
+            expect(await held()).toEqual(theirs);
+            expect(receipt).toEqual(await m.getInstalledDataset('translation:asv'));
+            expect(progress.at(-1)).toBe(1);
+        });
+
         it('stays readable while the parts arrive, then changes places with the new copy, its postings and its search index in one step', async () => {
             const progress: number[] = [];
             const during: unknown[] = [];

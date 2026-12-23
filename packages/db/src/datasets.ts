@@ -94,6 +94,10 @@ const receiptFor = (entry: DatasetManifestEntry, recordCount: number, resourceId
  * An installed dataset whose plan says `keepUntilReplaced` is replaced
  * whole instead (see `replaceInstalled`): whatever goes wrong, the copy the
  * device holds stays as it was.
+ *
+ * Resolves to the receipt the device now holds for the dataset: the one just
+ * written, or, when another tab replaced or removed the copy meanwhile,
+ * that tab's receipt or undefined.
  */
 export async function installDatasetStream<T>(
     entry: DatasetManifestEntry,
@@ -101,8 +105,9 @@ export async function installDatasetStream<T>(
     parts: AsyncIterable<DatasetPart<T>>,
     onProgress?: (fraction: number) => void,
     resourceId?: string,
-): Promise<InstalledDataset> {
-    if (plan.keepUntilReplaced && await db.datasets.get(entry.id)) return replaceInstalled(entry, plan, parts, onProgress, resourceId);
+): Promise<InstalledDataset | undefined> {
+    const held = plan.keepUntilReplaced ? await db.datasets.get(entry.id) : undefined;
+    if (held) return replaceInstalled(entry, held, plan, parts, onProgress, resourceId);
 
     await db.transaction('rw', [...plan.tables, db.datasets], async () => {
         await plan.clear();
@@ -130,14 +135,20 @@ export async function installDatasetStream<T>(
  * whole is checked before the database is touched, and the one transaction
  * that follows either commits the new copy with its receipt or, on any
  * error or a closed tab, leaves the old one with its own.
+ *
+ * `held` is the receipt of the copy being replaced. The callers' locks reach
+ * no further than their own tab, so if another one updated or removed that
+ * copy during the download, this writes nothing: it would undo a newer
+ * update or bring back a translation the user has just removed.
  */
 async function replaceInstalled<T>(
     entry: DatasetManifestEntry,
+    held: InstalledDataset,
     plan: StreamInstallPlan<T>,
     parts: AsyncIterable<DatasetPart<T>>,
     onProgress?: (fraction: number) => void,
     resourceId?: string,
-): Promise<InstalledDataset> {
+): Promise<InstalledDataset | undefined> {
     const records: T[] = [];
     for await (const part of parts) {
         for (const record of part.records) records.push(record);
@@ -151,6 +162,11 @@ async function replaceInstalled<T>(
 
     // Only Dexie calls are awaited in here; anything else would let the transaction commit early
     const row = await db.transaction('rw', [...plan.tables, db.datasets], async () => {
+        const now = await db.datasets.get(entry.id);
+        if (now?.version !== held.version || now.contentHash !== held.contentHash || now.installedAt !== held.installedAt) {
+            console.log(`[datasets] ${entry.id}: the installed copy was ${now ? 'replaced' : 'removed'} in another tab; this update was not written`);
+            return now;
+        }
         await plan.clear();
         const recordCount = await plan.insertPart(records, (fraction) => onProgress?.((1 + fraction) / 2));
         await plan.finish?.(recordCount);
@@ -192,7 +208,7 @@ export function installWholeTable<T extends { id: string }>(
     table: DatasetTable<T>,
     records: T[],
     onProgress?: (fraction: number) => void,
-): Promise<InstalledDataset> {
+): Promise<InstalledDataset | undefined> {
     return installDatasetStream(entry, wholeTablePlan(table), singlePart(records), onProgress);
 }
 
@@ -281,6 +297,6 @@ export function installTranslationDataset(
     translation: Translation,
     verses: VerseRecord[],
     onProgress?: (fraction: number) => void,
-): Promise<InstalledDataset> {
+): Promise<InstalledDataset | undefined> {
     return installDatasetStream(entry, translationInstallPlan(translation), singlePart(verses), onProgress);
 }

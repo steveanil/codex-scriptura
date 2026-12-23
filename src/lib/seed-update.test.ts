@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatasetManifest, DatasetManifestEntry, RawVerse, ResourceDescriptor, StrongsPosting, TranslationMeta } from '@codex-scriptura/core';
 import { strongsIndexDatasetId, translationDatasetId } from '@codex-scriptura/core';
-import { db, getChapter, getInstalledDataset, strongsSearch } from '@codex-scriptura/db';
+import { db, getChapter, getInstalledDataset, installTranslationDataset, removeTranslationData, strongsSearch } from '@codex-scriptura/db';
 import { resetDataManifest } from './data-manifest';
 import { seedCritical, seedEnhancements } from './seed';
 import { datasetStatus } from './stores/datasetStatus.svelte';
@@ -19,7 +19,7 @@ type Deploy = Record<string, unknown>;
 let deploy: Deploy = {};
 /** Status answered for a file instead of its content. */
 let statuses: Record<string, number> = {};
-/** Runs when a verses file is asked for, before it is answered. */
+/** Runs when a verses file is asked for, before it is answered: a stall, or what another tab does meanwhile. */
 let onVerses: (() => Promise<unknown>) | null = null;
 const fakeFetch = vi.fn(async (input: string | URL | Request) => {
     const name = String(input).split('/').pop()!;
@@ -246,6 +246,44 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s, when the download o
         expect((await getChapter(id, 'Gen', 1)).map((v) => v.text)).toEqual(NEW_VERSES.map((v) => v.text));
         expect(seedStatus.failures).toEqual([]);
         expect(datasetStatus.phase).toBe('done');
+    });
+});
+
+describe('an update while another tab changes the same translation', () => {
+    it('removed there during the download: it stays removed, and nothing is reported or left to do', async () => {
+        await installOnly('ASV');
+        await start(deployOf('ASV', corrected));
+        onVerses = async () => {
+            onVerses = null;
+            await removeTranslationData('ASV');
+            await db.kv.put({ id: 'wantedTranslations', value: [] });
+        };
+        await seedEnhancements();
+
+        expect(await held('ASV')).toEqual({ verses: [], postings: [], indexes: [], receipt: undefined, postingsReceipt: undefined });
+        expect((await db.translations.get('ASV'))?.verseCount).toBe(0);
+        expect(seedStatus.failures).toEqual([]);
+        expect(datasetStatus.queue.map((d) => d.id)).not.toContain('translation:asv');
+    });
+
+    it('updated there first: that copy is left as it is', async () => {
+        await installOnly('ASV');
+        const next = deployOf('ASV', corrected);
+        await start(next);
+        const entry = (next['manifest.json'] as DatasetManifest).datasets[0];
+        const theirs = NEW_VERSES.map((v) => ({ id: `ASV.${v.osisId}`, translationId: 'ASV', book: v.book, chapter: v.chapter, verse: v.verse, osisId: v.osisId, text: `${v.text} (the other tab)` }));
+        let afterTheirs: Awaited<ReturnType<typeof held>> | undefined;
+        onVerses = async () => {
+            onVerses = null;
+            await installTranslationDataset(entry, (await db.translations.get('ASV'))!, theirs);
+            afterTheirs = await held('ASV');
+        };
+        await seedEnhancements();
+
+        expect(afterTheirs?.verses).toHaveLength(4);
+        expect(await held('ASV')).toEqual(afterTheirs);
+        expect(seedStatus.failures).toEqual([]);
+        await vi.waitFor(() => expect(datasetStatus.remaining.map((d) => d.id)).not.toContain('translation:asv'));
     });
 });
 

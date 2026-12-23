@@ -83,19 +83,25 @@ async function pendingDataset(id: string): Promise<DatasetManifestEntry | null> 
     return entry;
 }
 
-/** Stream a manifest entry's parts into the database, reporting progress to the status store. */
+/**
+ * Stream a manifest entry's parts into the database, reporting progress to
+ * the status store. Resolves to the number of records installed, or null
+ * when another tab removed the dataset during its update: that is no failure
+ * and nothing is still to come, so it leaves this boot's plan.
+ */
 async function streamInstall<T>(
     entry: DatasetManifestEntry,
     plan: StreamInstallPlan<T>,
     parts: AsyncIterable<{ records: T[]; index: number; count: number }>,
     onProgress?: (fraction: number) => void,
-): Promise<number> {
+): Promise<number | null> {
     datasetStatus.progress(entry.id, 0);
     const row = await installDatasetStream(entry, plan, parts, (fraction) => {
         datasetStatus.progress(entry.id, fraction);
         onProgress?.(fraction);
     }, entry.resourceId);
-    return row.recordCount;
+    if (!row) datasetStatus.drop(entry.id);
+    return row?.recordCount ?? null;
 }
 
 // ─── Translations ──────────────────────────────────────────
@@ -167,7 +173,7 @@ async function seedTranslationLocked(manifest: TranslationCatalogEntry, onProgre
     seedStatus.step(`Loading ${manifest.name}…`);
     const parts = mapParts(manifestSource<RawVerse>(entry, { shape: VERSE_SHAPE }), toVerseRecord(manifest.id));
     const count = await streamInstall(entry, translationInstallPlan(catalogRecord(manifest, 0)), parts, onProgress);
-    console.log(`[seed] ${manifest.id}: ${count} verses loaded.`);
+    if (count !== null) console.log(`[seed] ${manifest.id}: ${count} verses loaded.`);
 }
 
 const seedTranslation = (manifest: TranslationCatalogEntry, onProgress?: (fraction: number) => void) =>
