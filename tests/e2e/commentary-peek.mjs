@@ -733,14 +733,15 @@ try {
     let s = await strip();
     c = await controls();
     check(`${four} the commentary, opened last, has its tab in view, and it takes a tap at its centre`, s.tabs === 4 && s.selected === 'Commentary' && s.seen && !faults(c), `${s.selected} ${s.at}; ${faults(c) || 'no faults'}`);
-    const overStrip = async (dx) => {
-        const b = await page.locator('.study-rail .rail-tabs').boundingBox();
+    // By exactly what is left to scroll: a wheel past the strip's start is Chrome's gesture for going back
+    const scrollStrip = async (to) => {
+        const b = await page.locator('.study-rail .rail-tabs').boundingBox(), now = await strip();
         await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-        await page.mouse.wheel(dx, 0);
+        await page.mouse.wheel(to === 'start' ? -now.scroll : now.most - now.scroll, 0);
         await sleep(400);
     };
     step = `${four}: scrolling the strip by hand`;
-    await overStrip(-600);
+    await scrollStrip('start');
     const put = await strip();
     // The commentary saves its place in its tab once its own scroll rests, which must not move the strip
     await wheel(60);
@@ -756,7 +757,7 @@ try {
     step = `${four}: tapping tabs`;
     s = await tapTab('Who\'s here');
     check(`${four} a tap on Who's here selects it, in view`, s.selected === 'Who\'s here' && s.seen, `${s.selected} ${s.at}`);
-    await overStrip(600);
+    await scrollStrip('end');
     s = await tapTab('Commentary');
     check(`${four} and one on Commentary, after a scroll by hand, selects that, in view`, s.selected === 'Commentary' && s.seen, `${s.selected} ${s.at}`);
     for (const [w, h] of [[320, 480], ...SIDE]) {
