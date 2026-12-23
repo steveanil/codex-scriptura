@@ -413,13 +413,13 @@ await listen();
     await open('John', 3);
     await goToVerse(5);
     await press('Space', 'Control+k');
-    await page.waitForSelector('.palette');
+    await page.waitForFunction(() => document.activeElement?.closest('.palette'), null, { timeout: 5000 });
     await page.keyboard.type('open commentary');
     await page.waitForFunction(() => /Open commentary/.test(document.querySelector('.palette')?.textContent ?? ''), null, { timeout: 5000 });
     await press('Escape');
     check('Escape in the palette closes the palette only', await page.locator('.palette').count() === 0 && (await selected()).join() === '5');
     await press('Control+k');
-    await page.waitForSelector('.palette');
+    await page.waitForFunction(() => document.activeElement?.closest('.palette'), null, { timeout: 5000 });
     await page.keyboard.type('open commentary');
     await page.waitForFunction(() => /Open commentary/.test(document.querySelector('.palette')?.textContent ?? ''), null, { timeout: 5000 });
     await press('Enter');
@@ -482,6 +482,22 @@ await listen();
         }
     }
     await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Forced colours, as in Windows contrast themes: no shadows, no backgrounds of ours
+    await open('Gen', 1);
+    await goToVerse(2);
+    for (const colorScheme of ['dark', 'light']) {
+        await page.emulateMedia({ forcedColors: 'active', colorScheme });
+        const seen = await page.evaluate(() => {
+            const ink = (e) => getComputedStyle(e).color;
+            const v = document.activeElement.closest('.verse'), other = document.querySelector('.verse[data-verse="5"]');
+            const names = [...document.querySelectorAll('.verse mark')];
+            return { ring: getComputedStyle(v).outlineWidth, colour: getComputedStyle(v).outlineColor, page: getComputedStyle(document.body).backgroundColor, none: getComputedStyle(other).outlineStyle, names: names.length, unlike: names.filter((m) => ink(m) !== ink(m.closest('.verse'))).length, name: names[0] && ink(names[0]), text: ink(v) };
+        });
+        check(`forced colours, ${colorScheme}: the verse in use has its ring`, seen.ring === '3px' && seen.colour !== seen.page && seen.none === 'none', `${seen.ring} ${seen.colour} on ${seen.page}`);
+        check(`forced colours, ${colorScheme}: names are drawn in the colour of the text around them`, seen.names > 0 && seen.unlike === 0, `${seen.unlike} of ${seen.names} differ; name ${seen.name}, text ${seen.text}, page ${seen.page}`);
+    }
+    await page.emulateMedia({ forcedColors: null, colorScheme: null });
 }
 {
     await open('Ps', 119);
