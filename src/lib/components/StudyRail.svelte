@@ -108,13 +108,30 @@
         }
     }
 
+    // The strip scrolls sideways with no scrollbar, so it brings the selected tab into view itself: when the
+    // selection, the number of tabs or the window's width changes, and never on another update of the tabs
+    // (the commentary saves its place there), which would take back a scroll made by hand.
+    let strip = $state<HTMLElement>();
+    let windowWidth = $state(0);
+    const tabCount = $derived(rail.tabs.length);
+    $effect(() => {
+        void rail.activeId;
+        void tabCount;
+        void windowWidth;
+        const tab = strip?.querySelector('[aria-selected="true"]')?.getBoundingClientRect();
+        if (!strip || !tab) return;
+        const box = strip.getBoundingClientRect(), left = box.left + strip.clientLeft;
+        if (tab.left < left) strip.scrollLeft += tab.left - left;
+        else if (tab.right > box.right) strip.scrollLeft += tab.right - box.right;
+    });
+
     function closeActive() {
         if (active) rail.close(active.id);
         else rail.hide();
     }
 </script>
 
-<svelte:window onkeydown={(e) => { if (menuOpen && e.key === 'Escape') menuOpen = false; }} />
+<svelte:window bind:innerWidth={windowWidth} onkeydown={(e) => { if (menuOpen && e.key === 'Escape') menuOpen = false; }} />
 
 <!-- Scrim behind the phone sheet; tapping it hides the rail (tabs stay) -->
 <div class="rail-scrim" onclick={() => rail.hide()} role="presentation"></div>
@@ -191,7 +208,7 @@
     </header>
 
     {#if rail.tabs.length > 1}
-        <div class="rail-tabs" role="tablist" aria-label="Open panels">
+        <div class="rail-tabs" bind:this={strip} role="tablist" aria-label="Open panels">
             {#each rail.tabs as t, i (t.id)}
                 <button
                     class="rail-tab"
