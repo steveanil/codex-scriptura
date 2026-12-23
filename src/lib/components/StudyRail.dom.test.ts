@@ -97,4 +97,67 @@ describe('StudyRail', () => {
         await fireEvent.click(getByTitle('Rail options'));
         expect(queryByText('Open commentary')).toBeNull();
     });
+
+    describe('the grip of the phone sheet (#592)', () => {
+        function grip() {
+            const rail = new StudyRailState();
+            rail.show({ id: 'commentary', kind: 'commentary', title: 'Commentary' });
+            const { getByRole } = mount(rail);
+            const button = getByRole('button', { name: 'Study rail at full height' });
+            // jsdom has no pointer capture
+            button.setPointerCapture = vi.fn();
+            const drag = async (dy: number, pointerType: string) => {
+                await fireEvent(button, new PointerEvent('pointerdown', { bubbles: true, pointerType, clientY: 400 }));
+                await fireEvent(button, new PointerEvent('pointerup', { bubbles: true, pointerType, clientY: 400 + dy }));
+            };
+            return { button, drag, full: () => button.getAttribute('aria-expanded') };
+        }
+
+        it('is moved by a plain click, says which stop it is at, and keeps its name', async () => {
+            const { button, full } = grip();
+            expect(full()).toBe('false');
+            await fireEvent.click(button);
+            expect(full()).toBe('true');
+            expect(button.getAttribute('aria-label')).toBe('Study rail at full height');
+            await fireEvent.click(button);
+            expect(full()).toBe('false');
+        });
+
+        it('a mouse drag moves it once: the click it ends in does not take it back, and the next click counts', async () => {
+            const { button, drag, full } = grip();
+            await drag(-120, 'mouse');
+            expect(full()).toBe('true');
+            await fireEvent.click(button, { detail: 1 });
+            expect(full()).toBe('true');
+            await fireEvent.click(button, { detail: 1 });
+            expect(full()).toBe('false');
+        });
+
+        it('a press that moves less than 40px is a press for a mouse, a pen and a finger alike', async () => {
+            for (const [pointerType, dy] of [['mouse', -6], ['mouse', -39], ['pen', -20], ['touch', -8]] as const) {
+                const { button, drag, full } = grip();
+                await drag(dy, pointerType);
+                expect(full()).toBe('false');
+                await fireEvent.click(button, { detail: 1 });
+                expect(full(), `${pointerType} ${dy}px`).toBe('true');
+                cleanup();
+            }
+            const { button, drag, full } = grip();
+            await drag(-40, 'mouse');
+            expect(full()).toBe('true');
+            await fireEvent.click(button, { detail: 1 });
+            expect(full()).toBe('true');
+        });
+
+        it('a key press after a drag that ended in no click still counts', async () => {
+            for (const pointerType of ['touch', 'mouse', 'pen']) {
+                const { button, drag, full } = grip();
+                await drag(-120, pointerType);
+                expect(full()).toBe('true');
+                await fireEvent.click(button, { detail: 0 });
+                expect(full()).toBe('false');
+                cleanup();
+            }
+        });
+    });
 });

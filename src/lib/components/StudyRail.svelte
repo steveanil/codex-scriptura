@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { Snippet } from 'svelte';
     import { clampRailWidth, type RailTab, type RailTabKind, type StudyRailState } from '$lib/stores/studyRail.svelte';
-    import { nextSheetStop, toggleSheetStop, type SheetStop } from '$lib/utils/sheet';
+    import { nextSheetStop, SWIPE_THRESHOLD, toggleSheetStop, type SheetStop } from '$lib/utils/sheet';
 
     /**
      * The Study Rail (issue #243): the one right-hand column a reader pane
@@ -41,21 +41,29 @@
     // (issue #253). The stop is component state; tabs live in `rail`.
     let sheetStop = $state<SheetStop>('peek');
     let dragStartY: number | null = null;
-    let dragMoved = false;
+    // A mouse drag ends in a click on the grip, which holds the pointer, and that click is not a press of it
+    let dragClick = false;
 
     function onHandleDown(e: PointerEvent) {
         dragStartY = e.clientY;
-        dragMoved = false;
+        dragClick = false;
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     }
-    function onHandleMove(e: PointerEvent) {
-        if (dragStartY !== null && Math.abs(e.clientY - dragStartY) > 4) dragMoved = true;
-    }
     function onHandleUp(e: PointerEvent) {
-        if (dragStartY === null) return;
-        const delta = e.clientY - dragStartY;
-        sheetStop = dragMoved ? nextSheetStop(sheetStop, delta) : toggleSheetStop(sheetStop);
+        if (dragStartY !== null) {
+            const delta = e.clientY - dragStartY;
+            sheetStop = nextSheetStop(sheetStop, delta);
+            // Anything shorter was a press, and its click counts
+            dragClick = Math.abs(delta) >= SWIPE_THRESHOLD;
+        }
         dragStartY = null;
+    }
+    // The one way to activate the grip: a tap, Enter, Space and a screen reader's click all arrive here
+    function onHandleClick(e: MouseEvent) {
+        // A keyboard click (detail 0) never ends a drag
+        const endsDrag = dragClick && e.detail > 0;
+        dragClick = false;
+        if (!endsDrag) sheetStop = toggleSheetStop(sheetStop);
     }
 
     const ICONS: Record<RailTabKind, string> = {
@@ -100,13 +108,30 @@
         }
     }
 
+    // The strip scrolls sideways with no scrollbar, so it brings the selected tab into view itself: when the
+    // selection, the number of tabs or the window's width changes, and never on another update of the tabs
+    // (the commentary saves its place there), which would take back a scroll made by hand.
+    let strip = $state<HTMLElement>();
+    let windowWidth = $state(0);
+    const tabCount = $derived(rail.tabs.length);
+    $effect(() => {
+        void rail.activeId;
+        void tabCount;
+        void windowWidth;
+        const tab = strip?.querySelector('[aria-selected="true"]')?.getBoundingClientRect();
+        if (!strip || !tab) return;
+        const box = strip.getBoundingClientRect(), left = box.left + strip.clientLeft;
+        if (tab.left < left) strip.scrollLeft += tab.left - left;
+        else if (tab.right > box.right) strip.scrollLeft += tab.right - box.right;
+    });
+
     function closeActive() {
         if (active) rail.close(active.id);
         else rail.hide();
     }
 </script>
 
-<svelte:window onkeydown={(e) => { if (menuOpen && e.key === 'Escape') menuOpen = false; }} />
+<svelte:window bind:innerWidth={windowWidth} onkeydown={(e) => { if (menuOpen && e.key === 'Escape') menuOpen = false; }} />
 
 <!-- Scrim behind the phone sheet; tapping it hides the rail (tabs stay) -->
 <div class="rail-scrim" onclick={() => rail.hide()} role="presentation"></div>
@@ -120,12 +145,13 @@
 >
     <button
         class="sheet-handle"
-        aria-label={sheetStop === 'peek' ? 'Expand study rail' : 'Collapse study rail'}
+        aria-label="Study rail at full height"
+        aria-expanded={sheetStop === 'full'}
         title={sheetStop === 'peek' ? 'Drag up or tap to expand' : 'Drag down or tap to collapse'}
         onpointerdown={onHandleDown}
-        onpointermove={onHandleMove}
         onpointerup={onHandleUp}
         onpointercancel={() => { dragStartY = null; }}
+        onclick={onHandleClick}
     ><span class="sheet-grip" aria-hidden="true"></span></button>
     <div
         class="rail-resize-handle"
@@ -182,7 +208,7 @@
     </header>
 
     {#if rail.tabs.length > 1}
-        <div class="rail-tabs" role="tablist" aria-label="Open panels">
+        <div class="rail-tabs" bind:this={strip} role="tablist" aria-label="Open panels">
             {#each rail.tabs as t, i (t.id)}
                 <button
                     class="rail-tab"
@@ -543,8 +569,10 @@
     }
 
     /* Phones (issue #253): one primitive, two presentations. The rail is a
-       bottom sheet above the tab bar with two stops: peek (45vh) and full.
-       Tabs, header and body are the same as on desktop. */
+       bottom sheet above the tab bar with two stops: peek and full. Peek is
+       45vh; in portrait, less where that would leave the text above it (under
+       the 48px pane header) less than 40% of the window (#566). Tabs, header
+       and body are the same as on desktop. */
     @media (max-width: 768px) {
         .rail-scrim {
             display: block;
@@ -560,7 +588,8 @@
             right: 0;
             bottom: var(--mobile-nav-height);
             top: auto;
-            height: 45vh;
+            --sheet-peek: 45vh;
+            height: var(--sheet-peek);
             width: 100% !important;
             max-width: none;
             z-index: 85;
@@ -594,13 +623,77 @@
             border-radius: var(--radius-pill);
             background: var(--color-border-control);
         }
+        /* The sheet clips at the grip's edges, so the ring goes round the bar in it */
+        .sheet-handle:focus-visible { box-shadow: none; }
+        .sheet-handle:focus-visible .sheet-grip { box-shadow: var(--focus-ring); }
         .rail-header {
-            height: 48px;
+            height: 45px;
         }
         .rail-btn {
             width: 44px;
             height: 44px;
         }
+    }
+    /* The commentary sizes its own peek (#566): its fixed rows plus the
+       minimum of text it asks for (CommentaryPanel), never less than the
+       peek. At the default text size it never grows past 45vh, the peek
+       before #566: only the states with a tab strip and a reader line on a
+       small phone need more than the 40% limit allows. Under 20em wide (a
+       phone with enlarged text; 20em is 320px at the default size) it may
+       take what its minimum needs. */
+    @media (max-width: 768px) {
+        .study-rail {
+            interpolate-size: allow-keywords;
+        }
+        .study-rail:not(.sheet-full):has(> .rail-body > :global(.commentary-panel)) {
+            height: auto;
+            min-height: var(--sheet-peek);
+            max-height: 45vh;
+        }
+    }
+    /* Landscape keeps 45vh: 40% of a window that short would leave the sheet little more than its header */
+    @media (max-width: 768px) and (orientation: portrait) {
+        .study-rail {
+            --sheet-peek: min(45vh, calc(60dvh - var(--mobile-nav-height) - 48px));
+        }
+    }
+    @media (max-width: 768px) and (width < 20em) {
+        .study-rail:not(.sheet-full):has(> .rail-body > :global(.commentary-panel)) {
+            max-height: calc(100dvh - var(--mobile-nav-height) - 48px);
+        }
+    }
+    /* A phone on its side has width to spare and no height: the grip, the
+       header and the tab strip share one row, in their document order, for
+       every tab and at both stops. A window that short but under 480px wide
+       has no width to spare and keeps the rows. */
+    @media (min-width: 480px) and (max-width: 768px) and (max-height: 480px) {
+        .study-rail {
+            display: grid;
+            grid-template: 45px minmax(0, 1fr) / 44px minmax(0, 1fr);
+        }
+        .study-rail:has(> .rail-tabs) { grid-template-columns: 44px fit-content(50%) minmax(0, 1fr); }
+        .sheet-handle {
+            width: auto;
+            height: auto;
+            border-bottom: 1px solid var(--color-border);
+        }
+        .sheet-grip { width: 24px; }
+        .rail-header {
+            height: auto;
+            min-width: 0;
+            padding-left: var(--space-2);
+        }
+        /* The row's height is the tabs' too, whatever the density asks for */
+        .rail-tabs { border-left: 1px solid var(--color-border); }
+        .rail-tab { min-height: 0; }
+        .rail-body { grid-column: 1 / -1; }
+        /* The buttons touch the edge the sheet clips at, so their ring goes round the icon */
+        .rail-btn:focus-visible { box-shadow: none; }
+        .rail-btn:focus-visible svg { border-radius: var(--radius-xs); box-shadow: var(--focus-ring); }
+        /* Beside a tab strip the header has up to half the row, and gives it to its title, which says what the
+           close button closes. Its menu opens to the right, since the button is near the sheet's left edge. */
+        .study-rail:has(> .rail-tabs) :is(.rail-kind, .rail-qualifier) { display: none; }
+        .study-rail:has(> .rail-tabs) .rail-menu { right: auto; left: 0; }
     }
     /* The smallest phones drop the decorative icon so the title and qualifier stay whole */
     @media (max-width: 340px) { .rail-kind { display: none; } }

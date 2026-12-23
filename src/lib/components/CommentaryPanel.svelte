@@ -209,6 +209,28 @@
         watch.observe(el);
         return () => watch.disconnect();
     });
+    // On a phone the lemma shows at the sheet's full stop only (#566). When it comes or goes with the reader
+    // scrolled into the passage, the scroll moves by its height so the line being read stays where it was.
+    // At the top of the passage nothing moves: going to the full stop, the lemma appears above the text.
+    let lemmaBox = $state<HTMLElement>();
+    $effect(() => {
+        const box = lemmaBox, el = scroller;
+        if (!box || !el || typeof ResizeObserver === 'undefined') return;
+        const textTop = () => {
+            const text = box.nextElementSibling;
+            return text ? text.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop : 0;
+        };
+        let shown = box.offsetHeight > 0;
+        let at = textTop();
+        const watch = new ResizeObserver(() => {
+            const now = box.offsetHeight > 0, top = textTop();
+            if (now !== shown && el.scrollTop > 0) el.scrollTop += top - at;
+            shown = now;
+            at = textTop();
+        });
+        watch.observe(box);
+        return () => watch.disconnect();
+    });
     const next = $derived(index >= 0 && index < entries.length - 1 ? entries[index + 1] : null);
     // The selected passage the foot names: the next one after this, else the first other
     const otherSelected = $derived.by(() => {
@@ -366,12 +388,12 @@
             <button class="bar-btn follow-toggle" aria-pressed={place.following} aria-label="Follow the reader's selection" title={place.following ? "Following the reader's selection" : "Not following the reader's selection"} onclick={toggleFollow}>Follow</button>
         </nav>
         {#if line?.kind === 'elsewhere' && reader}
-            <p class="reader-line">Reader is at {bookDisplayName(reader.book)} {reader.chapter}. <button class="go-there" onclick={goThere}>Go there</button></p>
+            <p class="reader-line"><span class="line-words">Reader is at {bookDisplayName(reader.book)} {reader.chapter}.</span> <button class="go-there" onclick={goThere}>Go there</button></p>
         {:else if line?.kind === 'selected'}
             {@const sel = byId(line.passageId)}
-            <p class="reader-line">Selected: {sel ? nameOf(sel) : ''}. <button class="go-there" onclick={goThere}>Go there</button></p>
+            <p class="reader-line"><span class="line-words">Selected: {sel ? nameOf(sel) : ''}.</span> <button class="go-there" onclick={goThere}>Go there</button></p>
         {:else if uncovered !== null && place.following}
-            <p class="reader-line" role="status">Nothing in this commentary covers verse {uncovered}.</p>
+            <p class="reader-line" role="status"><span class="line-words">Nothing in this commentary covers verse {uncovered}.</span></p>
         {/if}
         <p class="visually-hidden" aria-live="polite">{announcement}</p>
         <div class="passage-scroll" bind:this={scroller} onscroll={onScroll}>
@@ -429,7 +451,7 @@
                 {:else if entry}
                     <section class="entry" data-entry={entry.id} aria-label={nameOf(entry)}>
                         {#if lemma}
-                            <div class="lemma" class:open={lemmaOpen}>
+                            <div class="lemma" class:open={lemmaOpen} bind:this={lemmaBox}>
                                 <blockquote class="lemma-text" id="{uid}-lemma" bind:this={lemmaEl}>{lemma}</blockquote>
                                 {#if lemmaLong && !lemmaOpen}
                                     <!-- Laid over the clamped text, so the whole lemma takes the tap and no row is added -->
@@ -645,12 +667,44 @@
 
     /* Phones: every control on the bar, and each link at the foot, is a 44px target with room of its own */
     @media (max-width: 768px) {
-        .passage-bar { min-height: 48px; padding: 2px var(--space-1); gap: 2px; }
+        .passage-bar { min-height: 45px; padding: 0 var(--space-1); gap: 2px; }
+        .reader-line:has(.go-there) { padding-block: 0; }
+        /* At the sheet's peek stop (#566) the lemma waits for the full stop: on a small phone it would take
+           the first view, and the reader above the sheet shows Scripture already */
+        :global(.study-rail:not(.sheet-full)) .passage-scroll { padding-top: var(--space-1); }
+        /* The lemma's ResizeObserver keeps the line being read in place; the browser's own anchoring would move it twice */
+        .passage-scroll { overflow-anchor: none; }
+        :global(.study-rail:not(.sheet-full)) .lemma { display: none; }
         .bar-btn, .passage-ref { min-width: 44px; min-height: 44px; }
         .go-there { min-height: 44px; }
         .lemma-less { display: flex; align-items: center; min-width: 44px; min-height: 44px; margin-top: 0; }
         .passage-foot, .foot-navs { align-items: stretch; gap: var(--space-1) var(--space-4); }
         .passage-foot { padding-top: 0; }
         .foot-link { display: flex; align-items: center; min-width: 44px; min-height: 44px; }
+    }
+    /* The scroller's minimum, which the sheet's peek grows to hold (StudyRail): two lines at the default text
+       size, within 45vh; under 20em wide (enlarged text; 20em is 320px at the default size) 72px, which is two
+       lines at 150 percent and one at 200. */
+    @media (max-width: 768px) {
+        .commentary-panel { height: auto; flex: 1 1 auto; }
+        .passage-scroll { flex: 1 1 0px; min-height: 48px; }
+    }
+    @media (max-width: 768px) and (width < 20em) {
+        .passage-scroll { min-height: 72px; }
+    }
+    /* A phone on its side (StudyRail): the reader line sits beside the bar, not under it. Its words take
+       two short lines before they are cut; its button never is. */
+    @media (min-width: 480px) and (max-width: 768px) and (max-height: 480px) {
+        .commentary-panel:has(> .reader-line) {
+            display: grid;
+            grid-template: auto minmax(0, 1fr) / fit-content(62%) minmax(0, 1fr);
+        }
+        /* So a long name is cut at its share of the row, rather than pushing the line's button out of it */
+        .passage-bar { min-width: 0; }
+        /* Its size comes from the row alone, so a long passage never asks the sheet to grow */
+        .commentary-panel:has(> .reader-line) .passage-scroll { grid-column: 1 / -1; contain: size; }
+        .reader-line { flex-wrap: nowrap; padding: 0 var(--space-2); }
+        .line-words { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; line-height: 1.3; }
+        .go-there { flex: none; min-width: 44px; }
     }
 </style>

@@ -538,7 +538,8 @@ check('Matthew 5: selecting 5:15, 5:16 or both opens "Matthew 5:14-16" with the 
 
 // ── Phones ──
 const phoneNumbers = [];
-for (const [w, h] of [[390, 844], [360, 640], [320, 568]]) {
+// Complete lines of excerpt text in view, counted (#566): the full matrix of states and text sizes is commentary-peek.mjs
+for (const [w, h, need] of [[390, 844, 5], [360, 640, 3], [320, 568, 3]]) {
     await page.setViewportSize({ width: w, height: h });
     for (const [book, name] of [['Matt', 'Matthew 1'], ['John', 'John 1']]) {
         await goto(book, 1);
@@ -546,16 +547,27 @@ for (const [w, h] of [[390, 844], [360, 640], [320, 568]]) {
         await page.waitForTimeout(500);
         const seen = await page.evaluate(() => {
             const rail = document.querySelector('.study-rail');
-            const view = document.querySelector('.commentary-panel .passage-scroll').getBoundingClientRect();
-            const p = document.querySelector('.commentary-panel .entry .commentary > p').getBoundingClientRect();
-            const text = document.querySelector('.commentary-panel .entry .commentary').getBoundingClientRect();
-            const top = Math.max(p.top, view.top), bottom = Math.min(p.bottom, view.bottom);
-            const hit = top < bottom && !!document.elementFromPoint(p.left + 8, top + Math.min(6, (bottom - top) / 2))?.closest('.commentary > p');
-            // From the top of the first excerpt to the foot of the view
-            return { peek: !rail.classList.contains('sheet-full'), visible: Math.max(0, Math.round(Math.min(text.bottom, view.bottom) - top)), first: Math.max(0, Math.round(bottom - top)), whole: Math.round(p.height), hit };
+            const sh = rail.getBoundingClientRect(), sc = document.querySelector('.commentary-panel .passage-scroll').getBoundingClientRect();
+            const vTop = Math.max(sh.top, sc.top, 0), vBottom = Math.min(sh.bottom, sc.bottom, innerHeight);
+            let lines = 0;
+            for (const p of document.querySelectorAll('.commentary-panel .entry .commentary > p')) {
+                const range = document.createRange();
+                range.selectNodeContents(p);
+                const boxes = [];
+                for (const r of [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0).sort((a, b) => a.top - b.top)) {
+                    const mid = (r.top + r.bottom) / 2;
+                    const line = boxes.find((l) => mid > l.top && mid < l.bottom);
+                    if (line) Object.assign(line, { top: Math.min(line.top, r.top), bottom: Math.max(line.bottom, r.bottom), left: Math.min(line.left, r.left), right: Math.max(line.right, r.right) });
+                    else boxes.push({ top: r.top, bottom: r.bottom, left: r.left, right: r.right });
+                }
+                for (const l of boxes) {
+                    if (l.top >= vTop - 0.5 && l.bottom <= vBottom + 0.5 && p.contains(document.elementFromPoint((l.left + l.right) / 2, (l.top + l.bottom) / 2))) lines++;
+                }
+            }
+            return { peek: !rail.classList.contains('sheet-full'), lines };
         });
-        phoneNumbers.push(`${w}x${h} ${name}: ${seen.visible}px of excerpt text (first excerpt ${seen.first} of ${seen.whole}px)`);
-        check(`${w}x${h}, ${name}, sheet at peek: text of the first excerpt is visible`, seen.peek && seen.hit && seen.first > 0, `${seen.visible}px of excerpt text in view, ${seen.first} of the first excerpt's ${seen.whole}px`);
+        phoneNumbers.push(`${w}x${h} ${name}: ${seen.lines} complete lines`);
+        check(`${w}x${h}, ${name}, sheet at peek: at least ${need} complete lines of excerpt text are in view`, seen.peek && seen.lines >= need, `${seen.lines} complete lines`);
     }
     // The bar on a middle passage, so every control does something when clicked
     await byOutline('catena-john-1-14');
@@ -846,7 +858,7 @@ await clearSelection();
 await setFollow(true);
 
 check('no page errors', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
-console.log(`\nPhones, excerpt text visible at the peek stop: ${phoneNumbers.join('; ')}`);
+console.log(`\nPhones, complete lines of excerpt text at the peek stop: ${phoneNumbers.join('; ')}`);
 
 await ctx.close();
 if (server) process.kill(-server.pid);

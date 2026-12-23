@@ -394,9 +394,48 @@ have something to follow:
   A split pane's header follows the same rules. A translation download's
   progress or failure is a line of its own under the bar, never in it.
 - **Study Rail as a bottom sheet**: the same primitive, above the tab bar,
-  with two stops (peek at 45vh, full). The grip toggles on tap and follows
-  a swipe; the scrim hides the rail and keeps its tabs. Header, tab strip
-  and body are unchanged.
+  with two stops (peek and full). Peek is 45vh; in portrait it is less
+  where 45vh would leave the reader text under the pane header less than
+  40% of the window (landscape keeps 45vh). The scrim hides the rail and
+  keeps its tabs. Header, tab strip and body are unchanged.
+- **The sheet's grip** (#592) is a button named "Study rail at full
+  height", at both stops: `aria-expanded` says which one it is at, and a
+  name that changed as well would contradict it. A tap, Enter, Space and a
+  screen reader's click are all its click, which moves the sheet to the
+  other stop. A drag of 40px or more moves it up or down, and the click a
+  mouse drag ends in is ignored. Anything shorter is a press if the browser
+  gives it a click: always for a mouse or a pen, for a finger only when it
+  hardly moved. Its focus ring goes round the bar in it, since the sheet
+  clips at the grip's own edges.
+- **A phone on its side** (480 to 768px wide, 480px high or less): the
+  height is short and the width is not, so rows sit side by side, at both
+  stops. The grip (44px wide), the rail header and the tab strip share one
+  row for every tab. Beside a strip the header has up to half the row and
+  drops the kind icon and the qualifier to give it to the title; a name
+  too long for that ("Mother of Zebedees children" at 568px) ends in an
+  ellipsis. Tabs are as tall as the row at every density, and the rings of
+  the header's buttons go round their icons. The commentary's passage bar and
+  reader line share the next, where the line's words take two short lines
+  before they are cut and its button is never cut. Controls stay 44px and
+  the order on screen is the document's. That leaves at least two complete
+  lines of commentary at the default text size from 568x320 up.
+- **The tab strip brings the selected tab into view**: it has no
+  scrollbar, so it scrolls itself when the selection, the number of tabs
+  or the window's width changes, in every layout and without animation. A
+  strip scrolled by hand stays where it was put until one of those does.
+- **Commentary at the peek stop** (#566): the lemma is shown at the full
+  stop only, and the passage bar, rail header and Go there line keep no
+  padding beyond their 44px controls. When the lemma comes or goes with the
+  reader scrolled into the passage, the scroll moves by its height, so the
+  line being read stays put between the stops. The sheet grows past its
+  peek to keep a minimum of commentary under its fixed rows: two lines at
+  the default text size but never past 45vh (only a small phone with both a
+  tab strip and a reader line needs this, and Scripture keeps at least what
+  the 45vh peek left), and with enlarged text (a window under 20em wide)
+  72px, two lines at 150% and one at 200%. Every other state at the default
+  size keeps 40% of the window for Scripture in portrait. Readable means complete lines
+  of excerpt text inside the scroller, counted, never pixels of it
+  (`tests/e2e/commentary-peek.mjs`).
 - **Verse badges** get taller padding on touch.
 - **A link that stands alone in a rail tab** (the commentary's scanned-page
   links, and the links and controls on its passage bar and at a passage's
