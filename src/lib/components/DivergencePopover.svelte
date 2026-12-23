@@ -14,6 +14,7 @@
 </script>
 
 <script lang="ts">
+    import { untrack } from 'svelte';
     import type { Translation, LexiconEntry } from '@codex-scriptura/core';
     import { parseAlignment, getLexiconEntry } from '@codex-scriptura/db';
     import type { PaneState } from '$lib/stores/splitPanes.svelte';
@@ -47,6 +48,9 @@
         const pane = panes.find((p) => p.translation === target.translation);
         return pane ? verseFor(pane) : undefined;
     });
+    // The span belongs to the text that was clicked. If an update replaces that text (issue #562), it would name another word.
+    const clickedText = untrack(() => sourceVerse?.text);
+    $effect(() => { if (sourceVerse?.text !== clickedText) onClose(); });
     let clickedWord = $derived(sourceVerse ? sourceVerse.text.slice(target.start, target.end).trim() : '');
 
     /** The verse text with this translation's divergent spans emphasized. */

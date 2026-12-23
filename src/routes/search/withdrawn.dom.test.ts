@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, waitFor } from '@testing-library/svelte';
-import { db } from '@codex-scriptura/db';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { db, installTranslationDataset } from '@codex-scriptura/db';
 import { strongsIndexDatasetId, translationDatasetId } from '@codex-scriptura/core';
 import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
 import { translationLibrary } from '$lib/stores/translationLibrary.svelte';
@@ -67,5 +67,27 @@ describe.each(['ASV', 'BSB'])('an installed %s whose stored record still claims 
         expect({ strongs, aligned, strongsWithdrawn }).toEqual({ strongs: undefined, aligned: undefined, strongsWithdrawn: true });
         // Nothing was written: the record on the device is still the old one
         expect(await db.translations.get(id)).toMatchObject({ strongs: true, aligned: true });
+    });
+});
+
+describe('an update that lands while the search page is open', () => {
+    const kjv = { id: 'KJV', name: 'KJV', abbreviation: 'KJV', language: 'en', license: 'PD', description: '', verseCount: 0 };
+    const text = (words: string, extra = {}) => [{ id: 'KJV.Gen.1.1', translationId: 'KJV', book: 'Gen', chapter: 1, verse: 1, osisId: 'Gen.1.1', text: words, ...extra }];
+    const copy = (version: string) => ({ id: translationDatasetId('KJV'), version, contentHash: version[0].repeat(64), recordCount: 1, files: ['kjv.json'], resourceId: 'kjv' });
+    const search = (words: string) => fireEvent.input(document.querySelector('#search-input')!, { target: { value: words } });
+
+    it('is what the next search answers from, words and flags', async () => {
+        await installTranslationDataset(copy('b1'), kjv, text('In the beginning God created the heaven'));
+        open('/search?q=heaven&mode=fulltext&translations=KJV');
+        await waitFor(() => expect(verses()).toBe(1));
+
+        await installTranslationDataset(copy('c2'), { ...kjv, strongs: true, aligned: true }, text('At the first God made the sky', { lemmas: 'H8064', align: '[[26,29,"H8064"]]' }));
+        // The open search runs again on the new text's index
+        await waitFor(() => expect(document.querySelector('.search-results')?.textContent).toMatch(/No results for "heaven"/));
+        await search('sky');
+        await waitFor(() => expect(verses()).toBe(1));
+
+        await fireEvent.click(screen.getByRole('radio', { name: 'Word Study' }));
+        await waitFor(() => expect(lemmaIds()).toEqual(['H8064']));
     });
 });

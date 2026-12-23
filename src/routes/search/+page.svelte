@@ -68,6 +68,25 @@
         const ids = [...selectedTranslations];
         untrack(() => indexes.sync(ids));
     });
+    // A translation can land, be replaced or go behind the open page (issue
+    // #562). The page then takes up the new flags at once and the new text's
+    // index when it is built; what is on screen is not cleared meanwhile.
+    let translationsSeen: string | null = null;
+    $effect(() => {
+        const copies = datasetStatus.translationCopies;
+        if (!translationsLoaded) return;
+        const changed = translationsSeen !== null && translationsSeen !== copies;
+        translationsSeen = copies;
+        if (changed) untrack(() => { void followTranslations(); });
+    });
+    async function followTranslations() {
+        try {
+            availableTranslations = await readInstalledTranslations();
+            await indexes.renew();
+        } catch (err) {
+            console.warn('[search] Could not re-read the installed translations:', err);
+        }
+    }
     let anyIndexBuilding = $derived(indexes.anyBuilding(selectedTranslations));
     let allIndexesReady = $derived(indexes.allReady(selectedTranslations));
     let failedIndexes = $derived(indexes.failed(selectedTranslations));

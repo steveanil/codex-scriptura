@@ -5,7 +5,7 @@ const db = vi.hoisted(() => ({
     getInstalledTranslationIds: vi.fn(),
     getBookList: vi.fn(),
     getResources: vi.fn(),
-    observeInstalledDatasets: vi.fn(),
+    observeInstalledDatasets: vi.fn(() => ({ subscribe: () => {} })),
 }));
 vi.mock('@codex-scriptura/db', () => db);
 

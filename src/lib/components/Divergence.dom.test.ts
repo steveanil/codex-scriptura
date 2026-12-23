@@ -44,6 +44,16 @@ describe('compare view hides withdrawn alignment (issue #562)', () => {
         await waitFor(() => expect(container.ownerDocument.querySelector('.dv-popover-lex')?.textContent).toContain('lemma-H8064'));
     });
 
+    it('the popover closes when an update replaces the text it was opened on, and stays when only the numbers went', async () => {
+        const onClose = vi.fn();
+        const props = { target: { osisId: 'Gen.1.1', verse: 1, start: 29, end: 40, translation: 'ASV', x: 10, y: 10 }, panes: [pane('KJV', kjv), pane('ASV', asv)], translations, divergence, onClose };
+        const { rerender } = render(DivergencePopover, { props });
+        await rerender({ ...props, panes: [pane('KJV', kjv), pane('ASV', verse('ASV', asv.text))] });
+        expect(onClose).not.toHaveBeenCalled();
+        await rerender({ ...props, panes: [pane('KJV', kjv), pane('ASV', verse('ASV', 'At the first, God made the heavens'))] });
+        expect(onClose).toHaveBeenCalled();
+    });
+
     it('the map shows no lemma headers when the lead is not offered as aligned, and shows them when it is', async () => {
         const withAsvLead = render(DivergenceMap, { props: { panes: [pane('ASV', asv), pane('KJV', kjv)], translations, divergence, onJump: () => {} } });
         await new Promise((r) => setTimeout(r, 20));
