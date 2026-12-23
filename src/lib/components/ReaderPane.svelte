@@ -1337,6 +1337,11 @@
         .verse:has(> .verse-num:focus-visible) {
             outline-color: Highlight;
         }
+        /* A <mark> gets a forced text colour of its own, meant for the
+           background we take off it: black on black in a dark theme */
+        .verse-flow :global(mark) {
+            color: CanvasText;
+        }
         /* Shadows are not drawn here */
         .verse-flow :global([tabindex]:focus-visible:not(.verse-num)) {
             outline: 2px solid Highlight;
