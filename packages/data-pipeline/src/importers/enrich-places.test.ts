@@ -1,6 +1,11 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
     parseOpenBibleRecord,
+    parseOpenBibleJsonl,
+    runEnrichPlaces,
     normalizePlaceName,
     haversineKm,
     enrichPlacesData,
@@ -55,6 +60,39 @@ describe('parseOpenBibleRecord', () => {
         expect(parseOpenBibleRecord(JSON.stringify(base))!.confidence).toBe(0);
         expect(parseOpenBibleRecord(JSON.stringify({ friendly_id: 'X', identifications: [] }))).toBeNull();
         expect(parseOpenBibleRecord('not json')).toBeNull();
+    });
+});
+
+describe('parseOpenBibleJsonl', () => {
+    const record = (name: string, resolutions: object[] = [{ lonlat: '35.2,31.9' }]) =>
+        JSON.stringify({ friendly_id: name, id: name, identifications: [{ resolutions, score: { time_total: 500 } }] });
+
+    it('skips a place without usable coordinates and keeps the rest', () => {
+        const rows = parseOpenBibleJsonl([record('Bethel'), record('Eden', []), record('Nod', [{ lonlat: 'unknown' }]), '', record('Ai')].join('\n'));
+        expect(rows.map((r) => r.name)).toEqual(['Bethel', 'Ai']);
+    });
+
+    it('stops at a line that is not JSON and says which', () => {
+        const whole = [record('Bethel'), record('Eden', []), '', record('Ai')].join('\n');
+        expect(() => parseOpenBibleJsonl(whole)).not.toThrow();
+        // Cut off in the last record, as a dropped download leaves it
+        expect(() => parseOpenBibleJsonl(whole.slice(0, -20))).toThrow(/line 4 is not a JSON record/);
+        expect(() => parseOpenBibleJsonl(`${record('Bethel')}\n<html>\n${record('Ai')}`)).toThrow(/line 2 is not a JSON record/);
+    });
+
+    it('a cut-off file leaves the places as they were', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-places-test-'));
+        try {
+            const paths = { placesJson: path.join(dir, 'places.json'), openBibleJsonl: path.join(dir, 'ancient.jsonl'), metadataDir: path.join(dir, '_metadata') };
+            const before = JSON.stringify([place({})]);
+            fs.writeFileSync(paths.placesJson, before);
+            fs.writeFileSync(paths.openBibleJsonl, `${record('Bethel')}\n${record('Ai').slice(0, 40)}`);
+            expect(() => runEnrichPlaces(paths)).toThrow(/line 2/);
+            expect(fs.readFileSync(paths.placesJson, 'utf-8')).toBe(before);
+            expect(fs.existsSync(paths.metadataDir)).toBe(false);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
     });
 });
 

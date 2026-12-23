@@ -180,15 +180,35 @@ export function parseOpenBibleRecord(line: string): OpenBibleRow | null {
     return { id, urlSlug, name, lat, lng, confidence, verseRefs };
 }
 
+/**
+ * Every record with coordinates. A record without them is skipped; a line that
+ * is not JSON stops the import, because it means the file is cut off or damaged
+ * and the places after it are missing (issue #598).
+ */
 export function parseOpenBibleJsonl(content: string): OpenBibleRow[] {
     const results: OpenBibleRow[] = [];
-    for (const line of content.split('\n')) {
+    for (const [i, line] of content.split('\n').entries()) {
         const trimmed = line.trim();
         if (!trimmed) continue;
         const row = parseOpenBibleRecord(trimmed);
         if (row) results.push(row);
+        else if (!isJson(trimmed)) {
+            throw new Error(
+                `[enrich-places] ancient.jsonl, line ${i + 1} is not a JSON record: the file is cut off or damaged.\n` +
+                `  Download it again: cd packages/data-pipeline && pnpm run fetch:openbible --force`
+            );
+        }
     }
     return results;
+}
+
+function isJson(text: string): boolean {
+    try {
+        JSON.parse(text);
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 // ─── Name Normalization ─────────────────────────────────────
