@@ -37,6 +37,9 @@
         onSendToScratchPad?: (blocks: ScratchPadVerseBlock[]) => void;
     } = $props();
 
+    // A split has a toolbar per pane, so no fixed ids in here
+    const uid = $props.id();
+
     const bookId = $derived(pane.book);
     const bookName = $derived(bookDisplayName(pane.book));
     const chapter = $derived(pane.chapter);
@@ -170,13 +173,13 @@
                     placeholder="Theme, e.g. covenant"
                     autofocus
                     bind:value={themeInput}
-                    list="theme-suggestions"
+                    list="{uid}-themes"
                     onkeydown={(e) => {
                         if (e.key === 'Enter') applyTheme();
                         if (e.key === 'Escape') { themeInputOpen = false; themeInput = ''; }
                     }}
                 />
-                <datalist id="theme-suggestions">
+                <datalist id="{uid}-themes">
                     {#each knownThemes as t}
                         <option value={t.label}>{t.count} tagged</option>
                     {/each}
@@ -252,7 +255,7 @@
                 </button>
 
                 {#if onSendToScratchPad}
-                    <button class="action-btn" id="scratch-pad-send" title="Quote the selected verses in the scratch pad" onclick={sendSelectionToScratchPad}>
+                    <button class="action-btn scratch-send" title="Quote the selected verses in the scratch pad" onclick={sendSelectionToScratchPad}>
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9l-5-6z" />
                             <path d="M16 3v6h5" />
