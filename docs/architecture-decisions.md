@@ -21,7 +21,7 @@ Entries are numbered in the order they were made, so a topic can be spread over 
 | Canon and versification | D18 | Mapping tables and the books outside the KJV numbering: #435. Canon lists as data: #206 |
 | Resource package format | D5 | The specification: #52 |
 | Resource descriptor and capabilities | D2, D14 | Capabilities are added with their first consumer: #349 |
-| Install lifecycle and integrity | D1, D6 | Staged updates: #440, to be recorded here when its mechanism is chosen |
+| Install lifecycle and integrity | D1, D6 | Staged updates. The translation half exists as of #587: an installed translation's update is collected, checked and swapped in within one transaction. Shared datasets are still #440, to be recorded here when their mechanism is chosen |
 | User data isolation and durability | D3, [backup-format.md](backup-format.md) | Sync: [sync-and-accounts.md](sync-and-accounts.md) |
 | Search and indexing | D10, and the search paragraph under v0.4.3 in D15 | Cross-corpus queries: #439 |
 | Entity and relationship identity | [data-architecture.md](data-architecture.md) section 6, D20 | The refresh check: #462 |
