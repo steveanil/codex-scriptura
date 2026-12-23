@@ -255,23 +255,28 @@ function measure() {
 /**
  * The sheet's controls as they lie on the screen: too small a target, a centre that a tap does not reach,
  * out of the window sideways, or on show in another order than the document's (which Tab and a screen
- * reader follow). A tab scrolled out of its strip is the strip's business, not a fault.
+ * reader follow). A tab may be scrolled out of its strip, except the selected one. Chrome scrolls by whole
+ * pixels, so at the strip's far end a tab can lie a fraction of one past its edge.
  */
 function controls() {
     return page.evaluate(() => {
         const sheet = document.querySelector('.study-rail'), strip = sheet.querySelector('.rail-tabs')?.getBoundingClientRect();
         const all = [...sheet.querySelectorAll('.sheet-handle, .rail-header button, .rail-tab, .passage-bar button, .reader-line button')].map((el) => {
             const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-            return { el, r, x, y, tab: el.matches('.rail-tab'), name: el.getAttribute('aria-label') ?? el.textContent.replace(/\s+/g, ' ').trim() };
+            return { el, r, x, y, tab: el.matches('.rail-tab'), selected: el.getAttribute('aria-selected') === 'true', name: el.getAttribute('aria-label') ?? el.textContent.replace(/\s+/g, ' ').trim() };
         });
-        const inStrip = (c) => !c.tab || (c.x > strip.left && c.x < strip.right);
+        const scrolledOut = (c) => c.tab && !c.selected && (c.x <= strip.left || c.x >= strip.right);
+        // A tab's place in the row is the part of it the strip shows
+        const inRow = (c) => c.tab ? { left: Math.min(Math.max(c.r.left, strip.left), strip.right), right: Math.min(Math.max(c.r.right, strip.left), strip.right) } : c.r;
+        const past = (c, box, by = 0.5) => c.r.left < box.left - by || c.r.right > box.right + by;
         const top = (s) => { const el = sheet.querySelector(s); return el && Math.round(el.getBoundingClientRect().top); };
         return {
             names: all.map((c) => c.name),
             small: all.filter((c) => c.r.width < 43.5 || c.r.height < 43.5).map((c) => `${c.name} ${Math.round(c.r.width)}x${Math.round(c.r.height)}`),
-            untappable: all.filter((c) => inStrip(c) && !c.el.contains(document.elementFromPoint(c.x, c.y))).map((c) => c.name),
-            outside: all.filter((c) => !c.tab && (c.r.left < -0.5 || c.r.right > innerWidth + 0.5)).map((c) => c.name),
-            disordered: all.filter((c, i) => i && c.r.left < all[i - 1].r.right - 0.5 && c.r.top < all[i - 1].r.bottom - 0.5).map((c) => c.name),
+            untappable: all.filter((c) => !scrolledOut(c) && !c.el.contains(document.elementFromPoint(c.x, c.y))).map((c) => c.name),
+            outside: all.filter((c) => c.tab ? c.selected && past(c, strip, 1) : past(c, { left: 0, right: innerWidth })).map((c) => `${c.name} ${Math.round(c.r.left)}..${Math.round(c.r.right)}`),
+            cut: [...sheet.querySelectorAll('.rail-tabs, .rail-header, .passage-bar')].filter((el) => el.scrollHeight > el.clientHeight + 1).map((el) => `${el.classList[0]} ${el.scrollHeight} tall in ${el.clientHeight}`),
+            disordered: all.filter((c, i) => i && inRow(c).left < inRow(all[i - 1]).right - 0.5 && c.r.top < all[i - 1].r.bottom - 0.5).map((c) => c.name),
             wide: [document.scrollingElement, sheet, ...sheet.querySelectorAll('.rail-header, .rail-body, .commentary-panel, .passage-bar, .reader-line, .passage-scroll')]
                 .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => `${el.tagName}.${el.classList[0] ?? ''} ${el.scrollWidth} in ${el.clientWidth}`),
             topRow: [top('.sheet-handle'), top('.rail-header'), top('.rail-tabs')].filter((t) => t !== null),
@@ -280,7 +285,7 @@ function controls() {
         };
     });
 }
-const faults = (c) => ['small', 'untappable', 'outside', 'disordered', 'wide'].filter((k) => c[k].length).map((k) => `${k}: ${c[k].join(', ')}`).join('; ');
+const faults = (c) => ['small', 'untappable', 'outside', 'cut', 'disordered', 'wide'].filter((k) => c[k].length).map((k) => `${k}: ${c[k].join(', ')}`).join('; ');
 const oneRow = (tops) => tops.every((t) => t === tops[0]);
 
 const sideReport = [];
@@ -476,8 +481,27 @@ try {
         check(`[${at}] ${what} moves the sheet from ${from} to ${to}, once, and the grip says so`, r.stops.join() === `${from},${to}` && r.expanded === String(to === 'full') && r.name === 'Study rail at full height', `${r.stops.join(' > ')}, aria-expanded ${r.expanded}, "${r.name}"`);
         return r;
     }
+    /** A press with a pen, moved by each dy in turn before it is let go. */
+    async function penPress(...dys) {
+        const b = await page.locator('.study-rail .sheet-handle').boundingBox();
+        const at = { x: b.x + b.width / 2, y: b.y + b.height / 2, button: 'left', clickCount: 1, pointerType: 'pen' };
+        await cdp.send('Input.dispatchMouseEvent', { ...at, type: 'mousePressed', buttons: 1 });
+        for (const dy of dys) await cdp.send('Input.dispatchMouseEvent', { ...at, type: 'mouseMoved', buttons: 1, y: at.y + dy });
+        await cdp.send('Input.dispatchMouseEvent', { ...at, type: 'mouseReleased', buttons: 0, y: at.y + dys.at(-1) });
+    }
+    async function mouseOutAndBack() {
+        const b = await page.locator('.study-rail .sheet-handle').boundingBox();
+        const x = b.x + b.width / 2, y = b.y + b.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y + (y > 200 ? -120 : 120), { steps: 6 });
+        await page.mouse.move(x, y + 5, { steps: 6 });
+        await page.mouse.up();
+    }
     async function gripChecks(at) {
-        for (const [what, act] of [['Enter', onKey('Enter')], ['Space', onKey('Space')], ['a click with no press', () => page.evaluate(() => document.querySelector('.study-rail .sheet-handle').click())], ['a tap', () => tap('.study-rail .sheet-handle')], ['a tap that wobbles by 8px', () => touchDrag(-8)]]) {
+        for (const [what, act] of [['Enter', onKey('Enter')], ['Space', onKey('Space')], ['a click with no press', () => page.evaluate(() => document.querySelector('.study-rail .sheet-handle').click())], ['a tap', () => tap('.study-rail .sheet-handle')], ['a tap that wobbles by 8px', () => touchDrag(-8)],
+            // Under 40px is a press, not a drag, whatever pressed it; a mouse taken out and back ends as one
+            ['a mouse press that moves 20px', () => dragGrip(-20)], ['a pen press that moves 20px', () => penPress(-10, -20)], ['a mouse taken out and back', mouseOutAndBack]]) {
             for (const to of ['full', 'peek']) {
                 const r = await gripMove(at, what, act, to);
                 if (what === 'Enter' || what === 'Space') check(`[${at}] focus stays on the grip after ${what} to ${to}`, r.focused);
@@ -501,6 +525,22 @@ try {
             return { focused: document.activeElement === g, drawn: !!el, clipped: !!r && (r.left - 4 < sheet.left || r.right + 4 > sheet.right || r.top - 4 < sheet.top) };
         });
         check(`[${at}] reached with Shift+Tab, the grip has a focus ring and the sheet clips none of it`, ring.focused && ring.drawn && !ring.clipped, JSON.stringify(ring));
+    }
+    /** Tab from the grip: Rail options, then the close button. Which edges of each one's focus ring the sheet clips. */
+    async function headerRings() {
+        await page.locator('.study-rail .sheet-handle').focus();
+        const seen = [];
+        for (const want of ['Rail options', 'Close']) {
+            await page.keyboard.press('Tab');
+            await sleep(200);
+            seen.push(await page.evaluate((want) => {
+                const b = document.activeElement, sheet = document.querySelector('.study-rail').getBoundingClientRect();
+                const el = [b, ...b.querySelectorAll('*')].find((e) => getComputedStyle(e).boxShadow !== 'none'), r = el?.getBoundingClientRect();
+                const clipped = r ? [['top', r.top - 4 < sheet.top], ['left', r.left - 4 < sheet.left], ['right', r.right + 4 > sheet.right]].filter(([, c]) => c).map(([side]) => side) : ['no ring'];
+                return { name: b.getAttribute('aria-label'), ok: b.getAttribute('aria-label')?.startsWith(want) && !clipped.length, clipped };
+            }, want));
+        }
+        return seen;
     }
     for (const [w, h, pct, animate] of [[360, 640, 100, true], [320, 568, 150, true], [320, 568, 150, false]]) {
         if (ctx) await ctx.close();
@@ -574,6 +614,38 @@ try {
     await tap(`${PANEL} .follow-toggle`);
     await sleep(300);
     await hideRail();
+
+    // The longest name with the least room: a smaller window, and text at 200%. The sheet is 45vh, except that
+    // under 20em wide (568px at 200%) it may take what its rows and the scroller's 72px need, and no more.
+    step = 'landscape: John 1:14 (1 of 2) with John 1:1 selected';
+    await tapVerse(1);
+    await openRail();
+    const text = (pct) => cdp.send('Page.setFontSizes', { fontSizes: { standard: Math.round(16 * pct / 100), fixed: Math.round(13 * pct / 100) } });
+    for (const [w, h, pct, need] of [[480, 320, 100, 2], [568, 320, 200, 1], [736, 414, 200, 1]]) {
+        const at = `[${w}x${h} landscape, ${pct}% text, John 1:14 (1 of 2) with John 1:1 selected]`;
+        step = at;
+        await text(pct);
+        await page.setViewportSize({ width: w, height: h });
+        await sleep(600);
+        const m = await measure();
+        c = await controls();
+        const rows = await page.locator('.study-rail').evaluate((el) => el.clientTop + ['.rail-header', '.passage-bar'].reduce((sum, s) => sum + el.querySelector(s).getBoundingClientRect().height, 0));
+        const want = Math.max(0.45 * h, w < 20 * m.rootPx ? rows + 72 : 0);
+        check(`${at} the state is set up`, m.peek && m.rootPx === 16 * pct / 100 && m.line === 'Selected: John 1:1. Go there', `root ${m.rootPx}px, "${m.line}"`);
+        check(`${at} nothing passes the window's edge and every control takes a tap at its centre`, !faults(c), faults(c));
+        check(`${at} at least ${need} complete line${need > 1 ? 's' : ''}, and the sheet is ${want > 0.45 * h ? 'as tall as its rows and 72px of text' : '45vh'}`, m.complete >= need && Math.abs(m.sheet - want) <= 1, `${m.complete} complete lines, ${m.sheet.toFixed(1)}px, wanted ${want.toFixed(1)}px`);
+        const go = await page.locator(`${PANEL} .go-there`).evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+        await tapAt(go.x, go.y);
+        await sleep(400);
+        const entry = await page.evaluate(() => document.querySelector('.commentary-panel .entry')?.dataset.entry ?? null);
+        check(`${at} a tap on Go there goes there`, entry === 'catena-john-1-1', String(entry));
+        await text(100);
+        await sleep(300);
+        await goPassage('catena-john-1-14');
+    }
+    await page.setViewportSize({ width: 640, height: 360 });
+    await sleep(500);
+    await hideRail();
     await tap('#book-selector-toggle');
     await page.locator('.passage-picker .picker-input').waitFor({ timeout: 5000 });
     await page.locator('.passage-picker .picker-input').pressSequentially('1 Thessalonians 5');
@@ -607,6 +679,23 @@ try {
         const box = await sheet();
         check(`[568x320 landscape, three tabs, Follow off, Go there] at the ${to} stop the grip, header and tabs share a row with the title whole, and the bar and the line another`, c.topRow.length === 3 && oneRow(c.topRow) && c.barRow.length === 2 && oneRow(c.barRow) && !c.titleCut && !faults(c) && Math.abs(box.h - (to === 'full' ? 320 - 56 - 48 : box.want)) <= 1, `tops ${c.topRow.join(', ')} and ${c.barRow.join(', ')}, title ${c.titleCut ? 'cut' : 'whole'}, sheet ${box.h.toFixed(1)}px; ${faults(c) || 'no faults'}`);
     }
+    // Settings, Density changes the height of a list's rows; the app says it on the root element
+    for (const density of ['compact', 'relaxed']) {
+        for (const to of ['peek', 'full']) {
+            step = `568x320 landscape: ${density} density at ${to}`;
+            await page.evaluate((d) => { document.documentElement.dataset.density = d; }, density);
+            if ((await sheet()).full !== (to === 'full')) await tap('.study-rail .sheet-handle');
+            await sleep(600);
+            c = await controls();
+            const box = await sheet();
+            check(`[568x320 landscape, three tabs, Follow off, Go there] ${density} density, ${to} stop: both rows keep their height and cut nothing off`, c.topRow.length === 3 && oneRow(c.topRow) && c.barRow.length === 2 && oneRow(c.barRow) && !faults(c) && Math.abs(box.h - (to === 'full' ? 320 - 56 - 48 : box.want)) <= 1, `tops ${c.topRow.join(', ')} and ${c.barRow.join(', ')}, sheet ${box.h.toFixed(1)}px; ${faults(c) || 'no faults'}`);
+        }
+    }
+    await page.evaluate(() => { document.documentElement.dataset.density = 'normal'; });
+    await tap('.study-rail .sheet-handle');
+    await sleep(600);
+    const rings = await headerRings();
+    check('[568x320 landscape] reached with Tab, Rail options and Close have a focus ring and the sheet clips none of it', rings.every((r) => r.ok), rings.map((r) => `${r.name}: ${r.clipped.join(', ') || 'whole'}`).join('; '));
     // Beside the strip a short title leaves the menu's button near the left edge
     step = '568x320 landscape: the rail menu on the Abraham tab';
     await page.locator('.study-rail .rail-tab', { hasText: 'Abraham' }).tap();
@@ -621,6 +710,67 @@ try {
     await tap('.rail-menu button:text-is("Hide rail, keep tabs")');
     await sleep(300);
     check('[568x320 landscape] a tap on the menu\'s last item does what it says', await page.locator('.study-rail').count() === 0);
+
+    // Four tabs, the most the rail holds, are wider than the strip: the selected one is brought into view when
+    // it is chosen, opened or the phone is turned, and a strip scrolled by hand stays where it was put
+    step = '568x320 landscape: opening four tabs';
+    await load('Matt', 1);
+    await openRail();
+    await tap('.rail-empty-item:has-text("Who\'s here")');
+    await sleep(300);
+    await hideRail();
+    await doubleClickWord(1, 'Abraham');
+    await sleep(300);
+    await hideRail();
+    await doubleClickWord(1, 'generation');
+    await openCommentary();
+    await sleep(400);
+    const strip = () => page.evaluate(() => {
+        const el = document.querySelector('.rail-tabs'), s = el.getBoundingClientRect(), t = el.querySelector('[aria-selected="true"]'), r = t.getBoundingClientRect();
+        return { tabs: el.children.length, selected: t.querySelector('.rail-tab-title').textContent, seen: r.left >= s.left - 1 && r.right <= s.right + 1 && t.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)), at: `${Math.round(r.left)}..${Math.round(r.right)} in ${Math.round(s.left)}..${Math.round(s.right)}`, scroll: Math.round(el.scrollLeft), most: el.scrollWidth - el.clientWidth };
+    });
+    const four = '[568x320 landscape, four tabs]';
+    let s = await strip();
+    c = await controls();
+    check(`${four} the commentary, opened last, has its tab in view, and it takes a tap at its centre`, s.tabs === 4 && s.selected === 'Commentary' && s.seen && !faults(c), `${s.selected} ${s.at}; ${faults(c) || 'no faults'}`);
+    const overStrip = async (dx) => {
+        const b = await page.locator('.study-rail .rail-tabs').boundingBox();
+        await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+        await page.mouse.wheel(dx, 0);
+        await sleep(400);
+    };
+    step = `${four}: scrolling the strip by hand`;
+    await overStrip(-600);
+    const put = await strip();
+    // The commentary saves its place in its tab once its own scroll rests, which must not move the strip
+    await wheel(60);
+    await sleep(400);
+    s = await strip();
+    check(`${four} a strip scrolled by hand to its start stays there while the commentary is read`, put.most > 20 && put.scroll === 0 && s.scroll === 0, `scrolled to ${put.scroll} of ${put.most}, then ${s.scroll}`);
+    const tapTab = async (name) => {
+        const p = await page.locator('.study-rail .rail-tab', { hasText: name }).evaluate((el) => { const r = el.getBoundingClientRect(), box = el.parentElement.getBoundingClientRect(); return { x: (Math.max(r.left, box.left) + Math.min(r.right, box.right)) / 2, y: r.top + r.height / 2 }; });
+        await tapAt(p.x, p.y);
+        await sleep(400);
+        return strip();
+    };
+    step = `${four}: tapping tabs`;
+    s = await tapTab('Who\'s here');
+    check(`${four} a tap on Who's here selects it, in view`, s.selected === 'Who\'s here' && s.seen, `${s.selected} ${s.at}`);
+    await overStrip(600);
+    s = await tapTab('Commentary');
+    check(`${four} and one on Commentary, after a scroll by hand, selects that, in view`, s.selected === 'Commentary' && s.seen, `${s.selected} ${s.at}`);
+    for (const [w, h] of [[320, 480], ...SIDE]) {
+        const at = w < 480 ? '[480x320 landscape, four tabs]' : `[${w}x${h} landscape, four tabs]`;
+        step = `${at}: turning`;
+        await page.setViewportSize({ width: Math.min(w, h), height: Math.max(w, h) });
+        await sleep(400);
+        const upright = await strip();
+        await page.setViewportSize({ width: Math.max(w, h), height: Math.min(w, h) });
+        await sleep(500);
+        s = await strip();
+        c = await controls();
+        check(`${at} turned from portrait, the selected tab is in view both ways and takes a tap at its centre`, upright.seen && s.seen && s.selected === 'Commentary' && !faults(c), `portrait ${upright.at}, landscape ${s.at}; ${faults(c) || 'no faults'}`);
+    }
 } catch (e) {
     check(`the suite ran to the end`, false, `${step}: ${String(e).split('\n')[0]}`);
     if (page) {
