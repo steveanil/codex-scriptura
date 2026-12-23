@@ -23,9 +23,10 @@ export function countsOccurrences(tagging: StrongsTagging | undefined): boolean 
  *
  * The list is closed: grammatical words only, each measured on the DBY on 2026-12-22. A word is on it when under 75% of
  * its numbers could be confirmed (the lexicon's renderings, the KJV's tag on the same word, or how the two occur
- * together), or when at least 8% exceed the number's occurrences in the verse's original; the rest of its paradigm
+ * together), or when about 8% or more exceed the number's occurrences in the verse's original; the rest of its paradigm
  * comes with it. Left out on purpose: small words that passed ("not", "all", "this", "which", "upon", "because"), and a
- * few the references do not know but whose numbers read right ("what", "nothing", "against", "behold").
+ * few the references do not know but whose numbers read right ("what", "nothing", "against", "behold"). Over the words
+ * listed 48% of the numbers could be confirmed, over all others 95%.
  * Display only: the data keeps every number.
  */
 export const FUNCTION_WORDS: ReadonlySet<string> = new Set([
