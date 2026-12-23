@@ -133,7 +133,7 @@ Four modes (a segmented control; `Alt+M` cycles it), live-as-you-type, with a te
 - **Lemma grouping** (the flagship) - with a word-aligned translation selected, English occurrences group by the underlying Hebrew/Greek lemma ("love" splits into agapao, phileo, ahab...), each group headed by its lexicon entry, surface-form counts, expandable verse lists, and "Every HNNNN occurrence, all renderings".
 - **Strong's queries** (`H7225`, `g26`) - full concordance across tagged translations with a lexicon header card; falls back to all tagged translations with an explanatory note if yours aren't tagged.
 - **"From the lexicon"** - gloss/lemma/transliteration matches (diacritic-folded) surface below results, expandable, with "See every occurrence".
-- **"Similar spellings in the lexicon"** - below that list, words the lexicon spells another way: Hebrew typed without its vowel letters as the Bible has it (`אלהים`, `יהוה`) and the common transliterations (`elohim`, `shalom`, `hesed`, `kurios`). An English word found in a gloss gets no such list.
+- **"Similar spellings in the lexicon"** - below that list, words the lexicon spells another way: Hebrew typed without its vowel letters as the Bible has it (`אלהים`, `יהוה`) and the common transliterations (`elohim`, `shalom`, `hesed`, `kurios`). An English word gets no such list: one a gloss holds, or one the verses just found use.
 
 ### Topics
 

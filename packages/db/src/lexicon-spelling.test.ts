@@ -57,17 +57,23 @@ describe('otherSpellingOf: Hebrew in Latin letters', () => {
         ['kadosh', 'qadowsh'], ['navi', "nabiy'"], ['nefesh', 'nephesh'], ['tzedakah', 'tsdaqah'], ['mitzvah', 'mitsvah'],
         ['sheol', "sh'owl"], ['tehom', 'thowm'], ['tehillah', 'thillah'], ['yehoshua', 'Yhowshuwa`'], // a sheva
         ['tora', 'towrah'], ['yeshua', 'yshuw`ah'],
-        ['ḥesed', 'checed'], ['šālôm', 'shalowm'], ['ṣədāqāh', 'tsdaqah'], ['rûaḥ', 'ruwach'],
+        ['mitswah', 'mitsvah'], ['ḥesed', 'checed'], ['šālôm', 'shalowm'], ['ṣədāqāh', 'tsdaqah'], ['rûaḥ', 'ruwach'],
     ])('%s is %s', (typed, stored) => expect(heard(typed, stored)).toBe('whole'));
 
     it.each([
         ['kadosh', 'chodesh'], ['shalom', 'shilluwm'], ['shalom', 'calowm'], ['torah', "towra'"], ['melek', 'melach'],
-        ['qol', 'kol'], ['eloh', 'elohiym'], ['berit', "bara'"], ['torach', 'towrah'],
+        ['qol', 'kol'], ['eloh', 'elohiym'], ['berit', "bara'"], ['torach', 'towrah'], ['wet', 'Beyth'], ['raw', 'rab'],
     ])('%s is not %s', (typed, stored) => expect(heard(typed, stored)).toBeNull());
 
+    it('takes yahav for the verb it is, not for the Name', () => {
+        expect(heard('yahav', 'yahab')).toBe('whole');
+        expect(heard('yahav', 'Yhovah')).toBeNull();
+    });
+
     it("takes any vowels for the Name, which the lexicon gives Adonai's", () => {
-        for (const typed of ['YHWH', 'YHVH', 'Yahweh', 'Yahveh', 'Yehovah']) {
+        for (const typed of ['YHWH', 'YHVH', 'Yahweh', 'Yahveh', 'Yahwe', 'Yehovah']) {
             expect(heard(typed, 'Yhovah'), typed).toBe('whole');
+            expect(heard(typed, 'Yhovih'), typed).toBe('whole');
             expect(heard(typed, 'hayah'), typed).toBeNull();
         }
     });

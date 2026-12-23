@@ -28,6 +28,8 @@ beforeAll(async () => {
         entry('G3056', 'λόγος', 'lógos', 'account, word'),
         entry('H7965', 'שָׁלוֹם', 'shalowm', 'safe, well'),
         entry('H3588', 'כִּי', 'kiy', 'that'),
+        entry('H2617', 'חֵסֵד', 'checed', 'kindness'),
+        entry('H2618', 'חֶסֶד', 'Checed', 'Chesed, an Israelite'),
         entry('H3590', 'כִּידוֹד', 'kiydowd', 'a flame'),
         // Exact-match fixtures: the longer name sorts first in table order
         entry('C1', 'בֵּית אֵל', "Beyth-'El", 'Bethel'),
@@ -164,6 +166,12 @@ describe('searchLexicon', () => {
         it('gives none for an English word a gloss holds', async () => {
             expect(await marked('well')).toEqual(['H7965']);
             expect(await marked('linen', /\blinen\b/gi)).toEqual(['G4616']);
+        });
+
+        it('a gloss that only names the word itself does not keep them out', async () => {
+            expect(await marked('chesed')).toEqual(['H2618', 'H2617 respelled']);
+            // A match in any other gloss makes it English
+            expect(await marked('chesed', /\b(?:chesed|linen)\b/gi)).toEqual(['G4616', 'H2618']);
         });
 
         it('gives none unless they are asked for', async () => {

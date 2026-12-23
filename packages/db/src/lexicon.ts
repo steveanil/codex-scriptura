@@ -21,15 +21,16 @@ export interface LexiconSearchOptions {
     /**
      * Also list, after every other match, the entries that are the query in
      * another spelling (see lexicon-spelling.ts), each marked `otherSpelling`.
-     * An English word that a gloss holds gets none. An entry already listed
-     * because a longer word starts with the query is listed here again when
-     * the whole word is the query respelled: "ki" is kiy, and fifty other
-     * entries start with those letters.
+     * An English word that a gloss holds gets none; a gloss that only names
+     * the word itself does not make it English ("Chesed, an Israelite"). An
+     * entry already listed because a longer word starts with the query is
+     * listed here again when the whole word is the query respelled: "ki" is
+     * kiy, and fifty other entries start with those letters.
      */
     otherSpellings?: boolean;
 }
 
-/** An entry `searchLexicon` found; `otherSpelling` when only the looser comparison of spellings matched it. */
+/** An entry `searchLexicon` found; `otherSpelling` when it is listed as the query in another spelling, which one listed before may be as well. */
 export interface LexiconMatch extends LexiconEntry {
     otherSpelling?: true;
 }
@@ -79,13 +80,14 @@ export async function searchLexicon(query: string, opts: LexiconSearchOptions = 
     const lemmas: LexiconEntry[][] = [[], [], []];
     const spelledAs = opts.otherSpellings ? otherSpellingOf(query) : null;
     const respelled = { whole: [] as LexiconMatch[], part: [] as LexiconMatch[] };
+    let english = false;
     const respell = (entry: LexiconEntry) => {
-        const as = glosses.length === 0 && spelledAs?.(entry);
+        const as = !english && spelledAs?.(entry);
         if (as) respelled[as].push({ ...entry, otherSpelling: true });
     };
     await db.lexicon.each(entry => {
         if (entry.strongsNumber.toLowerCase() === q) { strongs.push(entry); return; }
-        if (glossMatches(entry.gloss)) { glosses.push(entry); return; }
+        if (glossMatches(entry.gloss)) { glosses.push(entry); english ||= !spelledAs?.(entry); return; }
         const translit = foldDiacritics(entry.transliteration).trim();
         if (wordStart.test(translit)) {
             const rank = closeness(translit, translit.split(nonWord).filter(Boolean), q);
@@ -105,6 +107,6 @@ export async function searchLexicon(query: string, opts: LexiconSearchOptions = 
     // An English word should not also offer mustard for "sin" (sinapi). A
     // lemma match stays: a few glosses cite a Greek or Hebrew word
     // ("with G2192 (ἔχω)"), and typing that word must still find its entry.
-    if (glosses.length > 0) return [...strongs, ...glosses, ...lemmas.flat()];
-    return [...strongs, ...translits.flat(), ...lemmas.flat(), ...respelled.whole, ...respelled.part];
+    return [...strongs, ...glosses, ...(glosses.length > 0 ? [] : translits.flat()), ...lemmas.flat(),
+        ...(english ? [] : [...respelled.whole, ...respelled.part])];
 }

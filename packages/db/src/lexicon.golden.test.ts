@@ -146,8 +146,8 @@ describe.runIf(available)('golden lexicon lookups', () => {
                 ['elohim', 'H430'], ['yahweh', 'H3068'], ['yhwh', 'H3068'], ['shalom', 'H7965'], ['ruach', 'H7307'], ['hesed', 'H2617'], ['torah', 'H8451'],
                 ['adonai', 'H136'], ['mashiach', 'H4899'], ['kadosh', 'H6918'], ['tzedakah', 'H6666'], ['berit', 'H1285'], ['emunah', 'H530'],
                 ['kavod', 'H3519'], ['olam', 'H5769'], ['navi', 'H5030'],
-                // Added later
-                ['sheol', 'H7585'], ['yerushalayim', 'H3389'],
+                // Added later; the last three stand in the gloss of a name ("Chesed, an Israelite")
+                ['sheol', 'H7585'], ['yerushalayim', 'H3389'], ['chesed', 'H2617'], ['berith', 'H1285'], ['kerub', 'H3742'],
             ],
             'Greek in Latin letters': [
                 ['kurios', 'G2962'], ['psuche', 'G5590'], ['ecclesia', 'G1577'], ['dikaiosune', 'G1343'], ['euaggelion', 'G2098'], ['aggelos', 'G32'],
@@ -181,10 +181,11 @@ describe.runIf(available)('golden lexicon lookups', () => {
             }
         }, 60_000);
 
-        it('the looser comparison stays narrow', async () => {
+        it('the looser comparison finds the word and few others', async () => {
             expect((await shown('ruach')).respelled).toEqual(['H7306', 'H7307', 'H7308']);
             expect((await shown('shalom')).respelled).toEqual(['H7965']);
             expect((await shown('אלהים')).respelled).toEqual(['H430']);
+            expect((await shown('yahav')).respelled).toEqual(['H3051']);
             for (const typed of ['computer', 'trinity', 'רדיו']) expect(await shown(typed), typed).toEqual({ asTyped: [], respelled: [] });
         });
     });
