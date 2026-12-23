@@ -393,8 +393,9 @@ have something to follow:
   name that changed as well would contradict it. A tap, Enter, Space and a
   screen reader's click are all its click, which moves the sheet to the
   other stop. A drag of 40px or more moves it up or down, and the click a
-  mouse drag ends in is ignored; anything shorter is a press. Its focus ring goes round the bar in it,
-  since the sheet clips at the grip's own edges.
+  mouse drag ends in is ignored; anything shorter is a press. Its focus
+  ring goes round the bar in it, since the sheet clips at the grip's own
+  edges.
 - **A phone on its side** (480 to 768px wide, 480px high or less): the
   height is short and the width is not, so rows sit side by side, at both
   stops. The grip (44px wide), the rail header and the tab strip share one
@@ -407,7 +408,7 @@ have something to follow:
   before they are cut and its button is never cut. Controls stay 44px and
   the order on screen is the document's. That leaves at least two complete
   lines of commentary at the default text size from 568x320 up.
-- **The selected tab is always in the strip's view**: the strip has no
+- **The tab strip brings the selected tab into view**: it has no
   scrollbar, so it scrolls itself when the selection, the number of tabs
   or the window's width changes, in every layout and without animation. A
   strip scrolled by hand stays where it was put until one of those does.
