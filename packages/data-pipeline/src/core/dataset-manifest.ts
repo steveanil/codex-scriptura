@@ -265,6 +265,8 @@ export function validateManifest(manifest: DatasetManifest, destDir: string): st
         if (ids.has(entry.id)) problems.push(`duplicate dataset id "${entry.id}"`);
         ids.add(entry.id);
         if (entry.files.length === 0) problems.push(`"${entry.id}" lists no files`);
+        // The app ignores a manifest that lists one, so a deploy of it would update nobody and install nothing
+        if (entry.translation && entry.recordCount === 0) problems.push(`"${entry.id}" is a translation without verses`);
         if (!resources.has(entry.resourceId)) problems.push(`"${entry.id}" belongs to resource "${entry.resourceId}", which the manifest does not describe`);
         owned.add(entry.resourceId);
         for (const file of entry.files) {
