@@ -12,7 +12,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import https from 'node:https';
 import { dataDir } from './core/paths.js';
 
 const outputDir = path.join(dataDir, 'texts', 'openbible');
@@ -35,46 +34,23 @@ const FILES = [
     },
 ];
 
-function download(url: string, destPath: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-        if (!FORCE && fs.existsSync(destPath)) {
-            const kb = (fs.statSync(destPath).size / 1024).toFixed(0);
-            console.log(`[fetch-openbible] Already exists: ${path.basename(destPath)} (${kb} KB) - skipping (--force to re-download)`);
-            return resolve();
-        }
+async function download(url: string, destPath: string): Promise<void> {
+    const file = path.basename(destPath);
+    if (!FORCE && fs.existsSync(destPath)) {
+        const kb = (fs.statSync(destPath).size / 1024).toFixed(0);
+        console.log(`[fetch-openbible] Already exists: ${file} (${kb} KB) - skipping (--force to re-download)`);
+        return;
+    }
 
-        console.log(`[fetch-openbible] Downloading: ${path.basename(destPath)} ...`);
-        const file = fs.createWriteStream(destPath);
-
-        const request = (reqUrl: string) => {
-            https.get(reqUrl, res => {
-                if (res.statusCode === 301 || res.statusCode === 302) {
-                    file.close();
-                    request(res.headers.location!);
-                    return;
-                }
-                if (res.statusCode !== 200) {
-                    file.close();
-                    fs.unlinkSync(destPath);
-                    reject(new Error(`HTTP ${res.statusCode} for ${reqUrl}`));
-                    return;
-                }
-                res.pipe(file);
-                file.on('finish', () => {
-                    file.close();
-                    const kb = (fs.statSync(destPath).size / 1024).toFixed(0);
-                    console.log(`[fetch-openbible] Saved: ${path.basename(destPath)} (${kb} KB)`);
-                    resolve();
-                });
-            }).on('error', err => {
-                file.close();
-                if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
-                reject(err);
-            });
-        };
-
-        request(url);
-    });
+    console.log(`[fetch-openbible] Downloading: ${file} ...`);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+    // Named only once complete: a file that is there is not downloaded again (issue #598)
+    const partial = `${destPath}.part`;
+    fs.writeFileSync(partial, Buffer.from(await res.arrayBuffer()));
+    fs.renameSync(partial, destPath);
+    const kb = (fs.statSync(destPath).size / 1024).toFixed(0);
+    console.log(`[fetch-openbible] Saved: ${file} (${kb} KB)`);
 }
 
 async function run(): Promise<void> {
