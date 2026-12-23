@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/svelte';
-import type { LemmaGroup, Translation } from '@codex-scriptura/core';
+import type { LemmaGroup, Translation, VerseRecord } from '@codex-scriptura/core';
 import type { LexiconMatch, LexiconSearchOptions } from '@codex-scriptura/db';
 
 const db = vi.hoisted(() => ({
@@ -49,6 +49,21 @@ describe('Word Study keeps entries that are only a similar spelling apart (issue
         db.searchLexicon.mockResolvedValueOnce([found('G26'), found('G27')]);
         const { container } = show('agape');
         await waitFor(() => expect(listed(container)).toEqual(['From the lexicon', 'G26', 'G27']));
+    });
+
+    // [query, verse text]; the list is asked for unless the text uses the query as a word of its own
+    it.each([
+        ['took', 'And the LORD God took the man', false],
+        ['Took', 'And the LORD God took the man', false],
+        ['shalom', 'Then Gideon built an altar there unto the LORD, and called it Jehovah\u2013shalom', true],
+        ['hesed', 'The son of Hesed, in Aruboth', true],
+        ['tel', 'they told him', true],
+    ])('%s in "%s": similar spellings offered %s', async (query, text, offered) => {
+        const verse = { id: 'KJV.Gen.2.15', translationId: 'KJV', book: 'Gen', chapter: 2, verse: 15, osisId: 'Gen.2.15', text } as VerseRecord;
+        engine.searchWordByLemma.mockResolvedValueOnce({ groups: [{ strongsId: 'H3947', entry: null, hitCount: 1, surfaces: [], results: [{ verse, matches: [], hitCount: 1 }] }], totalHits: 1, totalVerses: 1, sharedHits: 0 });
+        show(query);
+        await waitFor(() => expect(db.searchLexicon).toHaveBeenCalled());
+        expect(db.searchLexicon.mock.calls[0][1]?.otherSpellings).toBe(offered);
     });
 
     it('shows eight of each, and an entry in both lists once', async () => {

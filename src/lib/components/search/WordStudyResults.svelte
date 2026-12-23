@@ -13,6 +13,7 @@
     import SearchStatus from './SearchStatus.svelte';
     import VerseResultCard from './VerseResultCard.svelte';
     import type { LexiconMatch } from '@codex-scriptura/db';
+    import { escapeRegex } from '@codex-scriptura/core';
 
     /**
      * Word Study mode: every occurrence of an English word, grouped by the
@@ -187,7 +188,7 @@
                 // lemma didn't already appear as a group above.
                 const covered = new Set(combined.groups.map((g) => g.strongsId));
                 const glossPattern = buildWordPattern(q, includeVariants);
-                const lexResults = (await searchLexicon(q, { gloss: glossPattern ?? undefined, otherSpellings: true }))
+                const lexResults = (await searchLexicon(q, { gloss: glossPattern ?? undefined, otherSpellings: !isWordOfTheText(q, combined.groups) }))
                     .filter((e) => !covered.has(e.strongsNumber));
                 if (gen !== generation) return;
                 // Eight as typed, then eight that only a looser spelling matches
@@ -209,6 +210,17 @@
         results = merged.sort((a, b) =>
             compareCanonical(a.verse, b.verse) || a.verse.translationId.localeCompare(b.verse.translationId),
         );
+    }
+
+    /**
+     * Whether a verse just found uses the query as an ordinary word: in lower
+     * case and not inside a joined name. "took" is one, and a Hebrew word that
+     * looks like it (tok, oppression) says nothing about it. "shalom" is not,
+     * though the KJV has Jehovah-shalom.
+     */
+    function isWordOfTheText(word: string, groups: LemmaGroup[]): boolean {
+        const alone = new RegExp(`(?<![\\p{L}\\p{Pd}])${escapeRegex(word.toLowerCase())}(?![\\p{L}\\p{Pd}])`, 'u');
+        return groups.some((g) => g.results.some((r) => alone.test(r.verse.text)));
     }
 
     function groupKey(g: LemmaGroup): string {
