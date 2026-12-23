@@ -216,7 +216,7 @@ just source quality:
 3. **Golden-sample tests** *(shipped 2026-07-15)*: exact-text vitest assertions for anchor
    verses per translation + a leaked-footnote-phrase sweep (`golden-texts.test.ts`); they run
    wherever pipeline data exists and skip cleanly in ordinary CI. Two jobs build the data and
-   require them: the release PR's, and `golden.yml` weekly on `develop`.
+   require them: the release PR's, and `golden.yml` on data changes into `develop` and weekly.
 4. **Import-run ledger** *(shipped)*: `import-runs.json` gives every processed file a traceable
    origin: registered sources, inputs, counts, timestamp, pipeline commit; an unregistered
    source id is rejected.

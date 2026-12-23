@@ -42,14 +42,17 @@ The accepted Catena corpus depends on more than its own files: the importer read
 
 ### Golden tests between releases
 
-The golden tests hold the pipeline's output against known verses, lemmas, commentary passages and topic links. Ordinary CI has no such output, so they skip there, and the release PR runs them last thing. `golden.yml` runs the pipeline and the tests against `develop` every Monday, and by hand with `gh workflow run golden.yml`. It is a report: no ruleset requires it and nothing waits for it. A failed run is listed under Actions, and GitHub mails it to whoever last edited the schedule, if they have Actions notifications on.
+The golden tests hold the pipeline's output against known verses, lemmas, commentary passages and topic links. Ordinary CI has no such output, so they skip there, and the release PR runs them last thing. `golden.yml` runs the pipeline and the tests in between:
 
-What failed says where to look:
+- on a PR into `develop`, and on its merge, when they touch `packages/core`, `packages/data-pipeline`, `packages/db` or the topic links;
+- every Monday against `develop`, and by hand with `gh workflow run golden.yml`. GitHub mails a failed Monday run to whoever last edited the schedule, if they have Actions notifications on.
 
-- **The fetch.** A publisher replaced a file, or could not be reached. Nothing on `develop` is at fault and the golden tests did not run. Review the new file as described above.
-- **The pipeline or the golden tests.** The sources were the accepted ones, so a change merged to `develop` did it.
+It is a report: no ruleset requires it. Its two jobs say where to look:
 
-GitHub reads schedules and manual starts from the default branch only, so neither exists until a release has brought the file to `main`. Until then, run the same thing on `develop` after merging a pipeline change and before the release-prep PR:
+- **Sources at their accepted checksums.** A publisher replaced a file, or could not be reached. The golden tests did not run. On a PR or a merge this is a warning and the golden job shows as skipped, because the change is not at fault; on Mondays it is a failure. Review the new file as described above. The accepted copies stay in the cache while something reads them at least once a week, so a PR usually does not notice.
+- **Golden tests against the pipeline output.** The sources were the accepted ones, so the code did it.
+
+GitHub reads schedules and manual starts from the default branch only, so neither exists until a release has brought the file to `main`. The runs on PRs and merges do not wait for that. To check `develop` yourself:
 
 ```bash
 pnpm setup:data
