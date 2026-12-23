@@ -191,6 +191,32 @@ Two zones, and a rule for what goes where:
   would fall inside an entity mark or a divergence span sits just after it.
 - Every icon-only control in the bar carries a `title` and an `aria-label`.
 
+### The text from the keyboard
+
+The scripture text of a pane is one Tab stop, however many verses, names,
+callouts and badges it holds; one Tab goes in and one goes out
+(`reader/textKeys.ts`, issue #515).
+
+- **A verse is reached through its number**, which is a toggle button
+  ("Verse 3", pressed when selected). The words themselves get no role: it
+  would hide them from a screen reader, or nest the controls among them.
+  With verse numbers hidden the button is hidden from sight only.
+- **Up, Down, Home, End** move by verse; **Left, Right** move between the
+  controls of one verse and the rows open under it. A new control in the
+  text is `tabindex="-1"` and joins them; it is never a Tab stop of its own.
+- **A name is a control only while pressing it opens something**: always for
+  the Table of Nations, otherwise with the Entities layer.
+- **The ring goes round the whole verse** when its number has the focus: a
+  3px accent outline. It is an outline, not the shared `--focus-ring`
+  shadow, because it has to follow a verse over its lines and to show in
+  forced colours. Any other control in the verse has the shared ring.
+- **Focus never drops to the page.** When what had it goes away (the toolbar
+  after an action, the rail, the notes drawer, a verse drawn again, a
+  chapter left through a link in the text) it returns to the verse. A
+  pointer never puts it in the text, and then the arrows scroll as always.
+- **Escape** closes one thing at a time: a menu, dialog or picker, the theme
+  field, the row open under the verse, and last the selection.
+
 ### Selection toolbar
 
 Selected verses bring up `SelectionToolbar.svelte` in the pane's text
@@ -206,6 +232,8 @@ then icons only (each action keeps its word as its accessible name, and
 a `title`), then two rows, count and colours above the actions, with
 `--radius-lg` in place of the pill. Phones keep the one labelled row that
 scrolls sideways. The theme popover sits above it in the same column.
+It is one Tab stop, the next after the text: Left, Right, Home and End move
+along it. Nothing in it has a fixed id, since a split shows several.
 
 ### Decoration grammar
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { tick } from 'svelte';
     import { goto } from '$app/navigation';
     import type { Annotation, ScratchPadVerseBlock } from '@codex-scriptura/core';
     import { bookDisplayName } from '@codex-scriptura/core';
@@ -98,8 +99,18 @@
 
     async function openThemeInput() {
         themeInputOpen = !themeInputOpen;
-        if (themeInputOpen) knownThemes = await getThemes();
+        if (!themeInputOpen) return;
+        await tick();
+        // Not the autofocus attribute: Svelte leaves the focus where it is when something, here the button, has it
+        themeField?.focus();
+        knownThemes = await getThemes();
     }
+    // It goes with the selection it was opened for, not on to the next one
+    $effect(() => {
+        if (pane.selectedVerses.length > 0) return;
+        themeInputOpen = false;
+        themeInput = '';
+    });
 
     async function applyTheme() {
         const label = themeInput.trim();
@@ -114,6 +125,43 @@
         themeInputOpen = false;
         pane.selectedVerses = [];
         toast.show(tagged > 0 ? `Tagged with "${label}"` : `Already tagged with "${label}"`);
+    }
+
+    function closeThemeInput() {
+        themeInputOpen = false;
+        themeInput = '';
+        themeButton?.focus();
+    }
+
+    // ─── Keyboard (issue #515) ────────────────────────────────
+    // A toolbar is one Tab stop, the button last used, and the arrows move
+    // along it.
+    let toolbar: HTMLDivElement | undefined = $state();
+    let themeButton: HTMLButtonElement | undefined = $state();
+    let themeField: HTMLInputElement | undefined = $state();
+    let stop: HTMLElement | undefined;
+
+    const buttons = () => [...(toolbar?.querySelectorAll('button') ?? [])];
+    function setStop(to: HTMLElement | undefined) {
+        stop = to;
+        for (const b of buttons()) b.tabIndex = b === to ? 0 : -1;
+    }
+    // The Edit note button comes and goes with the selection
+    $effect(() => {
+        void selectionNotes.length;
+        void highlightColors;
+        const all = buttons();
+        setStop(all.find((b) => b === stop) ?? all[0]);
+    });
+
+    function handleToolbarKeys(e: KeyboardEvent) {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        const all = buttons();
+        const at = all.indexOf(e.target as HTMLButtonElement);
+        const to = { ArrowRight: (at + 1) % all.length, ArrowLeft: (at - 1 + all.length) % all.length, Home: 0, End: all.length - 1 }[e.key];
+        if (at === -1 || to === undefined) return;
+        e.preventDefault();
+        all[to].focus();
     }
 
     // The scratch pad is a drawer fixed over the right of the window, on top
@@ -163,21 +211,23 @@
 </script>
 
 {#if pane.selectedVerses.length > 0}
-    <div class="selection-dock" bind:this={dock} style:right="{padCover}px">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="selection-dock" bind:this={dock} style:right="{padCover}px" onkeydown={(e) => {
+        if (e.key !== 'Escape' || !themeInputOpen) return;
+        // Only the theme field: the selection is what the next Escape clears (ReaderPane)
+        e.preventDefault();
+        closeThemeInput();
+    }}>
         {#if themeInputOpen}
             <div class="theme-popover">
-                <!-- svelte-ignore a11y_autofocus -->
                 <input
                     class="theme-input"
                     type="text"
                     placeholder="Theme, e.g. covenant"
-                    autofocus
+                    bind:this={themeField}
                     bind:value={themeInput}
                     list="{uid}-themes"
-                    onkeydown={(e) => {
-                        if (e.key === 'Enter') applyTheme();
-                        if (e.key === 'Escape') { themeInputOpen = false; themeInput = ''; }
-                    }}
+                    onkeydown={(e) => { if (e.key === 'Enter') applyTheme(); }}
                 />
                 <datalist id="{uid}-themes">
                     {#each knownThemes as t}
@@ -188,7 +238,16 @@
             </div>
         {/if}
 
-        <div class="selection-toolbar" class:with-edit={selectionNotes.length > 0} role="toolbar" aria-label="Actions for {plural(pane.selectedVerses.length, 'selected verse')}">
+        <!-- svelte-ignore a11y_interactive_supports_focus -->
+        <div
+            class="selection-toolbar"
+            class:with-edit={selectionNotes.length > 0}
+            role="toolbar"
+            aria-label="Actions for {plural(pane.selectedVerses.length, 'selected verse')}"
+            bind:this={toolbar}
+            onkeydown={handleToolbarKeys}
+            onfocusin={(e) => setStop(e.target as HTMLElement)}
+        >
             <div class="toolbar-group">
                 <span class="selection-count">{plural(pane.selectedVerses.length, 'verse')} selected</span>
 
@@ -238,7 +297,7 @@
                     </button>
                 {/if}
 
-                <button class="action-btn" class:active={themeInputOpen} onclick={openThemeInput} title="Tag with a theme and thread it across the whole Bible">
+                <button class="action-btn" class:active={themeInputOpen} aria-expanded={themeInputOpen} bind:this={themeButton} onclick={openThemeInput} title="Tag with a theme and thread it across the whole Bible">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
                         <line x1="7" y1="7" x2="7.01" y2="7" />
@@ -438,6 +497,14 @@
     .action-btn:hover {
         background: var(--color-bg-hover);
         color: var(--color-text-primary);
+    }
+
+    /* The shared ring is a shadow, which forced colours do not draw */
+    @media (forced-colors: active) {
+        .selection-toolbar button:focus-visible {
+            outline: 2px solid Highlight;
+            outline-offset: 1px;
+        }
     }
 
     /* The room is the dock's content box. Toolbar widths measured in Chrome

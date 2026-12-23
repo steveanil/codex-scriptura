@@ -349,7 +349,7 @@ describe('isVerseInAnnotation', () => {
 describe('footnote callouts (issue #39)', () => {
     const opts = { redLetters: false };
     const call = (i: number, letter: string) =>
-        `<sup class="fn-call" role="button" tabindex="0" data-note="${i}" aria-expanded="false" aria-label="Footnote ${letter}">${letter}</sup>`;
+        `<sup class="fn-call" role="button" tabindex="-1" data-note="${i}" aria-expanded="false" aria-label="Footnote ${letter}">${letter}</sup>`;
     /** The text with each callout reduced to [letter], for readable placement assertions. */
     const placed = (html: string) => stripTags(html.replace(/<sup class="fn-call"[^>]*>([a-z]+)<\/sup>/g, '[$1]'));
 

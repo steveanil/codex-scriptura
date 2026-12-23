@@ -235,7 +235,7 @@ export function renderVerseHtml(
     }).sort((a, b) => a.at - b.at || a.index - b.index);
     let nextCallout = 0;
     const calloutHtml = (c: { letter: string; index: number }) =>
-        `<sup class="fn-call" role="button" tabindex="0" data-note="${c.index}" aria-expanded="${c.index === opts.openFootnote}" aria-label="Footnote ${c.letter}${opts.footnoteVerse !== undefined ? `, verse ${opts.footnoteVerse}` : ''}">${c.letter}</sup>`;
+        `<sup class="fn-call" role="button" tabindex="-1" data-note="${c.index}" aria-expanded="${c.index === opts.openFootnote}" aria-label="Footnote ${c.letter}${opts.footnoteVerse !== undefined ? `, verse ${opts.footnoteVerse}` : ''}">${c.letter}</sup>`;
     /** Text outside any mark, with the callouts that fall in [start, end] cut in. */
     const renderGap = (start: number, end: number): string => {
         let html = '';
