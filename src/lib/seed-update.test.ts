@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatasetManifest, DatasetManifestEntry, RawVerse, ResourceDescriptor, StrongsPosting, TranslationMeta } from '@codex-scriptura/core';
-import { strongsIndexDatasetId, translationDatasetId } from '@codex-scriptura/core';
+import { countsOccurrences, strongsIndexDatasetId, translationDatasetId } from '@codex-scriptura/core';
 import { db, getChapter, getInstalledDataset, installTranslationDataset, removeTranslationData, strongsSearch } from '@codex-scriptura/db';
 import { resetDataManifest } from './data-manifest';
 import { seedCritical, seedEnhancements } from './seed';
@@ -340,6 +340,43 @@ describe('the flags on offer are those of the verses on the device', () => {
         await translationLibrary.refresh();
         expect(flags()).toEqual({ strongs: undefined, aligned: undefined });
         expect((await held('KJV')).verses).toHaveLength(3);
+    });
+});
+
+// The app's own policy calls the KJV tagged per word, so any limit seen here comes from the record on the device
+describe('how a translation was tagged is recorded with the copy it is true of (issue #576)', () => {
+    const typed: Copy = { ...tagged, flags: { strongs: true, aligned: true, strongsTagging: 'word-type' } };
+    const retagged: Copy = { release: 'new', flags: { strongs: true, aligned: true, strongsTagging: 'word' }, parts: [OLD_VERSES], postings: OLD_POSTINGS };
+    const recorded = async () => (await db.translations.get('KJV'))!.strongsTagging;
+    const offered = async () => { await translationLibrary.refresh(); return translationLibrary.catalog.find((t) => t.id === 'KJV')!.strongsTagging; };
+    const holdOld = async (copy: Copy) => {
+        await db.kv.put({ id: 'wantedTranslations', value: ['KJV'] });
+        await start(deployOf('KJV', copy));
+        await seedEnhancements();
+    };
+
+    it('the install writes it, and a retagged translation stays limited until its new copy is on the device', async () => {
+        await holdOld(typed);
+        expect([await recorded(), await offered()]).toEqual(['word-type', 'word-type']);
+
+        await start(deployOf('KJV', retagged), { 'kjv-verses-new-part1.json': 503 });
+        await seedEnhancements();
+        expect((await held('KJV')).verses).toHaveLength(3);
+        expect([await recorded(), await offered()]).toEqual(['word-type', 'word-type']);
+
+        await start(deployOf('KJV', retagged));
+        await seedEnhancements();
+        expect(await recorded()).toBe('word');
+        expect(countsOccurrences(await offered())).toBe(true);
+    });
+
+    it('a copy from before it was declared takes a limit from the manifest, but is never called tagged per word', async () => {
+        await holdOld(tagged);
+        expect(await recorded()).toBeUndefined();
+        await start(deployOf('KJV', retagged), { 'kjv-verses-new-part1.json': 503 });
+        expect(await recorded()).toBeUndefined();
+        await start(deployOf('KJV', { ...retagged, flags: typed.flags }), { 'kjv-verses-new-part1.json': 503 });
+        expect(await recorded()).toBe('word-type');
     });
 });
 
