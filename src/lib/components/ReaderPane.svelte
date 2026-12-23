@@ -1153,7 +1153,7 @@
         transition: color var(--transition-fast), background var(--transition-fast);
     }
     .xref-more-btn:hover {
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         background: var(--color-accent-subtle);
     }
     .xref-graph-link {
@@ -1383,7 +1383,7 @@
         display: inline-flex;
         align-items: center;
         gap: var(--space-1);
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         font-size: var(--font-size-sm);
         font-weight: 500;
         text-decoration: none;

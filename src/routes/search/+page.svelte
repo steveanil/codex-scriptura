@@ -620,7 +620,7 @@
 
     .saved-pill-meta {
         background: var(--color-accent-subtle);
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         padding: 1px 4px;
         border-radius: var(--radius-sm);
         font-size: var(--font-size-2xs);
