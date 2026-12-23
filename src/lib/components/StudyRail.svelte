@@ -267,6 +267,14 @@
         background: var(--color-bg-elevated);
         border-left: 1px solid var(--color-border);
     }
+    /* A panel's scroller takes focus when the rail comes to cover the text
+       that held it (ReaderPane). The global ring sits outside the box, which
+       the rail clips, so draw it inside. Never on the phone sheet. */
+    @media (min-width: 769px) {
+        .study-rail :global([data-rail-focus]:focus-visible) {
+            box-shadow: inset 0 0 0 2px var(--color-accent);
+        }
+    }
     .study-rail.resizing {
         user-select: none;
     }

@@ -38,7 +38,8 @@
        for decorative hairlines only. */
     --color-border-control: rgba(255, 255, 255, 0.34);
     /* One focus indicator for the whole app: a bg-coloured gap, then the
-       accent. Applied globally below; components must not define their own. */
+       accent. Applied globally below; components must not define their own.
+       One exception: StudyRail draws it inset where its own box clips it. */
     --focus-ring: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-accent);
     /* Text fields get a quieter treatment: accent border plus a soft halo.
        The two-tone ring on a text box reads as a heavy frame. */

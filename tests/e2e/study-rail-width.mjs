@@ -263,6 +263,150 @@ try {
         await setPanes(1);
     }
 
+    // Focus in the text when the rail comes to lie over it moves to the rail, not to the page
+    {
+        const focusNow = () => page.evaluate(() => {
+            const e = document.activeElement;
+            if (!e || e === document.body) return { where: 'the page (body)', ok: false };
+            const pw = e.closest('.pane-wrapper');
+            const inRail = !!e.closest('.study-rail') && pw === document.querySelector('.pane-wrapper');
+            return { where: `${e.tagName.toLowerCase()}.${[...e.classList][0] ?? ''}`, ok: inRail && e.checkVisibility({ visibilityProperty: true }) };
+        });
+        /** Tab from pane 0's rail toggle until focus is in pane 0's text. */
+        async function tabIntoText() {
+            const solo = await page.locator('.pane-extra').count() === 0;
+            await (solo ? page.locator('#study-rail-toggle') : pane(0).locator('.pane-header .rail-toggle-btn')).focus();
+            for (let k = 0; k < 40; k++) {
+                await page.keyboard.press('Tab');
+                if (await page.evaluate(() => !!document.activeElement?.closest('.reader-column') && document.activeElement.closest('.pane-wrapper') === document.querySelector('.pane-wrapper'))) return true;
+            }
+            return false;
+        }
+        async function openCommentary() {
+            await openRail(0);
+            const rail = pane(0).locator('.study-rail');
+            if (await rail.locator('.commentary-panel').count() === 0) {
+                const item = rail.locator('.rail-empty-item', { hasText: 'Commentary' });
+                const tab = rail.locator('.rail-tab', { hasText: 'Commentary' });
+                if (await item.count()) await item.click();
+                else if (await tab.count()) await tab.click();
+                else { await rail.locator('[aria-label="Rail options"]').click(); await rail.getByRole('menuitem', { name: 'Open commentary' }).click(); }
+            }
+            await rail.locator('.commentary-panel .passage-scroll').waitFor({ timeout: 20000 });
+            await settle(800);
+        }
+        const commentaryTop = () => pane(0).locator('.commentary-panel .passage-scroll').evaluate((e) => Math.round(e.scrollTop));
+        /**
+         * Rows of a 4px strip at the left edge of the box (the focused element, else pane 1's rail)
+         * that show the accent colour on screen, read back from a screenshot.
+         */
+        async function accentRowsAtLeftEdge() {
+            const box = await page.evaluate(() => {
+                const e = document.activeElement;
+                const el = e && e !== document.body && e.closest('.study-rail') ? e : document.querySelector('.pane-wrapper .study-rail');
+                const r = el.getBoundingClientRect();
+                const probe = document.createElement('div');
+                probe.style.color = 'var(--color-accent)';
+                document.body.append(probe);
+                const accent = getComputedStyle(probe).color;
+                probe.remove();
+                return { x: r.left, y: r.top, height: Math.min(r.height, innerHeight - r.top), accent };
+            });
+            const png = await page.screenshot({ clip: { x: box.x, y: box.y, width: 4, height: box.height } });
+            return page.evaluate(async ([b64, accent]) => {
+                const img = new Image();
+                img.src = `data:image/png;base64,${b64}`;
+                await img.decode();
+                const c = document.createElement('canvas');
+                c.width = img.width; c.height = img.height;
+                const g = c.getContext('2d');
+                g.drawImage(img, 0, 0);
+                const d = g.getImageData(0, 0, c.width, c.height).data;
+                const [ar, ag, ab] = accent.match(/\d+/g).map(Number);
+                let rows = 0;
+                for (let y = 0; y < c.height; y++) {
+                    for (let x = 0; x < c.width; x++) {
+                        const i = (y * c.width + x) * 4;
+                        if (Math.abs(d[i] - ar) + Math.abs(d[i + 1] - ag) + Math.abs(d[i + 2] - ab) < 40) { rows++; break; }
+                    }
+                }
+                return { rows, height: c.height };
+            }, [png.toString('base64'), box.accent]);
+        }
+
+        await setSoloWidth(360);
+        await clickClose(0);
+        await setPanes(1);
+        await page.setViewportSize({ width: 1100, height: 800 });
+        await settle();
+        await openCommentary();
+        const inText = await tabIntoText();
+        await page.keyboard.press('Control+\\');
+        await page.waitForFunction(() => document.querySelectorAll('.pane-wrapper .reader-content').length >= 2, null, { timeout: 30000 });
+        await settle(800);
+        const covered = Math.abs((await measure(0)).rail.width - (await measure(0)).body.width) < 1;
+        const f1 = await focusNow();
+        check('1100: focus in the text, Ctrl+\\ opens a pane and the rail covers the text: focus is on pane 1\'s rail', inText && covered && f1.ok, inText ? `${covered ? 'covered' : 'not covered'}, focus on ${f1.where}` : 'Tab never reached the text');
+        const ring = await accentRowsAtLeftEdge();
+        check('and a focus ring shows on screen along the left edge of what holds focus', f1.ok && ring.rows >= ring.height / 2, `${ring.rows} of ${ring.height} rows show the accent`);
+        const top0 = await commentaryTop();
+        await page.keyboard.press('PageDown');
+        await settle(500);
+        const top1 = await commentaryTop();
+        await page.keyboard.press('ArrowDown');
+        await settle(400);
+        const top2 = await commentaryTop();
+        check('then PageDown and ArrowDown scroll the commentary the rail shows', top1 > top0 && top2 > top1, `scrollTop ${top0}, ${top1}, ${top2}`);
+        await page.keyboard.press('Tab');
+        const next = await focusNow();
+        check('and the next Tab stays in pane 1\'s rail', next.ok, `focus on ${next.where}`);
+
+        await clickClose(0);
+        await setPanes(2);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await settle();
+        await openRail(0);
+        const inText2 = await tabIntoText();
+        await page.setViewportSize({ width: 1024, height: 800 });
+        await settle(800);
+        const f2 = await focusNow();
+        check('two panes: focus in the text, the window narrows until the rail covers it: focus is on pane 1\'s rail', inText2 && f2.ok, inText2 ? `focus on ${f2.where}` : 'Tab never reached the text');
+        if (await pane(0).locator('.study-rail').count()) await clickClose(0);
+        await setPanes(1);
+
+        // A wide window: a click in the commentary's text leaves the keys scrolling it, and shows no ring
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await settle();
+        await openCommentary();
+        await pane(0).locator('.commentary-panel .passage-scroll').evaluate((e) => { e.scrollTop = 0; });
+        await settle(300);
+        const at = await pane(0).locator('.commentary-panel .passage-scroll').evaluate((sc) => {
+            for (const p of sc.querySelectorAll('p')) {
+                const r = [...p.getClientRects()].find((q) => q.width > 40 && q.height > 0 && q.top > sc.getBoundingClientRect().top && q.bottom < sc.getBoundingClientRect().bottom);
+                if (!r) continue;
+                const x = r.left + 20, y = r.top + r.height / 2;
+                const hit = document.elementFromPoint(x, y);
+                if (hit && sc.contains(hit) && !hit.closest('a, button, input, select, textarea, [role="button"], [role="tab"]')) return { x, y };
+            }
+            return null;
+        });
+        if (at) await page.mouse.click(at.x, at.y);
+        await settle(300);
+        const c0 = await commentaryTop();
+        await page.keyboard.press('PageDown');
+        await settle(500);
+        const c1 = await commentaryTop();
+        await page.keyboard.press('ArrowDown');
+        await settle(400);
+        const c2 = await commentaryTop();
+        const clicked = await page.evaluate(() => { const e = document.activeElement; return e === document.body ? 'body' : `${e.tagName.toLowerCase()}.${[...e.classList][0] ?? ''}`; });
+        check('1440 solo: after a click in the commentary\'s text, PageDown and ArrowDown scroll it', !!at && c1 > c0 && c2 > c1, at ? `scrollTop ${c0}, ${c1}, ${c2}; focus on ${clicked}` : 'no plain text to click');
+        const ring2 = await accentRowsAtLeftEdge();
+        const fv = await page.evaluate(() => !!document.querySelector('.study-rail:focus-visible, .study-rail :focus-visible'));
+        check('and the click shows no focus ring in the rail', !fv && ring2.rows === 0, `:focus-visible in the rail ${fv}, ${ring2.rows} accent rows at its left edge`);
+        await clickClose(0);
+    }
+
     // Dragging the handle to the window's left edge stops at the bound
     {
         await setSoloWidth(360);
