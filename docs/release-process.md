@@ -40,6 +40,22 @@ The deploy runs the whole data pipeline, and each fetched source must match its 
 
 The accepted Catena corpus depends on more than its own files: the importer reads the English Bible texts and the processed KJV verses. Accepting a refreshed Bible source, or changing a Bible importer, can change the Catena build, and `setup:catena` then refuses it until `pnpm run accept:catena` is re-run and its record (`catena-aurea.acceptance.json`) committed.
 
+### Golden tests between releases
+
+The golden tests hold the pipeline's output against known verses, lemmas, commentary passages and topic links. Ordinary CI has no such output, so they skip there, and the release PR runs them last thing. `golden.yml` runs the pipeline and the tests against `develop` every Monday, and by hand with `gh workflow run golden.yml`. It is a report: no ruleset requires it and nothing waits for it. A failed run is listed under Actions, and GitHub mails it to whoever last edited the schedule, if they have Actions notifications on.
+
+What failed says where to look:
+
+- **The fetch.** A publisher replaced a file, or could not be reached. Nothing on `develop` is at fault and the golden tests did not run. Review the new file as described above.
+- **The pipeline or the golden tests.** The sources were the accepted ones, so a change merged to `develop` did it.
+
+GitHub reads schedules and manual starts from the default branch only, so neither exists until a release has brought the file to `main`. Until then, run the same thing on `develop` after merging a pipeline change and before the release-prep PR:
+
+```bash
+pnpm setup:data
+GOLDEN_REQUIRE_DATA=1 pnpm exec vitest run golden
+```
+
 ## Documentation truth check
 
 The docs drifted from the code for months once and were fixed in one sweep (#359, #360). The release-prep PR is where drift is caught now, and the release PR cannot merge without it (issue #361). The rule for the permanent docs: describe the current contract, not the path taken to reach it. Experiments that were measured and dropped, migration scaffolding and comparisons against retired code belong in the issue, the PR or the release notes, not in `architecture.md`.
