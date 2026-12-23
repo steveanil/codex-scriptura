@@ -1373,3 +1373,64 @@ describe('split toggles (Settings surface)', () => {
         await expect(updateSplitToggles({ showDivergence: false })).resolves.toBeUndefined();
     });
 });
+
+describe('PaneState says when a move has landed (issue #557)', () => {
+    /** `book.chapter`, with `=` for a landing that kept the passage. */
+    function trackArrivals(pane: PaneState): string[] {
+        const seen: string[] = [];
+        pane.onArrive = (moved) => {
+            expect(pane.loading).toBe(false);
+            seen.push(`${moved ? '' : '='}${pane.book}.${pane.chapter}`);
+        };
+        return seen;
+    }
+
+    it('every kind of move, a silent one too, and not opening a pane', async () => {
+        const pane = new PaneState({ book: 'Gen', chapter: 1 });
+        const seen = trackArrivals(pane);
+        await pane.load();
+        await pane.start({ book: 'Gen', chapter: 1, translation: 'KJV' });
+        expect(seen).toEqual([]);
+        await pane.nextChapter();
+        await pane.prevChapter();
+        await pane.navigateToChapter(3);
+        await pane.navigateToBook('Exod');
+        await pane.navigateTo('Ps', 5);
+        await pane.goTo({ book: 'Gen', chapter: 2 });
+        await pane.goTo({ book: 'Exod', chapter: 2 }, { silent: true });
+        expect(seen).toEqual(['Gen.2', 'Gen.1', 'Gen.3', 'Exod.1', 'Ps.5', 'Gen.2', 'Exod.2']);
+    });
+
+    it('a translation switch is a move only when it leaves the passage', async () => {
+        const pane = await makePane({ book: 'Exod', chapter: 2 });
+        const seen = trackArrivals(pane);
+        await pane.switchTranslation('OEB');
+        expect(seen).toEqual(['=Exod.2']);
+        await pane.switchTranslation('WEB');
+        expect(seen).toEqual(['=Exod.2', 'Exod.1']);
+        await pane.goTo({ book: 'Deut', chapter: 7 });
+        await pane.switchTranslation('KJV');
+        expect(seen).toEqual(['=Exod.2', 'Exod.1', 'Deut.7', 'Gen.1']);
+    });
+
+    it('a translation switch that overtakes a move and lands on its chapter counts as that move', async () => {
+        const pane = await makePane({ book: 'Exod', chapter: 1 });
+        const seen = trackArrivals(pane);
+        const overtaken = pane.nextChapter();
+        await Promise.all([overtaken, pane.switchTranslation('OEB')]);
+        expect(pane.toLocation()).toEqual({ book: 'Exod', chapter: 2, translation: 'OEB' });
+        expect(seen).toEqual(['Exod.2']);
+    });
+
+    it('not a move that fails, nor one that is overtaken', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const pane = await makePane({ book: 'Gen', chapter: 1 });
+        const seen = trackArrivals(pane);
+        db.getChapter.mockRejectedValueOnce(new Error('disk'));
+        await pane.nextChapter();
+        expect(seen).toEqual([]);
+        await Promise.all([pane.navigateToChapter(2), pane.navigateToChapter(3)]);
+        expect(seen).toEqual(['Gen.3']);
+        error.mockRestore();
+    });
+});

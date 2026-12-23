@@ -44,6 +44,11 @@ export class PaneState {
     // back to the passage it last showed, with `loadError` set. Fires even
     // for a silent goTo.
     onLoadError: (() => void) | undefined;
+    // Fires when a move has landed, a silent goTo too: what somebody who
+    // cannot see the page has to be told. `moved` is false for a translation
+    // switch that kept the passage. Not for load() and start(), which open a
+    // pane rather than move it.
+    onArrive: ((moved: boolean) => void) | undefined;
 
     // Navigation
     book = $state('Gen');
@@ -338,6 +343,11 @@ export class PaneState {
 
     // ─── Navigation actions ───────────────────────────────────
 
+    #arrived({ moved = true, silent = false }: { moved?: boolean; silent?: boolean } = {}): void {
+        this.onArrive?.(moved);
+        if (!silent) this.onAfterNavigate?.();
+    }
+
     // Asking for the passage already named is a no-op only with nothing in
     // flight. With a move pending it is a real move: it stops the pending
     // one from landing and reloads what was asked for.
@@ -350,16 +360,14 @@ export class PaneState {
         const keep = bookId === this.book ? this.chapter : undefined;
         const isCurrent = this.#beginMove();
         const pick = (chs: number[]) => keep !== undefined && chs.includes(keep) ? keep : chs[0] ?? 1;
-        if (await this.#move(isCurrent, this.translation, bookId, pick)) {
-            this.onAfterNavigate?.();
-        }
+        if (await this.#move(isCurrent, this.translation, bookId, pick)) this.#arrived();
     }
 
     async navigateToChapter(ch: number): Promise<void> {
         if (ch === this.chapter && !this.#inFlight) return;
         this.onBeforeNavigate?.();
         const isCurrent = this.#beginMove();
-        if (await this.#move(isCurrent, this.translation, this.book, () => ch)) this.onAfterNavigate?.();
+        if (await this.#move(isCurrent, this.translation, this.book, () => ch)) this.#arrived();
     }
 
     async prevChapter(): Promise<void> {
@@ -373,7 +381,7 @@ export class PaneState {
         const landed = target !== undefined
             ? await this.#move(isCurrent, this.translation, this.book, () => target)
             : await this.#move(isCurrent, this.translation, this.availableBooks[bookIdx - 1], (chs) => chs[chs.length - 1] ?? 1);
-        if (landed) this.onAfterNavigate?.();
+        if (landed) this.#arrived();
     }
 
     async nextChapter(): Promise<void> {
@@ -385,7 +393,7 @@ export class PaneState {
         const landed = target !== undefined
             ? await this.#move(isCurrent, this.translation, this.book, () => target)
             : await this.#move(isCurrent, this.translation, this.availableBooks[bookIdx + 1], (chs) => chs[0] ?? 1);
-        if (landed) this.onAfterNavigate?.();
+        if (landed) this.#arrived();
     }
 
     /**
@@ -404,13 +412,15 @@ export class PaneState {
         this.bookSelectorOpen = false;
         const isCurrent = this.#beginMove();
         const landed = await this.#move(isCurrent, this.translation, bookId, (chs) => chs.includes(chapter) ? chapter : chs[0] ?? 1);
-        if (landed) this.onAfterNavigate?.();
+        if (landed) this.#arrived();
         return landed;
     }
 
     async switchTranslation(id: string): Promise<void> {
         if (id === this.translation && !this.#inFlight) return;
         this.onBeforeNavigate?.();
+        // What is on screen, which a move still loading has not changed
+        const from = this.#shown;
         const isCurrent = this.#beginMove();
         const { book, chapter } = this;
         // The new translation may not contain the current book (e.g. OEB's
@@ -422,7 +432,7 @@ export class PaneState {
             // Called once the book is chosen: a different book starts at chapter 1
             (chs) => this.book !== book ? 1 : chs.includes(chapter) ? chapter : chs[0] ?? 1,
         );
-        if (landed) this.onAfterNavigate?.();
+        if (landed) this.#arrived({ moved: !!from && (from.book !== this.book || from.chapter !== this.chapter) });
     }
 
     /**
@@ -438,7 +448,7 @@ export class PaneState {
         if (!opts.silent) this.onBeforeNavigate?.();
         const isCurrent = this.#beginMove();
         const landed = await this.#move(isCurrent, this.translation, target.book, () => target.chapter);
-        if (landed && !opts.silent) this.onAfterNavigate?.();
+        if (landed) this.#arrived(opts);
         return landed;
     }
 

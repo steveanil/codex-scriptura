@@ -40,6 +40,7 @@ Primary components: `ReaderWorkspace.svelte`, `ReaderPane.svelte`, `PaneState` i
 - **URL sync and deep links** - `?book=&chapter=` always reflects the location (replaceState); `#verse-N` scrolls and flashes a verse; with no params the reader resumes the last-read location.
 - **Navigation history** - breadcrumb trail (up to 6 chips) at the bottom with a Back button (`Alt+Left`, 20-entry stack); restores scroll position; persists across sessions in the `kv` table.
 - **Page title sync** - browser tab shows "Book Chapter - Codex Scriptura".
+- **Chapter announcements** - a move made inside the reader (the chevrons, the chapter strip, the passage picker, Back, a crumb, a passage link) puts the chapter it landed on in a polite live region for screen readers, once, and leaves focus where it is: "Genesis 2", or "Genesis 2, second pane" for the other panes of a split. A quick walk through several chapters says only where it ended, a move that fails says nothing beyond its toast, and a translation change speaks only when the new translation lacks the chapter and the pane moves. The command palette and the browser's Back and Forward are announced by SvelteKit's own route announcer.
 
 ### Split view and translation comparison
 

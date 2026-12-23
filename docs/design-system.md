@@ -154,6 +154,13 @@ what you need, extend it.
   Who's here panel, the topical search and the graph's link matrix go
   through it; the reader's cross-reference pills and entity marks re-query
   on the same signal.
+- **Announcer** (`Announcer.svelte`, `announce(text)` in
+  `stores/announcer.svelte.ts`): one polite live region for the whole app,
+  for a change on screen that focus does not move to. New code uses it
+  rather than adding a live region. Every message is read, in order, so a
+  message that goes out of date within moments waits until it has settled.
+  Moves through the router are already announced by SvelteKit; do not
+  announce them again.
 
 ## Reader passage bar
 

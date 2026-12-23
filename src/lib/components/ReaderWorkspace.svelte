@@ -19,6 +19,7 @@
     import { chapterStripMode } from '$lib/utils/chapterStrip';
     import { saveAnnotation } from '@codex-scriptura/db';
     import { toast } from '$lib/stores/toast.svelte';
+    import { announce } from '$lib/stores/announcer.svelte';
     import { translationLibrary, requestPaneTranslation } from '$lib/stores/translationLibrary.svelte';
     import { resolveActiveTranslation, DEFAULT_TRANSLATION } from '$lib/utils/activeTranslation';
     import { pickSplitTranslation } from '$lib/utils/translationSelection';
@@ -29,7 +30,7 @@
     import { ui } from '$lib/stores/ui.svelte';
     import { navHistory, type NavEntry } from '$lib/stores/navHistory.svelte';
     import { PaneState, type PaneLocation, persistSplitPanes, restoreSplitLayout } from '$lib/stores/splitPanes.svelte';
-    import { modeForNavigation, targetFromUrl, type NavigationIntent } from '$lib/reader/navigation';
+    import { modeForNavigation, targetFromUrl, type NavigationIntent, type PassageTarget } from '$lib/reader/navigation';
     import { readerOpening } from '$lib/reader/opening';
     import { notesForSelection, notesForAnchors } from '$lib/annotations/create';
     import { deleteWithUndo } from '$lib/annotations/remove.svelte';
@@ -49,7 +50,17 @@
         visitCurrent();
         persistSettings();
     };
-    pane0.onLoadError = () => toast.show('That passage could not be loaded');
+    pane0.onLoadError = () => {
+        routerNamed = null;
+        toast.show('That passage could not be loaded');
+    };
+    pane0.onArrive = (moved) => {
+        const named = routerNamed;
+        routerNamed = null;
+        // Said already: nothing is left to say, of this move or of one just before it
+        if (named?.book === pane0.book && named.chapter === pane0.chapter) stopTelling(pane0);
+        else if (moved || named) tellArrival(pane0);
+    };
 
     // Installed translations only - what panes can actually render. The
     // pickers list nothing else; downloads live in Settings > Translations.
@@ -311,6 +322,7 @@
         // reload (known-issues #14).
         pane.onAfterNavigate = () => persistSplitLayout();
         pane.onLoadError = () => toast.show('That passage could not be loaded');
+        pane.onArrive = (moved) => { if (moved) tellArrival(pane); };
         return pane;
     }
 
@@ -646,6 +658,42 @@
         ui.annotationSidebarOpen = false;
     }
 
+    // ─── Saying where a move ended (issue #557) ───────────────
+    // A move made inside the reader changes the address with replaceState,
+    // so SvelteKit's route announcer never hears of it, and the reader names
+    // the chapter itself. A move that does go through the router (the palette,
+    // the browser's Back) has been named by it already and is not named again.
+
+    // Longer than the gap between quick presses, so a walk through five
+    // chapters is told where it ended.
+    const SETTLE_MS = 500;
+    const arrivals = new Map<PaneState, ReturnType<typeof setTimeout>>();
+    /** The passage the route announcer has named for the move under way. */
+    let routerNamed: PassageTarget | null = null;
+
+    function stopTelling(pane: PaneState) {
+        clearTimeout(arrivals.get(pane));
+        arrivals.delete(pane);
+    }
+
+    /** Announce the chapter a pane has landed on, once it stays there. */
+    function tellArrival(pane: PaneState) {
+        stopTelling(pane);
+        arrivals.set(pane, setTimeout(() => {
+            arrivals.delete(pane);
+            const idx = [pane0, ...extraPanes].indexOf(pane);
+            if (destroyed || idx < 0) return;
+            // On its way elsewhere: say where that ends, also when it fails and the pane is back here
+            if (pane.loading) return tellArrival(pane);
+            const abbr = translations.find((t) => t.id === pane.translation)?.abbreviation ?? pane.translation;
+            announce([
+                `${bookDisplayName(pane.book)} ${pane.chapter}`,
+                ...(pane.verses.length === 0 ? [`no text in ${abbr}`] : []),
+                ...(idx > 0 ? [idx === 1 ? 'second pane' : 'third pane'] : []),
+            ].join(', '));
+        }, SETTLE_MS));
+    }
+
     // ─── Header helpers ───────────────────────────────────────
     const isMac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
 
@@ -679,6 +727,7 @@
         targetFromUrl(page.url, pane0) ?? startupLocation());
     let settledOnce = $state(false);
     const titlePassage = $derived(addressTarget ?? (settledOnce ? pane0 : null));
+    const titleFor = (p: PassageTarget) => `${bookDisplayName(p.book)} ${p.chapter} - Codex Scriptura`;
 
     $effect(() => {
         if (pane0.loading) return;
@@ -686,14 +735,20 @@
         settledOnce = true;
     });
 
+    let routerSaidLast: string | undefined;
     onNavigate(({ to }) => {
+        routerSaidLast = document.getElementById('svelte-announcer')?.textContent?.trim();
         if (to?.route.id === '/read') addressTarget = targetFromUrl(to.url, pane0);
     });
 
     afterNavigate(async ({ to, type }) => {
         if (!to || !initialised || destroyed) return;
         const target = targetFromUrl(to.url, pane0);
-        if (target) await navigate({ target, mode: modeForNavigation(type) });
+        if (!target) return;
+        // The route announcer is not heard when its words stay the same: back
+        // to the passage it named last, after moves made inside the reader
+        routerNamed = routerSaidLast === titleFor(target) ? null : target;
+        await navigate({ target, mode: modeForNavigation(type) });
     });
 
     onMount(() => {
@@ -818,7 +873,7 @@
 </script>
 
 <svelte:head>
-    <title>{titlePassage ? `${bookDisplayName(titlePassage.book)} ${titlePassage.chapter} - Codex Scriptura` : 'Reader - Codex Scriptura'}</title>
+    <title>{titlePassage ? titleFor(titlePassage) : 'Reader - Codex Scriptura'}</title>
 </svelte:head>
 
 <svelte:window bind:innerWidth={windowWidth} />
