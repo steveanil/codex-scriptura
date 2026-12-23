@@ -30,6 +30,7 @@
     import { navHistory, type NavEntry } from '$lib/stores/navHistory.svelte';
     import { PaneState, type PaneLocation, persistSplitPanes, restoreSplitLayout } from '$lib/stores/splitPanes.svelte';
     import { modeForNavigation, targetFromUrl, type NavigationIntent } from '$lib/reader/navigation';
+    import { readerOpening } from '$lib/reader/opening';
     import { notesForSelection, notesForAnchors } from '$lib/annotations/create';
     import { deleteWithUndo } from '$lib/annotations/remove.svelte';
     import { scratchPad } from '$lib/stores/scratchPad.svelte';
@@ -647,6 +648,8 @@
     // the trail; the browser's own Back and Forward only follow the URL.
     let initialised = false;
     let destroyed = false;
+    // Raised while the component is created, so the layout sees it before it starts the background installs
+    const opened = readerOpening();
 
     /** Where a boot opens when the URL names no passage: a fixed passage, or (default) the last viewed location. */
     function startupLocation(): { book: string; chapter: number } {
@@ -787,7 +790,7 @@
                     if (fraction > 0) paneRefAt(i)?.setScrollFraction(fraction);
                 }
             }));
-        })();
+        })().finally(opened);
 
         return () => {
             window.removeEventListener('keydown', handleKeydown);
@@ -796,6 +799,7 @@
 
     onDestroy(() => {
         destroyed = true;
+        opened();
         if (scrollPersistTimer) clearTimeout(scrollPersistTimer);
         ui.splitRail = false;
         pane0.dispose();

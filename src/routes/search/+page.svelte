@@ -1,11 +1,12 @@
 <script lang="ts">
     import { onDestroy, onMount, tick, untrack } from 'svelte';
     import { resolveActiveTranslation } from '$lib/utils/activeTranslation';
+    import { readInstalledTranslations } from '$lib/translation-capabilities';
     import { page } from '$app/state';
     import { afterNavigate } from '$app/navigation';
     import { toast } from '$lib/stores/toast.svelte';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
-    import { getInstalledTranslations, getSavedSearches, saveSearch, deleteSavedSearch, parseStrongsQuery, getTopicById } from '@codex-scriptura/db';
+    import { getSavedSearches, saveSearch, deleteSavedSearch, parseStrongsQuery, getTopicById } from '@codex-scriptura/db';
     import type { Translation, SavedSearch } from '@codex-scriptura/core';
     import type { Testament } from '$lib/search/fulltext';
     import { SearchIndexSet } from '$lib/search/index-set.svelte';
@@ -67,6 +68,34 @@
         const ids = [...selectedTranslations];
         untrack(() => indexes.sync(ids));
     });
+    // A translation can land, be replaced or go behind the open page (issue
+    // #562). The page then takes up the new flags at once and the new text's
+    // index when it is built; what is on screen is not cleared meanwhile.
+    let translationsSeen: string | null = null;
+    $effect(() => {
+        const copies = datasetStatus.translationCopies;
+        if (!translationsLoaded) return;
+        const changed = translationsSeen !== null && translationsSeen !== copies;
+        translationsSeen = copies;
+        if (changed) untrack(() => { void followTranslations(); });
+    });
+    async function followTranslations() {
+        try {
+            availableTranslations = await readInstalledTranslations();
+            defaultTranslations = defaultSelection();
+            const installed = new Set(availableTranslations.map((t) => t.id));
+            const kept = selectedTranslations.filter((id) => installed.has(id));
+            if (kept.length < selectedTranslations.length) {
+                // Removed in another tab: left selected it would answer nothing, and may not even have a pill to take it off
+                selectedTranslations = kept.length > 0 ? kept : [...defaultTranslations];
+                if (query.trim()) runSearch();
+                await tick();
+            }
+            await indexes.renew();
+        } catch (err) {
+            console.warn('[search] Could not re-read the installed translations:', err);
+        }
+    }
     let anyIndexBuilding = $derived(indexes.anyBuilding(selectedTranslations));
     let allIndexesReady = $derived(indexes.allReady(selectedTranslations));
     let failedIndexes = $derived(indexes.failed(selectedTranslations));
@@ -216,6 +245,12 @@
     let urlReady = $state(false);
     let defaultTranslations: string[] = ['KJV'];
 
+    /** KJV when installed, else the first installed; with nothing installed, what was the default before. */
+    function defaultSelection(): string[] {
+        const id = resolveActiveTranslation(undefined, availableTranslations.map((t) => t.id)).id;
+        return id ? [id] : defaultTranslations;
+    }
+
     function writeAddress() {
         // A topic still waiting for the index stays in the address until the user types
         const pending = pendingTopic;
@@ -301,12 +336,10 @@
     onMount(async () => {
         // Installed translations only (issue #238) - catalog-only records
         // (not yet downloaded via the Translation Manager) can't be searched.
-        availableTranslations = await getInstalledTranslations();
+        availableTranslations = await readInstalledTranslations();
         savedSearches = await getSavedSearches();
-        // Default selection: KJV when installed, else the first installed.
-        const defaultId = resolveActiveTranslation(undefined, availableTranslations.map((t) => t.id)).id;
-        if (defaultId) selectedTranslations = [defaultId];
-        defaultTranslations = [...selectedTranslations];
+        defaultTranslations = defaultSelection();
+        selectedTranslations = [...defaultTranslations];
 
         // A bare /search leaves alone whatever was typed while this loaded
         const restoring = page.url.search ? applyLink(page.url.searchParams) : undefined;
@@ -467,7 +500,7 @@
                     onOpenOccurrences={openOccurrences}
                 />
             {:else}
-                <FullTextResults {query} {seq} testament={testamentFilter} translations={selectedTranslations} {indexes} />
+                <FullTextResults {query} {seq} testament={testamentFilter} translations={selectedTranslations} {indexes} available={availableTranslations} />
             {/if}
         </div>
     </div>

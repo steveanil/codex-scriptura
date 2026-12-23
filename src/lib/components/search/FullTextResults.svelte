@@ -6,6 +6,9 @@
     import SearchStatus from './SearchStatus.svelte';
     import VerseResultCard from './VerseResultCard.svelte';
     import { plural } from '$lib/utils/format';
+    import { parseStrongsQuery } from '@codex-scriptura/db';
+    import type { Translation } from '@codex-scriptura/core';
+    import { fullTextStrongsNote } from '$lib/search/capabilityNotes';
 
     /**
      * Full Text mode: the best-matching verses for a phrase, ranked by the
@@ -19,6 +22,7 @@
         translations,
         indexes,
         seq,
+        available = [],
     }: {
         query: string;
         testament: Testament;
@@ -26,7 +30,13 @@
         translations: string[];
         indexes: SearchIndexSet;
         seq: number;
+        /** Installed translations: one not offered as Strong's-tagged is searched on its text alone. */
+        available?: Translation[];
     } = $props();
+
+    let selected = $derived(available.filter((t) => translations.includes(t.id)));
+    let strongsQuery = $derived(parseStrongsQuery(query));
+    let strongsNote = $derived(strongsQuery ? fullTextStrongsNote(selected, strongsQuery, available.filter((t) => t.strongs).map((t) => t.id)) : null);
 
     let results = $state<FullTextHit[]>([]);
     let searching = $state(false);
@@ -56,7 +66,9 @@
         for (const id of translations) void indexes.ensure(id);
         searching = true;
         try {
-            const hits = await searchFullText(indexes.readyIndexes(translations), q, { limit: 50, testament });
+            const untagged = selected.filter((t) => !t.strongs).map((t) => t.id);
+            const textOnly = new Set(indexes.readyIndexes(untagged));
+            const hits = await searchFullText(indexes.readyIndexes(translations), q, { limit: 50, testament, textOnly });
             if (gen === generation) results = hits;
         } catch (err) {
             console.error('Full text search failed', err);
@@ -71,6 +83,9 @@
     }
 </script>
 
+{#if query && strongsNote}
+    <p class="strongs-note">{strongsNote}</p>
+{/if}
 {#if query && results.length > 0}
     <p class="search-meta">{plural(results.length, 'result')}{results.length >= 50 ? ' (top 50)' : ''}</p>
 {/if}
@@ -109,6 +124,11 @@
 {/if}
 
 <style>
+    .strongs-note {
+        font-size: var(--font-size-xs);
+        color: var(--color-text-muted);
+        margin: 0 0 var(--space-1);
+    }
     .search-meta {
         font-size: var(--font-size-sm);
         color: var(--color-text-muted);

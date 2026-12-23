@@ -16,7 +16,7 @@
     import { renderVerseHtml, getEntitiesForVerse as sharedEntitiesForVerse, parseWjRanges, formatOsisLabel, isVerseInAnnotation, verseHighlightColor, rowVerseFor, type EntityRef } from '$lib/utils/verse-render';
     import type { Divergence } from '$lib/engines/divergence';
     import type { VerseRecord, Annotation, Person, Place, BibleEvent, DictionaryEntry, CrossReference, ScratchPadVerseBlock } from '@codex-scriptura/core';
-    import { bookDisplayName, parseOsisId, parseVerseNotes } from '@codex-scriptura/core';
+    import { bookDisplayName, parseOsisId, parseVerseNotes, translationDatasetId } from '@codex-scriptura/core';
     import { lookupDictionary, getCrossReferencesForChapter, getRelationshipsForPerson } from '@codex-scriptura/db';
     import { verseHover } from '$lib/actions/verseHover';
     import { formatVerseBlock, verseToScratchBlock } from '$lib/utils/scratchPad';
@@ -213,6 +213,33 @@
         }
         entitiesInstalledKey = key;
     });
+
+    // An update can replace the translation on screen while it is being read
+    // (issue #562). Read the chapter again then, so the pane never shows an
+    // old text beside searches and panes that already have the new one. A
+    // move under way settles first; it may have read either copy.
+    let readFrom: { translation: string; copy: string } | null = null;
+    $effect(() => {
+        const translation = translationId;
+        const copy = datasetStatus.copyOf(translationDatasetId(translation));
+        if (loading || !copy) return;
+        const replaced = readFrom?.translation === translation && readFrom.copy !== copy;
+        readFrom = { translation, copy };
+        if (replaced) untrack(() => { void followReplacedText(); });
+    });
+
+    async function followReplacedText() {
+        // At the very top the heading is in view, and there is nothing above to push the text down
+        let anchor: ScrollAnchor | null = null;
+        try {
+            await pane.refreshText(() => {
+                anchor = scrollEl && scrollEl.scrollTop > 0 ? getScrollAnchor() : null;
+                tick().then(() => { if (anchor) setScrollAnchor(anchor); });
+            });
+        } catch (err) {
+            console.warn('[reader] Could not read the updated chapter; it shows from the next move:', err);
+        }
+    }
 
     // Genealogy lands after the reader is live: a person opened before
     // then got hasFamily=false from an empty table. When the receipt

@@ -14,6 +14,7 @@
 </script>
 
 <script lang="ts">
+    import { untrack } from 'svelte';
     import type { Translation, LexiconEntry } from '@codex-scriptura/core';
     import { parseAlignment, getLexiconEntry } from '@codex-scriptura/db';
     import type { PaneState } from '$lib/stores/splitPanes.svelte';
@@ -47,6 +48,9 @@
         const pane = panes.find((p) => p.translation === target.translation);
         return pane ? verseFor(pane) : undefined;
     });
+    // The span belongs to the text that was clicked. If an update replaces that text (issue #562), it would name another word.
+    const clickedText = untrack(() => sourceVerse?.text);
+    $effect(() => { if (sourceVerse?.text !== clickedText) onClose(); });
     let clickedWord = $derived(sourceVerse ? sourceVerse.text.slice(target.start, target.end).trim() : '');
 
     /** The verse text with this translation's divergent spans emphasized. */
@@ -78,14 +82,18 @@
             .filter((r) => r !== null);
     });
 
-    // Original-language header: only when the clicked pane's word alignment
-    // covers the span AND the lexicon has the entry - never a placeholder.
+    // Original-language header: only when the clicked pane's translation is
+    // offered as word-aligned, its alignment covers the span AND the lexicon
+    // has the entry - never a placeholder. The flag is checked as well as the
+    // record: a verse installed before its alignment was withdrawn (#562)
+    // still carries it until the corrected copy lands.
     let lex = $state<{ lemma: string; translit: string; strongs: string } | null>(null);
+    let clickedAligned = $derived(translations.find((t) => t.id === target.translation)?.aligned === true);
     $effect(() => {
         const v = sourceVerse;
         const { start, end } = target;
         lex = null;
-        if (!v?.align) return;
+        if (!clickedAligned || !v?.align) return;
         const aligned = parseAlignment(v.align).find((a) => a.start < end && a.end > start);
         const strongs = aligned?.strongs[0];
         if (!strongs) return;

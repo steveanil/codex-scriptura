@@ -158,6 +158,13 @@ export type Translation = {
      */
     aligned?: boolean;
     /**
+     * True when this translation's source carries Strong's numbers that we
+     * found unreliable and do not ship (issue #562), so `strongs` and
+     * `aligned` are off for a reason the UI should state, not because the
+     * text was never tagged. Removed once the tagging is rebuilt.
+     */
+    strongsWithdrawn?: boolean;
+    /**
      * The resource this translation is the content of (issue #51). Its
      * descriptor in the `resources` table carries the license, provenance
      * and version; the fields above are the reader-facing catalog copy.

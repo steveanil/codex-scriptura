@@ -36,7 +36,7 @@ export type DatasetDefinition = {
     derivedFrom?: string;
 };
 
-type TranslationFlags = Pick<TranslationMeta, 'coverage' | 'strongs' | 'aligned'>;
+type TranslationFlags = Pick<TranslationMeta, 'coverage' | 'strongs' | 'aligned' | 'strongsWithdrawn'>;
 
 /**
  * A translation's catalog record is the reader-facing copy of its resource
@@ -79,8 +79,12 @@ const TRANSLATIONS: DatasetDefinition[] = [
     // Verse-level Strong's derived from OSHB morphhb + the Byzantine
     // Majority Text (issue #134) - no word alignment, so not `aligned`.
     translation('WEB', { strongs: true }),
-    translation('BSB', { strongs: true, aligned: true }),
-    translation('ASV', { strongs: true, aligned: true }),
+    // eBible's ASV and BSB tagging uses no Strong's number below 1000, so
+    // words like God (H430), earth (H776) and love (G26) are credited to
+    // other numbers (issue #562). Their numbers are not shipped until the
+    // tagging is rebuilt (#151, #143); the text is unaffected.
+    translation('BSB', { strongsWithdrawn: true }),
+    translation('ASV', { strongsWithdrawn: true }),
     translation('YLT'),
     translation('DBY', { strongs: true, aligned: true }),
 ];
