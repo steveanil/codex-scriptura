@@ -7,11 +7,13 @@
  * stale modules, so it is always blocked. Starts the dev server on :5199
  * itself if nothing is listening.
  *
- * E2E_PORT and E2E_PROFILE=/abs/dir choose another port and profile, so
- * suites can run side by side: one profile each, since Chrome locks it. An
- * empty directory is a fresh profile. The profile belongs to the suites:
- * openReader clears its annotations, saved searches, scratch pad and
- * settings, so never name one a person uses.
+ * E2E_PORT and E2E_PROFILE=/abs/dir choose another port and profile. Suites
+ * run side by side on one server started beforehand, with a profile each,
+ * since Chrome locks it; a second dev server in the same checkout reloads
+ * every page of the first as it starts. An empty directory is a fresh
+ * profile. The profile belongs to the suites: openReader clears its
+ * annotations, saved searches, scratch pad and settings, so never name one
+ * a person uses.
  *
  * What a suite starts from is a fixture (STUDY below). openReader makes it
  * and then checks it, so a result does not depend on what an earlier run
