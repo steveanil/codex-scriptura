@@ -208,6 +208,16 @@ const escaped = await page.evaluate(async ([resource, marks]) => {
     db.close();
     return Object.fromEntries(rows.map((r) => [r.id, marks.map((m) => r.content.split('\\' + m).length - 1)]));
 }, [RESOURCE, MARKS]);
+// The passages each chapter holds, by the chapters index the app reads them through: a passage over a chapter end
+// (#541) is in both chapters, so a passage's id does not name every chapter it belongs to
+const passagesIn = await page.evaluate(async (resource) => {
+    const db = await new Promise((res, rej) => { const r = indexedDB.open('codex-scriptura'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const rows = await new Promise((res, rej) => { const q = db.transaction('commentaryEntries').objectStore('commentaryEntries').index('resourceId').getAll(resource); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    db.close();
+    const byChapter = {};
+    for (const r of rows) for (const c of r.chapters) (byChapter[c] ??= []).push(r.id);
+    return byChapter;
+}, RESOURCE);
 const shownIds = new Set();
 const leaks = [];
 let chaptersShown = 0;
@@ -217,7 +227,13 @@ for (const [book, chapters] of GOSPELS) {
     await goto(book, 1);
     for (let chapter = 1; chapter <= chapters; chapter++) {
         if (chapter > 1) await page.click('#next-chapter');
-        const there = await page.waitForFunction((prefix) => document.querySelector('.commentary-panel .entry')?.dataset.entry?.startsWith(prefix), `catena-${book.toLowerCase()}-${chapter}-`, { timeout: 20000 }).then(() => true, () => false);
+        // The panel is on this chapter, and the passage on show is one of its own
+        const there = await page.waitForFunction(([chapter, ids]) => {
+            const panel = document.querySelector('.commentary-panel');
+            const id = panel?.querySelector('.entry')?.dataset.entry;
+            const title = panel?.querySelector('.passage-ref')?.getAttribute('title') ?? '';
+            return title.startsWith('Passages in ') && title.endsWith(` ${chapter}`) && !!id && ids.includes(id);
+        }, [chapter, passagesIn[`${book}.${chapter}`] ?? []], { timeout: 20000 }).then(() => true, () => false);
         if (!there) { leaks.push(`${book} ${chapter}: its entries never showed`); continue; }
         chaptersShown++;
         // One passage at a time: step from the first to the last. The lemma is a button of its own above the text

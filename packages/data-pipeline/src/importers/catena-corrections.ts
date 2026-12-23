@@ -15,7 +15,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { allExcerpts, type CatenaBlock, type LineCorrection } from './catena-aurea.js';
+import { allExcerpts, type CatenaBlock, type CatenaParseReport, type LineCorrection } from './catena-aurea.js';
 
 export type { LineCorrection };
 
@@ -98,6 +98,99 @@ export function applyCorrections(blocks: CatenaBlock[], corrections: Correction[
             if (!e) throw new Error(`[catena] correction targets excerpt ${c.excerpt} of a block with ${every.length}: ${where}`);
             e.text = apply(e.text);
         }
+    }
+    return blocks;
+}
+
+/**
+ * A lemma the edition runs over a chapter end (issue #541). The parser
+ * closes a block at every chapter head, so such a lemma comes out as two
+ * blocks: the verses before the head, with no chain of their own, and the
+ * verses after it with the whole chain. A join, read from the page image,
+ * makes them one passage again: both lemmas as one, then the second
+ * block's chain as it is. Each block is named by its chapter and verses as
+ * parsed and corrected, and both begin on `leaf`. Joining after the parse
+ * leaves every block, and every span id a verified record is bound to, as
+ * it was.
+ */
+export type BlockRange = { chapter: number; verseStart: number; verseEnd: number };
+export type BlockJoin = { item: string; leaf: number; first: BlockRange; second: BlockRange; reviewer: string; reviewed: string; note: string };
+
+export const JOINS_FILE = path.resolve(import.meta.dirname, '..', '..', 'corrections', 'catena-aurea.joins.json');
+
+export function loadJoins(file: string = JOINS_FILE): BlockJoin[] {
+    if (!fs.existsSync(file)) return [];
+    return JSON.parse(fs.readFileSync(file, 'utf-8')) as BlockJoin[];
+}
+
+/**
+ * Apply every join for `item`; one that does not find exactly the two blocks it describes throws. `verseCounts` are
+ * the chapter lengths of the part's Gospel; `heads` are the chapter heads the parser met inside a lemma
+ * (CatenaParseReport.chapterHeadsInLemma), and a join answers one of them or is refused.
+ */
+export function applyJoins(blocks: CatenaBlock[], joins: BlockJoin[], item: string, verseCounts: Record<number, number>, heads: CatenaParseReport['chapterHeadsInLemma']): CatenaBlock[] {
+    let out = blocks;
+    for (const j of joins) {
+        if (j.item !== item) continue;
+        const where = `${item} ${j.first.chapter}:${j.first.verseStart}-${j.first.verseEnd} into ${j.second.chapter}:${j.second.verseStart}-${j.second.verseEnd} (leaf ${j.leaf})`;
+        const is = (b: CatenaBlock | undefined, r: BlockRange) => !!b && b.endChapter === undefined && b.chapter === r.chapter && b.verseStart === r.verseStart && b.verseEnd === r.verseEnd;
+        const at = out.flatMap((b, i) => (is(b, j.first) ? [i] : []));
+        if (at.length !== 1) throw new Error(`[catena] a join names a first block that was parsed ${at.length} times, not once: ${where}`);
+        const a = out[at[0]], b = out[at[0] + 1];
+        if (!a.lemma || allExcerpts(a).length || a.continuations.length) throw new Error(`[catena] a join takes a first block with a lemma and no chain of its own: ${where}`);
+        if (a.verseEnd !== verseCounts[a.chapter]) throw new Error(`[catena] a join takes a first block that ends the chapter (verse ${verseCounts[a.chapter]}): ${where}`);
+        if (!is(b, j.second)) throw new Error(`[catena] a join takes as its second block the next one in reading order, which is ${b ? `${b.chapter}:${b.verseStart}-${b.verseEnd}` : 'none'}: ${where}`);
+        if (b.chapter !== a.chapter + 1 || b.verseStart !== 1) throw new Error(`[catena] a join takes a second block that begins at verse 1 of the next chapter: ${where}`);
+        if (a.source.leafStart !== j.leaf || b.source.leafStart !== j.leaf) throw new Error(`[catena] a join takes two blocks that both begin on leaf ${j.leaf}, not ${a.source.leafStart} and ${b.source.leafStart}: ${where}`);
+        if (!heads.some((h) => h.chapter === j.first.chapter && h.verse === j.first.verseStart && h.leaf === j.leaf)) throw new Error(`[catena] a join where the parser met no chapter head inside the lemma at ${j.first.chapter}:${j.first.verseStart} on leaf ${j.leaf}: ${where}`);
+        // A "Verse N" heading inside the passage would not say which chapter it means
+        if (allExcerpts(b).some((e) => e.verse !== undefined)) throw new Error(`[catena] a join takes a chain with no verse marker in it: ${where}`);
+        const source = { item: b.source.item, leafStart: a.source.leafStart, leafEnd: b.source.leafEnd, ...(a.source.pageStart !== undefined ? { pageStart: a.source.pageStart } : {}), ...(b.source.pageEnd !== undefined ? { pageEnd: b.source.pageEnd } : {}) };
+        const joined: CatenaBlock = { chapter: a.chapter, verseStart: a.verseStart, verseEnd: b.verseEnd, endChapter: b.chapter, lemma: `${a.lemma} ${b.lemma}`, excerpts: b.excerpts, continuations: b.continuations, source };
+        out = [...out.slice(0, at[0]), joined, ...out.slice(at[0] + 2)];
+    }
+    return out;
+}
+
+/**
+ * A passage whose chain comments on verses its lemma does not print
+ * (issue #546): the edition quotes Matthew 5:14 alone, and the chain under
+ * it goes on to 5:15 and 5:16 with no lemma of their own. The record, read
+ * from the page images, widens the block's range to the verses it answers
+ * for in navigation. The lemma and the chain are left exactly as printed,
+ * and the entry keeps the printed verses as its lemma range. It is refused
+ * unless it finds exactly the block it names with the lemma it quotes, and
+ * every verse it adds is one no other block covers.
+ */
+export type NavigationRange = { item: string; leaf: number; block: BlockRange; lemma: string; covers: { verseStart: number; verseEnd: number }; reviewer: string; reviewed: string; note: string };
+
+export const NAVIGATION_FILE = path.resolve(import.meta.dirname, '..', '..', 'corrections', 'catena-aurea.navigation.json');
+
+export function loadNavigationRanges(file: string = NAVIGATION_FILE): NavigationRange[] {
+    if (!fs.existsSync(file)) return [];
+    return JSON.parse(fs.readFileSync(file, 'utf-8')) as NavigationRange[];
+}
+
+/** Apply every navigation range for `item`, after joins. `verseCounts` are the chapter lengths of the part's Gospel. */
+export function applyNavigationRanges(blocks: CatenaBlock[], ranges: NavigationRange[], item: string, verseCounts: Record<number, number>): CatenaBlock[] {
+    for (const n of ranges) {
+        if (n.item !== item) continue;
+        const where = `${item} ${n.block.chapter}:${n.block.verseStart}-${n.block.verseEnd} to cover ${n.covers.verseStart}-${n.covers.verseEnd} (leaf ${n.leaf})`;
+        const found = blocks.filter((b) => b.endChapter === undefined && b.lemmaVerses === undefined && b.chapter === n.block.chapter && b.verseStart === n.block.verseStart && b.verseEnd === n.block.verseEnd);
+        if (found.length !== 1) throw new Error(`[catena] a navigation range names a block that was parsed ${found.length} times, not once: ${where}`);
+        const b = found[0];
+        if (b.source.leafStart !== n.leaf) throw new Error(`[catena] a navigation range names a block that begins on leaf ${b.source.leafStart}, not ${n.leaf}: ${where}`);
+        if (b.lemma !== n.lemma) throw new Error(`[catena] a navigation range quotes the lemma "${n.lemma}", but the block's lemma is "${b.lemma}": ${where}`);
+        const { verseStart: from, verseEnd: to } = n.covers;
+        if (!Number.isInteger(from) || !Number.isInteger(to) || from > b.verseStart || to < b.verseEnd || (from === b.verseStart && to === b.verseEnd)) throw new Error(`[catena] a navigation range widens the block's own verses: ${where}`);
+        if (from < 1 || to > (verseCounts[b.chapter] ?? 0)) throw new Error(`[catena] a navigation range runs outside chapter ${b.chapter}: ${where}`);
+        const added = Array.from({ length: to - from + 1 }, (_, i) => from + i).filter((v) => v < b.verseStart || v > b.verseEnd);
+        const covers = (o: CatenaBlock, v: number) => (o.chapter === b.chapter && v >= o.verseStart && (o.endChapter !== undefined || v <= o.verseEnd)) || (o.endChapter === b.chapter && v <= o.verseEnd);
+        const taken = added.filter((v) => blocks.some((o) => o !== b && covers(o, v)));
+        if (taken.length) throw new Error(`[catena] a navigation range adds verse(s) ${taken.join(', ')}, which another block covers: ${where}`);
+        b.lemmaVerses = [b.verseStart, b.verseEnd];
+        b.verseStart = from;
+        b.verseEnd = to;
     }
     return blocks;
 }

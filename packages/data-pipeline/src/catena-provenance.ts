@@ -92,10 +92,15 @@ export function excerptProvenance(entries: TracedEntry[], records: ProvenanceRec
     const seenRange = new Map<string, number>();
     const out = new Map<string, CommentaryExcerptMeta[]>();
     for (const e of entries) {
-        const range = `${e.item}|${e.startRef}|${e.endRef}`;
+        // Corrections name the block an excerpt was parsed in, by the verses its lemma prints; in a passage joined over a
+        // chapter end every excerpt is the second block's, which begins at verse 1 of the last chapter (BlockJoin). The
+        // occurrence is counted over those block ranges too, so a later block of the same range is the second, as corrections count it
+        const start = verseRef((e.lemmaRange ?? e).startRef), end = verseRef((e.lemmaRange ?? e).endRef);
+        const crosses = start.chapter !== end.chapter;
+        const chapter = crosses ? end.chapter : start.chapter, verseStart = crosses ? 1 : start.verse, verseEnd = end.verse;
+        const range = `${e.item}|${chapter}|${verseStart}|${verseEnd}`;
         const occurrence = (seenRange.get(range) ?? 0) + 1;
         seenRange.set(range, occurrence);
-        const { chapter, verse: verseStart } = verseRef(e.startRef), verseEnd = verseRef(e.endRef).verse;
         const keys = commentaryBlockKeys(e.content);
         const paragraphs = paragraphsOf(e.content);
         if (paragraphs.length !== keys.length) throw new Error(`[catena] ${e.id}: the content does not divide into the blocks its keys were made for`);

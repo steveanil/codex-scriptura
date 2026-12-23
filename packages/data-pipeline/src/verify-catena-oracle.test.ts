@@ -197,3 +197,61 @@ describe('findings on a verse range the edition prints as two blocks', () => {
         }
     });
 });
+
+describe('a passage over a chapter end (issue #541)', () => {
+    it('is compared once with the transcription\'s blocks in both chapters, and counted in both chapters\' boundaries', async () => {
+        const fs = await import('node:fs');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const { verify } = await import('./verify-catena-oracle.js');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catena-oracle-'));
+        // As the transcription has it: 15:39 a block of its own with nothing under it, the chain under 16:1-4
+        fs.writeFileSync(path.join(dir, 'CAMatthew.htm'), `<span style="color:green">Gospel of Matthew, Chapter 15</span><p><span style="color:red">38. And they that did eat</span><hr><p><span style="color:blue">Bede</span>.: The palm of their eternal reward.<p><span style="color:red">39. And he sent away the multitude</span><hr>`
+            + `<span style="color:green">Gospel of Matthew, Chapter 16</span><p><span style="color:red">1. The Pharisees also</span><p><span style="color:red">4. A wicked and adulterous generation</span><hr><p><span style="color:blue">Chrys</span>.: As the Lord sent the multitudes away after the miracle.<p><span style="color:blue">Aug</span>.: Mark says Dalmanutha; no doubt the same place.<p><span style="color:red">5. And when his disciples</span><hr><p><span style="color:blue">Gloss</span>.: As the Lord had left the Pharisees.`);
+        const entries = [
+            { id: 'catena-matt-15-38', startRef: 'Matt.15.38', endRef: 'Matt.15.38', content: '> And they that did eat\n\n**Bede.** The palm of their eternal reward.', source: { item: 'scan', leafStart: 179, leafEnd: 180 } },
+            { id: 'catena-matt-15-39-16-4', startRef: 'Matt.15.39', endRef: 'Matt.16.4', content: '> And he sent away the multitude. The Pharisees also\n\n**Chrysostom.** As the Lord sent the multitudes away after the miracle.\n\n**Augustine.** Mark says Dalmanutha; no doubt the same place.', source: { item: 'scan', leafStart: 180, leafEnd: 181 } },
+            { id: 'catena-matt-16-5', startRef: 'Matt.16.5', endRef: 'Matt.16.5', content: '> And when his disciples\n\n**Gloss.** As the Lord had left the Pharisees.', source: { item: 'scan', leafStart: 181, leafEnd: 181 } },
+        ];
+        const review = { 'catena-matt-15-38': { item: 'scan', excerptLeaves: [179] }, 'catena-matt-15-39-16-4': { item: 'scan', excerptLeaves: [180, 181] }, 'catena-matt-16-5': { item: 'scan', excerptLeaves: [181] } };
+        try {
+            const pairs: string[] = [];
+            const { findings, summary } = verify(entries, dir, review, (p) => pairs.push(`${p.id} ${p.kind}`), () => ({ 15: 39, 16: 28 }));
+            expect(findings).toEqual([]);
+            expect(summary).toMatchObject({ excerptsCompared: 4, exact: 4 });
+            expect(pairs).toEqual(['catena-matt-15-38#1 exact', 'catena-matt-15-39-16-4#1 exact', 'catena-matt-15-39-16-4#2 exact', 'catena-matt-16-5#1 exact']);
+            // The chapter lengths are read once for the Gospel, however many chapters and entries ask for them
+            let reads = 0;
+            verify(entries, dir, review, undefined, () => { reads++; return { 15: 39, 16: 28 }; });
+            expect(reads).toBe(1);
+            // A passage the transcription does not end where ours does is still a boundary finding, in the chapter where they differ
+            const short = verify([entries[0], { ...entries[1], endRef: 'Matt.16.3' }, entries[2]], dir, review, undefined, () => ({ 15: 39, 16: 28 })).findings;
+            expect(short.map((f) => [f.kind, f.id, f.detail])).toEqual([['no-oracle-block', 'catena-matt-15-39-16-4', ''], ['block-boundaries', 'Matt.16', 'ours 1-3 5-5 | oracle 1-4 5-5']]);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
+describe('a passage whose range is wider than its printed lemma (issue #546)', () => {
+    it('is compared by the verses its lemma prints, as the transcription sets them', async () => {
+        const fs = await import('node:fs');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const { verify } = await import('./verify-catena-oracle.js');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catena-oracle-'));
+        fs.writeFileSync(path.join(dir, 'CAMatthew.htm'), `<span style="color:green">Gospel of Matthew, Chapter 5</span><p><span style="color:red">14. Ye are the light of the world</span><hr><p><span style="color:blue">Gloss</span>.: As the doctors by their good conversation.<p><span style="color:blue">Hilary</span>.: He instructs the Apostles to shine.<p><span style="color:red">17. Think not that I am come</span><hr><p><span style="color:blue">Gloss</span>.: Having now exhorted His hearers.`);
+        const entries = [
+            { id: 'catena-matt-5-14-16', startRef: 'Matt.5.14', endRef: 'Matt.5.16', lemmaRange: { startRef: 'Matt.5.14', endRef: 'Matt.5.14' }, content: '> Ye are the light of the world\n\n**Gloss.** As the doctors by their good conversation.\n\n**Hilary.** He instructs the Apostles to shine.', source: { item: 'scan', leafStart: 185, leafEnd: 188 } },
+            { id: 'catena-matt-5-17', startRef: 'Matt.5.17', endRef: 'Matt.5.17', content: '> Think not that I am come\n\n**Gloss.** Having now exhorted His hearers.', source: { item: 'scan', leafStart: 188, leafEnd: 189 } },
+        ];
+        const review = { 'catena-matt-5-14-16': { item: 'scan', excerptLeaves: [185, 188] }, 'catena-matt-5-17': { item: 'scan', excerptLeaves: [188] } };
+        try {
+            const { findings, summary } = verify(entries, dir, review);
+            expect(findings).toEqual([]);
+            expect(summary).toMatchObject({ excerptsCompared: 3, exact: 3 });
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});

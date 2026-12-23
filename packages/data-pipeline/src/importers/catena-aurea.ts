@@ -44,6 +44,10 @@ export type CatenaBlock = {
     chapter: number;
     verseStart: number;
     verseEnd: number;
+    /** The chapter `verseEnd` is in, set only on a passage joined over a chapter end (BlockJoin). */
+    endChapter?: number;
+    /** The verses the lemma prints, set only where a navigation range (NavigationRange) extends the block past them. */
+    lemmaVerses?: [number, number];
     lemma: string;
     excerpts: CatenaExcerpt[];
     /** Inner re-quotations of the lemma with their excerpts, in order after `excerpts`. */
@@ -66,6 +70,8 @@ export type CatenaParseReport = {
     repairedTokens: Record<string, string>;
     /** Verses of each chapter no lemma block covered. */
     uncovered: Record<number, number[]>;
+    /** Lemma blocks a chapter head closed before their chain began, by the lemma's chapter, first verse and leaf: a lemma the edition runs over the chapter end. */
+    chapterHeadsInLemma: Array<{ chapter: number; verse: number; leaf: number }>;
 };
 
 /** Abbreviations as Newman's edition prints them, with the display name. */
@@ -587,6 +593,11 @@ export function parseCatenaPages(pages: OcrPage[], item: string, verseCounts: Re
         blocks.push(b);
         open = null;
     };
+    const closeAtHead = () => {
+        const lemmaOpen = !!open && (open.parts.length ? open.parts[open.parts.length - 1] : open).inLemma;
+        close();
+        if (lemmaOpen) { const b = blocks[blocks.length - 1]; report.chapterHeadsInLemma.push({ chapter: b.chapter, verse: b.verseStart, leaf: b.source.leafStart }); }
+    };
 
     // The indent the scan sets its numbered verse lines at, so that an unnumbered line in lemma type is known by the
     // same indent and not by a body line's box that came out a little tall and a little to the right
@@ -630,12 +641,12 @@ export function parseCatenaPages(pages: OcrPage[], item: string, verseCounts: Re
             const chap = CHAPTER.exec(main);
             if (chap) {
                 const next = chapterFromHead(chap[1], chapter, report, options.firstChapter);
-                if (next !== null) { close(); chapter = next; continue; }
+                if (next !== null) { closeAtHead(); chapter = next; continue; }
             }
             const runIn = RUN_IN_CHAPTER.exec(main);
             if (runIn) {
                 const next = chapterFromHead(runIn[1], chapter, report, options.firstChapter);
-                if (next !== null) { close(); chapter = next; main = main.slice(runIn[0].length); }
+                if (next !== null) { closeAtHead(); chapter = next; main = main.slice(runIn[0].length); }
             }
             if (chapter === 0) continue;
 
@@ -1004,7 +1015,7 @@ export function splitChain(chain: ChainLine[], report: CatenaParseReport, carrie
 }
 
 export function emptyReport(): CatenaParseReport {
-    return { blocks: 0, excerpts: 0, inferredStarts: [], inferredNumbers: [], unknownTokens: {}, mentions: {}, repairedTokens: {}, uncovered: {} };
+    return { blocks: 0, excerpts: 0, inferredStarts: [], inferredNumbers: [], unknownTokens: {}, mentions: {}, repairedTokens: {}, uncovered: {}, chapterHeadsInLemma: [] };
 }
 
 // ─── Rendering to Codex Commentary Markdown v1 ─────────────
@@ -1022,12 +1033,15 @@ export function allExcerpts(block: CatenaBlock): CatenaExcerpt[] {
 }
 
 export function blockToEntry(block: CatenaBlock, gospel: Gospel): RawCommentaryEntry {
-    const range = block.verseStart === block.verseEnd ? `${block.verseStart}` : `${block.verseStart}-${block.verseEnd}`;
+    // A passage over a chapter end names both chapters: "15:39-16:4", id "...-15-39-16-4"
+    const range = block.endChapter !== undefined ? `${block.verseStart}-${block.endChapter}:${block.verseEnd}` : block.verseStart === block.verseEnd ? `${block.verseStart}` : `${block.verseStart}-${block.verseEnd}`;
     const paragraphs: string[] = [];
     if (block.lemma) paragraphs.push(`> ${escapeCommentaryText(block.lemma)}`);
     let currentVerse: number | undefined;
     const every = allExcerpts(block);
-    const hasMarkers = every.some((e) => e.verse !== undefined && e.verse !== block.verseStart) || block.verseStart !== block.verseEnd;
+    // By the verses the lemma prints, so a range extended for navigation adds no heading
+    const [printedStart, printedEnd] = block.lemmaVerses ?? [block.verseStart, block.verseEnd];
+    const hasMarkers = every.some((e) => e.verse !== undefined && e.verse !== printedStart) || printedStart !== printedEnd;
     const render = (excerpts: CatenaExcerpt[]) => {
         for (const e of excerpts) {
             if (hasMarkers && e.verse !== undefined && e.verse !== currentVerse) {
@@ -1044,9 +1058,10 @@ export function blockToEntry(block: CatenaBlock, gospel: Gospel): RawCommentaryE
         render(c.excerpts);
     }
     return {
-        id: `catena-${gospel.toLowerCase()}-${block.chapter}-${range}`,
+        id: `catena-${gospel.toLowerCase()}-${block.chapter}-${range.replace(':', '-')}`,
         startRef: `${gospel}.${block.chapter}.${block.verseStart}`,
-        endRef: `${gospel}.${block.chapter}.${block.verseEnd}`,
+        endRef: `${gospel}.${block.endChapter ?? block.chapter}.${block.verseEnd}`,
+        ...(block.lemmaVerses ? { lemmaRange: { startRef: `${gospel}.${block.chapter}.${block.lemmaVerses[0]}`, endRef: `${gospel}.${block.chapter}.${block.lemmaVerses[1]}` } } : {}),
         heading: `${GOSPEL_NAMES[gospel]} ${block.chapter}:${range}`,
         content: paragraphs.join('\n\n'),
         source: block.source,

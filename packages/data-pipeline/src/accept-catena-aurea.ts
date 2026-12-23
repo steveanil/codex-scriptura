@@ -29,7 +29,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir } from './core/paths.js';
 import { CATENA_SCANS, importCatena, loadProvenanceRecords, verseCountsFor } from './import-catena-aurea.js';
-import type { Gospel } from './importers/catena-aurea.js';
+import type { CatenaParseReport, Gospel } from './importers/catena-aurea.js';
+import { loadJoins, type BlockJoin } from './importers/catena-corrections.js';
 import { verify, findingFingerprint, STRUCTURAL_KINDS, IDENTITY_KINDS, type DifferenceShape } from './verify-catena-oracle.js';
 import { catenaOcrProblems, loadCatenaOcrManifest } from './core/catena-ocr-archive.js';
 import { catenaOracleProblems } from './core/catena-oracle-files.js';
@@ -81,18 +82,28 @@ const GOSPEL_CHAPTERS: Record<string, number> = { Matt: 28, Mark: 16, Luke: 24, 
  * Completeness proven from the scans themselves, not from the transcription:
  * every chapter of the four Gospels has entries, and every canonical verse no
  * entry covers (after corrections) is explained by a versification note.
+ * A passage over a chapter end covers the rest of its first chapter and the
+ * start of its last.
  */
 export function completenessProblems(entries: RawCommentaryEntry[], notes: VersificationNote[], verseCounts: (gospel: Gospel) => Record<number, number> = verseCountsFor): string[] {
     const problems: string[] = [];
     const covered = new Map<string, Set<number>>();
     for (const e of entries) {
-        const { book, chapter, verse: from } = verseRef(e.startRef);
-        const to = verseRef(e.endRef).verse;
-        const key = `${book}.${chapter}`;
-        if (!covered.has(key)) covered.set(key, new Set());
-        for (let v = from; v <= to; v++) covered.get(key)!.add(v);
+        const start = verseRef(e.startRef), end = verseRef(e.endRef);
+        const counts = start.chapter === end.chapter ? {} : verseCounts(start.book as Gospel);
+        for (let c = start.chapter; c <= end.chapter; c++) {
+            const key = `${start.book}.${c}`;
+            if (!covered.has(key)) covered.set(key, new Set());
+            const from = c === start.chapter ? start.verse : 1, to = c === end.chapter ? end.verse : (counts[c] ?? 0);
+            for (let v = from; v <= to; v++) covered.get(key)!.add(v);
+        }
     }
     const explained = new Set(notes.flatMap((n) => n.verses.map((v) => `${n.gospel}.${n.chapter}.${v}`)));
+    // A note explains a verse no entry covers; one whose verse an entry does cover says something the corpus contradicts
+    for (const n of notes) {
+        const both = n.verses.filter((v) => covered.get(`${n.gospel}.${n.chapter}`)?.has(v));
+        if (both.length) problems.push(`${n.gospel} ${n.chapter}: verse(s) ${both.join(', ')} have a versification note saying no entry covers them, but an entry does`);
+    }
     for (const [gospel, count] of Object.entries(GOSPEL_CHAPTERS)) {
         const missing = Array.from({ length: count }, (_, i) => i + 1).filter((c) => !covered.has(`${gospel}.${c}`));
         if (missing.length) problems.push(`${gospel}: no entries for chapter(s) ${missing.join(', ')}`);
@@ -105,6 +116,21 @@ export function completenessProblems(entries: RawCommentaryEntry[], notes: Versi
         }
     }
     return problems;
+}
+
+/** Passages that print a lemma and hold no commentary under it: the chain was cut off from its lemma. */
+export function emptyPassages(entries: RawCommentaryEntry[]): string[] {
+    return entries.filter((e) => {
+        const paragraphs = e.content.split(/\n[ \t]*\n+/);
+        return paragraphs[0]?.startsWith('>') && !paragraphs.some((p) => p.startsWith('**'));
+    }).map((e) => `${e.id}: a lemma with no excerpt under it`);
+}
+
+/** Chapter heads the parser met inside an open lemma that no join record answers: a lemma run over a chapter end, cut in two. */
+export function unjoinedChapterHeads(report: Record<string, Pick<CatenaParseReport, 'chapterHeadsInLemma'>>, joins: BlockJoin[]): string[] {
+    return Object.entries(report).flatMap(([item, r]) => r.chapterHeadsInLemma
+        .filter((h) => !joins.some((j) => j.item === item && j.leaf === h.leaf && j.first.chapter === h.chapter && j.first.verseStart === h.verse))
+        .map((h) => `${item} leaf ${h.leaf}: the lemma at ${h.chapter}:${h.verse} is cut by a chapter head, and no join record says where its chain is`));
 }
 
 export const DISCREPANCIES_FILE = path.resolve(import.meta.dirname, '..', 'corrections', 'catena-aurea.discrepancies.json');
@@ -271,7 +297,7 @@ if (process.argv[1] && process.argv[1].endsWith('accept-catena-aurea.ts')) {
         for (const p of sourceProblems) console.log(`  ${p}`);
         fail(`the OCR documents are not those of the pinned archive ${manifest.version}; pack them as a new version first.`);
     }
-    const { entries, review } = importCatena();
+    const { entries, review, report } = importCatena();
     // Reproducibility is proven, not assumed: the same documents and correction files must build the same corpus twice
     const again = importCatena({ log: () => {} }).entries;
     const corpus = JSON.stringify(entries);
@@ -280,6 +306,11 @@ if (process.argv[1] && process.argv[1].endsWith('accept-catena-aurea.ts')) {
     if (incomplete.length) {
         for (const p of incomplete) console.log(`  ${p}`);
         fail('the scans do not account for every Gospel chapter and verse.');
+    }
+    const cut = [...unjoinedChapterHeads(report, loadJoins()), ...emptyPassages(entries)];
+    if (cut.length) {
+        for (const p of cut) console.log(`  ${p}`);
+        fail('a lemma is separated from its commentary.');
     }
     const oracleDir = path.join(dataDir, 'texts', 'catena', 'oracle');
     const unpinned = catenaOracleProblems(oracleDir);

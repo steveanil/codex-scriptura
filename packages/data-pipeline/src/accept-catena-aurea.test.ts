@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { unresolved, staleDiscrepancies, completenessProblems, deferredOmissions, gateExceptionProblems, staleFindingQuestions } from './accept-catena-aurea.js';
+import { unresolved, staleDiscrepancies, completenessProblems, deferredOmissions, gateExceptionProblems, staleFindingQuestions, emptyPassages, unjoinedChapterHeads } from './accept-catena-aurea.js';
 import { findingFingerprint } from './verify-catena-oracle.js';
 import { excerptProvenance, type QuestionRecord, type TracedEntry } from './catena-provenance.js';
 
@@ -256,5 +256,50 @@ describe('an open question for a gate finding', () => {
         const plain = { ...ask('catena-matt-15-32-38#3', 177), finding: undefined };
         expect(staleFindingQuestions([q, gone, { ...gone, status: 'answered' }, plain], [{ id: q.finding! }])).toEqual([gone]);
         expect(staleFindingQuestions([q], [{ id: q.finding! }])).toEqual([]);
+    });
+});
+
+describe('a passage over a chapter end (issue #541)', () => {
+    const entry = (startRef: string, endRef: string, content = '> A lemma.\n\n**Chrysostom.** An excerpt.') => ({ id: `${startRef}-${endRef}`, startRef, endRef, content, source: { item: 'x', leafStart: 1, leafEnd: 1 } }) as never;
+    // Every chapter of every Gospel three verses long, Matthew 15 and 16 covered by the entries the test gives
+    const rest = ['Matt', 'Mark', 'Luke', 'John'].flatMap((book) => Array.from({ length: { Matt: 28, Mark: 16, Luke: 24, John: 21 }[book]! }, (_, i) => i + 1)
+        .filter((c) => !(book === 'Matt' && (c === 15 || c === 16))).map((c) => entry(`${book}.${c}.1`, `${book}.${c}.3`)));
+    const counts = () => Object.fromEntries(Array.from({ length: 28 }, (_, i) => [i + 1, 3]));
+
+    it('covers the rest of its first chapter and the start of its last', () => {
+        expect(completenessProblems([...rest, entry('Matt.15.1', 'Matt.15.2'), entry('Matt.15.3', 'Matt.16.2'), entry('Matt.16.3', 'Matt.16.3')], [], counts)).toEqual([]);
+        // Read as one chapter, the range would leave Matthew 16 without entries and 15:3 as the only verse covered there
+        expect(completenessProblems([...rest, entry('Matt.15.1', 'Matt.15.1'), entry('Matt.15.3', 'Matt.16.1'), entry('Matt.16.3', 'Matt.16.3')], [], counts)).toEqual([
+            'Matt 15: verse(s) 2 covered by no entry and explained by no versification note',
+            'Matt 16: verse(s) 2 covered by no entry and explained by no versification note',
+        ]);
+    });
+
+    it('is refused when a lemma has no excerpt under it, wherever it is', () => {
+        expect(emptyPassages([entry('Matt.15.39', 'Matt.16.4'), entry('Matt.15.39', 'Matt.15.39', '> And he sent away the multitude.'), entry('Matt.16.5', 'Matt.16.5', '**Gloss.** No lemma printed here.')]))
+            .toEqual(['Matt.15.39-Matt.15.39: a lemma with no excerpt under it']);
+    });
+
+    it('reports a chapter head the parser met inside a lemma unless a join record answers it', () => {
+        const report = { scan: { chapterHeadsInLemma: [{ chapter: 15, verse: 39, leaf: 180 }] }, other: { chapterHeadsInLemma: [] } };
+        const join = { item: 'scan', leaf: 180, first: { chapter: 15, verseStart: 39, verseEnd: 39 }, second: { chapter: 16, verseStart: 1, verseEnd: 4 }, reviewer: 'r', reviewed: '2026-12-21', note: 'n' };
+        expect(unjoinedChapterHeads(report, [join])).toEqual([]);
+        expect(unjoinedChapterHeads(report, [])).toEqual(['scan leaf 180: the lemma at 15:39 is cut by a chapter head, and no join record says where its chain is']);
+        expect(unjoinedChapterHeads(report, [{ ...join, leaf: 181 }])).toHaveLength(1);
+        expect(unjoinedChapterHeads(report, [{ ...join, item: 'other' }])).toHaveLength(1);
+    });
+});
+
+describe('a versification note and the entries (issue #546)', () => {
+    it('fails when an entry covers a verse the note says no entry covers, so the two cannot disagree', () => {
+        const entry = (book: string, ch: number, from: number, to: number) => ({ id: `${book}.${ch}.${from}`, startRef: `${book}.${ch}.${from}`, endRef: `${book}.${ch}.${to}`, content: '', source: { item: 'x', leafStart: 1, leafEnd: 1 } }) as never;
+        const all = ['Matt', 'Mark', 'Luke', 'John'].flatMap((book) => Array.from({ length: { Matt: 28, Mark: 16, Luke: 24, John: 21 }[book]! }, (_, i) => i + 1).filter((c) => !(book === 'Matt' && c === 5)).map((c) => entry(book, c, 1, 3)));
+        const counts = () => Object.fromEntries(Array.from({ length: 28 }, (_, i) => [i + 1, 3]));
+        const note = { gospel: 'Matt', chapter: 5, verses: [2, 3], leaf: 185, item: 'x', note: 'no lemma block for verses 2-3' };
+        // The entry printed for verse 1 now answers for 1-3: the note is stale
+        expect(completenessProblems([...all, entry('Matt', 5, 1, 3)], [note], counts)).toEqual(['Matt 5: verse(s) 2, 3 have a versification note saying no entry covers them, but an entry does']);
+        expect(completenessProblems([...all, entry('Matt', 5, 1, 2)], [note], counts)).toEqual(['Matt 5: verse(s) 2 have a versification note saying no entry covers them, but an entry does']);
+        expect(completenessProblems([...all, entry('Matt', 5, 1, 1)], [note], counts)).toEqual([]);
+        expect(completenessProblems([...all, entry('Matt', 5, 1, 3)], [], counts)).toEqual([]);
     });
 });

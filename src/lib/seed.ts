@@ -1,6 +1,6 @@
 import { clearBookMatrixCache } from './engines/graph';
-import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, getInstalledDataset, installDatasetStream, wholeTablePlan, translationInstallPlan, strongsIndexPlan, syncResourceCatalog, commentaryPlan, type StreamInstallPlan, type DatasetTable } from '@codex-scriptura/db';
-import type { VerseRecord, Translation, Person, Place, BibleEvent, DictionaryEntry, CrossReference, Relationship, LexiconEntry, Topic, RawVerse, RawCommentaryEntry, DatasetManifestEntry, BookMatrixEntry, VerseDegree, StrongsPosting } from '@codex-scriptura/core';
+import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, getInstalledDataset, installDatasetStream, wholeTablePlan, translationInstallPlan, strongsIndexPlan, removeStrongsIndex, syncResourceCatalog, commentaryPlan, type StreamInstallPlan, type DatasetTable } from '@codex-scriptura/db';
+import type { VerseRecord, Translation, Person, Place, BibleEvent, DictionaryEntry, CrossReference, Relationship, LexiconEntry, Topic, RawVerse, RawCommentaryEntry, DatasetManifest, DatasetManifestEntry, BookMatrixEntry, VerseDegree, StrongsPosting } from '@codex-scriptura/core';
 import { strongsIndexDatasetId, COMMENTARY_CONTENT_FORMAT, toCommentaryEntry } from '@codex-scriptura/core';
 import { seedStatus } from './stores/seedStatus.svelte';
 import { datasetStatus } from './stores/datasetStatus.svelte';
@@ -12,16 +12,20 @@ import { manifestSource, mapParts } from './dataset-stream';
  *
  * Two phases. `seedCritical` installs what the reader needs to open: the
  * translation catalog and the active (or default) translation. The layout
- * awaits only that. `seedEnhancements` then continues in the background
- * with the other wanted translations, cross-references, genealogy, the
- * lexicon, the topical index and the Theographic entities; features that
- * need one of those watch `datasetStatus` and light up when it lands.
+ * awaits only that. A translation the device already holds is enough to
+ * open on, so its update is not waited for. `seedEnhancements` then
+ * continues in the background with that update, the other wanted
+ * translations, cross-references, genealogy, the lexicon, the topical index
+ * and the Theographic entities; features that need one of those watch
+ * `datasetStatus` and light up when it lands.
  *
  * Every dataset streams part by part through `installDatasetStream`, so
  * the whole of a 37 MB file is never in memory twice, and a failure leaves
- * the dataset `missing` for the next boot rather than half-trusted. The
+ * the dataset `missing` for the next boot rather than half-trusted. An
+ * installed translation is the exception: it is replaced whole or not at
+ * all, so a failed update leaves the copy the reader already has. The
  * dataset receipt is the only thing that means "installed"; verse rows
- * without one are an interrupted replacement.
+ * without one are an interrupted install.
  */
 
 /** Boot cannot continue: no complete translation to open the reader on. The layout shows the retry screen. */
@@ -79,19 +83,25 @@ async function pendingDataset(id: string): Promise<DatasetManifestEntry | null> 
     return entry;
 }
 
-/** Stream a manifest entry's parts into the database, reporting progress to the status store. */
+/**
+ * Stream a manifest entry's parts into the database, reporting progress to
+ * the status store. Resolves to the number of records installed, or null
+ * when another tab removed the dataset during its update: that is no failure
+ * and nothing is still to come, so it leaves this boot's plan.
+ */
 async function streamInstall<T>(
     entry: DatasetManifestEntry,
     plan: StreamInstallPlan<T>,
     parts: AsyncIterable<{ records: T[]; index: number; count: number }>,
     onProgress?: (fraction: number) => void,
-): Promise<number> {
+): Promise<number | null> {
     datasetStatus.progress(entry.id, 0);
     const row = await installDatasetStream(entry, plan, parts, (fraction) => {
         datasetStatus.progress(entry.id, fraction);
         onProgress?.(fraction);
     }, entry.resourceId);
-    return row.recordCount;
+    if (!row) datasetStatus.drop(entry.id);
+    return row?.recordCount ?? null;
 }
 
 // ─── Translations ──────────────────────────────────────────
@@ -124,6 +134,7 @@ function catalogRecord(m: TranslationCatalogEntry, verseCount: number): Translat
         ...(m.coverage ? { coverage: m.coverage } : {}),
         ...(m.strongs ? { strongs: true } : {}),
         ...(m.aligned ? { aligned: true } : {}),
+        ...(m.strongsWithdrawn ? { strongsWithdrawn: true } : {}),
         resourceId: m.resourceId,
         verseCount,
     };
@@ -162,7 +173,7 @@ async function seedTranslationLocked(manifest: TranslationCatalogEntry, onProgre
     seedStatus.step(`Loading ${manifest.name}…`);
     const parts = mapParts(manifestSource<RawVerse>(entry, { shape: VERSE_SHAPE }), toVerseRecord(manifest.id));
     const count = await streamInstall(entry, translationInstallPlan(catalogRecord(manifest, 0)), parts, onProgress);
-    console.log(`[seed] ${manifest.id}: ${count} verses loaded.`);
+    if (count !== null) console.log(`[seed] ${manifest.id}: ${count} verses loaded.`);
 }
 
 const seedTranslation = (manifest: TranslationCatalogEntry, onProgress?: (fraction: number) => void) =>
@@ -198,12 +209,18 @@ function seedWantedTranslation(manifest: TranslationCatalogEntry): Promise<void>
  * installed only beside that copy: the installed translation's content
  * hash must be the one the manifest says they were built from. Replacing
  * or removing the translation has already deleted the previous postings
- * with the old verses, so a skipped or failed install here leaves Strong's
- * search empty for this translation, never answering from another text.
+ * with the old verses, so a failed install here leaves Strong's search
+ * empty for this translation, never answering from another text. A
+ * translation whose own update failed keeps its old postings beside its
+ * old verses.
  * Catalog-only and removed translations have no receipt and get nothing.
  */
 async function seedStrongsIndexLocked(manifest: TranslationCatalogEntry): Promise<void> {
-    if (!manifest.strongs) return;
+    if (!manifest.strongs) {
+        // A translation the deploy no longer tags (#562) keeps no postings, even when its verses did not change
+        if (await removeStrongsIndex(manifest.id)) console.log(`[seed] ${manifest.id} is no longer Strong's-tagged - its index was removed`);
+        return;
+    }
     const id = strongsIndexDatasetId(manifest.id);
     const parent = await getInstalledDataset(manifest.datasetId);
     const entry = parent ? await pendingDataset(id) : null;
@@ -328,14 +345,28 @@ async function loadTranslationCatalog(): Promise<TranslationCatalogEntry[]> {
  * entries need a record to list. Also refreshes fields added in later app
  * versions on already-seeded profiles. verseCount is preserved for
  * installed translations and 0 marks catalog-only entries.
+ *
+ * `strongs` and `aligned` describe the verses of one copy. While the device
+ * holds another copy than the manifest's they may be taken away here but
+ * not added: the install writes them with the verses that carry them.
  */
-async function upsertCatalog(catalog: TranslationCatalogEntry[]): Promise<void> {
+async function upsertCatalog(manifest: DatasetManifest, catalog: TranslationCatalogEntry[]): Promise<void> {
     for (const m of catalog) {
         try {
-            const existing = await db.translations.get(m.id);
-            await db.translations.put(catalogRecord(m, existing?.verseCount ?? 0));
-        } catch {
-            // metadata refresh is best-effort
+            const entry = findDataset(manifest, m.datasetId)!;
+            await db.transaction('rw', db.translations, db.datasets, async () => {
+                const existing = await db.translations.get(m.id);
+                const state = await getDatasetState(entry);
+                const otherCopy = state === 'stale' || state === 'legacy';
+                await db.translations.put(catalogRecord({
+                    ...m,
+                    strongs: m.strongs && (!otherCopy || existing?.strongs),
+                    aligned: m.aligned && (!otherCopy || existing?.aligned),
+                }, existing?.verseCount ?? 0));
+            });
+        } catch (err) {
+            // Best effort: the reader opens on the record it has
+            console.warn(`[seed] The catalog record of ${m.id} could not be refreshed:`, err);
         }
     }
 }
@@ -351,8 +382,10 @@ async function resolveWantedTranslations(catalog: TranslationCatalogEntry[]): Pr
     const known = new Set(catalog.map((m) => m.id));
     const stored = await getKv<string[]>(WANTED_KV);
     if (Array.isArray(stored)) {
-        // Drop ids that no longer exist in the catalog; never drop to zero.
+        // Drop ids that no longer exist in the catalog; never drop to zero. The fallback is stored, because a
+        // translation that is not in the stored set gets no updates.
         const valid = stored.filter((id) => known.has(id));
+        if (valid.length === 0) await setKv(WANTED_KV, DEFAULT_WANTED);
         return valid.length > 0 ? valid : [...DEFAULT_WANTED];
     }
 
@@ -418,6 +451,8 @@ export function pickCriticalTranslation(wanted: string[], active: string | undef
 
 type BootPlan = {
     critical: TranslationCatalogEntry | undefined;
+    /** Phase one installed the critical translation, or tried to: phase two must not download it again. */
+    criticalDone: boolean;
     otherTranslations: TranslationCatalogEntry[];
     commentaries: CommentaryCatalogEntry[];
 };
@@ -425,14 +460,20 @@ type BootPlan = {
 /** Null until seedCritical has run, and null again when the deploy's manifest was unreachable (nothing to enhance from). */
 let bootPlan: BootPlan | null = null;
 
+/** Report a failed install against its own dataset, and say whether the device still holds an earlier copy of it. */
+async function reportFailure(label: string, id: string, err: unknown): Promise<void> {
+    console.error(`[seed] ${label} failed:`, err);
+    const kept = await getInstalledDataset(id).then((receipt) => receipt !== undefined, () => false);
+    seedStatus.fail(label, err, kept);
+    datasetStatus.fail(id, err instanceof Error ? err.message : String(err));
+}
+
 /** Run one enhancement step; a failure is reported against its own dataset and never stops the next step. */
 async function run(label: string, id: string, task: () => Promise<void>): Promise<void> {
     try {
         await task();
     } catch (err) {
-        console.error(`[seed] ${label} failed:`, err);
-        seedStatus.fail(label, err);
-        datasetStatus.fail(id, err instanceof Error ? err.message : String(err));
+        await reportFailure(label, id, err);
     }
 }
 
@@ -440,8 +481,11 @@ async function run(label: string, id: string, task: () => Promise<void>): Promis
  * Phase one: what the reader needs to open. Resolves only when at least
  * one wanted translation holds a complete receipt; otherwise it throws a
  * CriticalSeedError and the layout shows the retry screen instead of an
- * empty reader. A deploy whose manifest cannot be fetched (offline) still
- * opens on a translation this profile already holds.
+ * empty reader. A critical translation the device already holds, even an
+ * old copy, is opened as it is: its update waits for phase two, so a slow or
+ * stalled download of it never stands between a reader and their text. A
+ * deploy whose manifest cannot be fetched (offline) still opens on a
+ * translation this profile already holds.
  */
 export async function seedCritical(): Promise<void> {
     datasetStatus.watch();
@@ -462,7 +506,7 @@ export async function seedCritical(): Promise<void> {
     const catalog = translationCatalog(manifest);
     const commentaries = commentaryCatalog(manifest);
     const wanted = await resolveWantedTranslations(catalog);
-    await upsertCatalog(catalog);
+    await upsertCatalog(manifest, catalog);
     // Descriptors are metadata about content that installs below; a failure here must not stop the reader from
     // opening, but the descriptors on disk may now lag the catalog records just written, so surfaces prefer the latter
     try {
@@ -493,20 +537,19 @@ export async function seedCritical(): Promise<void> {
     ]);
 
     let failure: unknown;
-    if (critical) {
+    const criticalDone = critical !== undefined && !(await getInstalledDataset(critical.datasetId));
+    if (critical && criticalDone) {
         try {
             await seedTranslation(critical);
         } catch (err) {
             failure = err;
-            console.error(`[seed] ${critical.name} failed:`, err);
-            seedStatus.fail(critical.name, err);
-            datasetStatus.fail(critical.datasetId, err instanceof Error ? err.message : String(err));
+            await reportFailure(critical.name, critical.datasetId, err);
         }
     }
 
     // Scripture is not degradable: without one complete translation the
-    // reader must not open. A complete older copy of another wanted
-    // translation is enough to open on (the failure stays as a banner).
+    // reader must not open. Another wanted translation is enough to open on
+    // (the failure stays as a banner).
     const complete = await getInstalledTranslationIds();
     if (complete.length === 0) {
         const name = critical?.name ?? 'The default translation';
@@ -516,7 +559,7 @@ export async function seedCritical(): Promise<void> {
         console.warn(`[seed] ${critical.id} is not installed; opening on ${complete.join(', ')}`);
     }
     // Only a boot that passed the guard hands work to seedEnhancements
-    bootPlan = { critical, otherTranslations, commentaries };
+    bootPlan = { critical, criticalDone, otherTranslations, commentaries };
     datasetStatus.setPhase('enhancing');
 }
 
@@ -545,18 +588,19 @@ export async function retryDataset(id: string): Promise<void> {
 }
 
 /**
- * Phase two, after the reader is live: the remaining wanted translations
- * and every shared dataset, sequentially so the browser is never asked to
+ * Phase two, after the reader is live: the update of the translation it
+ * opened on, the remaining wanted translations and every shared dataset,
+ * sequentially so the browser is never asked to
  * insert two datasets at once. Each dataset is its own step: one failing
  * (missing file, quota, DB error) is reported against that dataset alone
  * and the rest still run.
  */
 export async function seedEnhancements(): Promise<void> {
     if (!bootPlan) return;
-    // The critical translation's verses landed in phase one; its postings wait until the reader is open
+    // A critical translation's postings always wait until the reader is open; its verses do when the device already held a copy
     const translations = [...(bootPlan.critical ? [bootPlan.critical] : []), ...bootPlan.otherTranslations];
     for (const m of translations) {
-        if (m !== bootPlan.critical) await run(m.name, m.datasetId, () => seedWantedTranslation(m));
+        if (m !== bootPlan.critical || !bootPlan.criticalDone) await run(m.name, m.datasetId, () => seedWantedTranslation(m));
         await run(strongsIndexLabel(m), strongsIndexDatasetId(m.id), () => seedStrongsIndex(m));
     }
     for (const [id, seeder] of Object.entries(SHARED_SEEDERS)) {

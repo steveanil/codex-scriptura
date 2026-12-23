@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { OcrPage, OcrLine } from './djvu-xml.js';
 import { NO_FORMS } from './transform-log.js';
 import { parseCatenaPages, splitChain, resolveAuthor, blockToEntry, escapeCommentaryText, cleanOcr, dropStrayMarks, emptyReport, roman } from './catena-aurea.js';
-import { applyCorrections } from './catena-corrections.js';
+import { applyCorrections, applyJoins, applyNavigationRanges, type BlockJoin, type NavigationRange } from './catena-corrections.js';
 import { commentaryEntryProblem } from '@codex-scriptura/core';
 
 /** Justified lines on a 2000-wide page with the column at 300..1700; `indent` shifts the first word, `margin` adds a note beyond the column, `h` sets word height. */
@@ -571,5 +571,151 @@ describe('the OCR forms of the edition the whole corpus meets', () => {
         expect(resolveAuthor('JlABANUS')?.name).toBe('Rabanus');
         expect(resolveAuthor('HABAN')?.name).toBe('Rabanus');
         expect(resolveAuthor('Tit. Bost')?.name).toBe('Titus of Bostra');
+    });
+});
+
+describe('a lemma the edition runs over a chapter end (issue #541)', () => {
+    const body = (n: number) => Array.from({ length: n }, (_, i) => line(`and the text of the chain runs on in the body type here ${i}`));
+    // Leaf 180 of the second Matthew part as printed: the chain on 15:32-38 ends, then one lemma block holds 15:39 and,
+    // run in on a new line, "CHAP. XVI." with verses 1 to 4; one chain follows the whole block
+    const pages = () => [page(180,
+        line('CHAP. XV.'),
+        line('38. And they that did eat were four thousand men,', { indent: 90, h: 59 }),
+        line('BEDE; Baskets signify the saints, who retain the palm of their eternal reward.'),
+        ...body(4),
+        line('39. And he sent away the multitude, and took', { indent: 90, h: 59 }),
+        line('ship, and came into the coasts of Magdala.', { h: 59 }),
+        line('Chap. XVI. 1. The Pharisees also with the', { indent: 90, h: 59 }),
+        line('Sadducees came, and tempting desired him', { h: 59 }),
+        line('4. A wicked and adulterous generation seeketh', { indent: 90, h: 59 }),
+        line('after a sign. And he left them, and departed.', { h: 59 }),
+        line('CHRYS. As the Lord sent the multitudes away after the miracle of the five loaves.'),
+        line('AUG. Mark says Dalmanutha; no doubt the same place under a different name.'),
+        ...body(4))];
+    const verseCounts = { 15: 39, 16: 28 };
+    const parse = () => { const report = emptyReport(); return { blocks: parseCatenaPages(pages(), 'scan', verseCounts, report), report }; };
+    // The chapter head the parser met inside the 15:39 lemma, as parseCatenaPages reports it
+    const heads = [{ chapter: 15, verse: 39, leaf: 180 }];
+    const join: BlockJoin = { item: 'scan', leaf: 180, first: { chapter: 15, verseStart: 39, verseEnd: 39 }, second: { chapter: 16, verseStart: 1, verseEnd: 4 }, reviewer: 'test', reviewed: '2026-12-21', note: 'test' };
+
+    it('is parsed as two blocks, the first with no chain, and the chapter head inside the lemma is reported', () => {
+        const { blocks, report } = parse();
+        expect(blocks.map((b) => [b.chapter, b.verseStart, b.verseEnd, b.excerpts.length])).toEqual([[15, 38, 38, 1], [15, 39, 39, 0], [16, 1, 4, 2]]);
+        expect(report.chapterHeadsInLemma).toEqual([{ chapter: 15, verse: 39, leaf: 180 }]);
+    });
+
+    it('is one passage after its join: both lemmas in order, the chain once, and the range over both chapters', () => {
+        const { blocks } = parse();
+        const chain = blocks[2].excerpts.map((e) => [e.author, e.text]);
+        const joined = applyJoins(blocks, [join], 'scan', verseCounts, heads);
+        expect(joined).toHaveLength(2);
+        expect(joined[0]).toBe(blocks[0]);
+        expect(joined[1]).toMatchObject({ chapter: 15, verseStart: 39, endChapter: 16, verseEnd: 4, source: { item: 'scan', leafStart: 180, leafEnd: 180 } });
+        expect(joined[1].lemma).toBe(`${blocks[1].lemma} ${blocks[2].lemma}`);
+        expect(joined[1].lemma).toMatch(/^And he sent away the multitude, and took ship, and came into the coasts of Magdala\. The Pharisees also with the Sadducees/);
+        expect(joined[1].excerpts.map((e) => [e.author, e.text])).toEqual(chain);
+        const entry = blockToEntry(joined[1], 'Matt');
+        expect({ id: entry.id, startRef: entry.startRef, endRef: entry.endRef, heading: entry.heading }).toEqual({ id: 'catena-matt-15-39-16-4', startRef: 'Matt.15.39', endRef: 'Matt.16.4', heading: 'Matthew 15:39-16:4' });
+        expect(entry.content.split('\n\n')).toEqual([`> ${joined[1].lemma}`, ...chain.map(([author, text]) => `**${author}.** ${text}`)]);
+        expect(chain[0][1]).toBe('As the Lord sent the multitudes away after the miracle of the five loaves.');
+        expect(commentaryEntryProblem(entry)).toBeNull();
+        // A join for another scan part leaves these blocks alone
+        expect(applyJoins(parse().blocks, [{ ...join, item: 'other' }], 'scan', verseCounts, heads)).toHaveLength(3);
+    });
+
+    it('is refused when the first block it names is not there once, or has a chain of its own, or does not end the chapter', () => {
+        expect(() => applyJoins(parse().blocks, [{ ...join, first: { chapter: 15, verseStart: 37, verseEnd: 37 } }], 'scan', verseCounts, heads)).toThrow(/parsed 0 times, not once/);
+        expect(() => applyJoins(parse().blocks, [{ ...join, first: { chapter: 15, verseStart: 38, verseEnd: 38 }, second: { chapter: 15, verseStart: 39, verseEnd: 39 } }], 'scan', verseCounts, heads)).toThrow(/a lemma and no chain of its own/);
+        expect(() => applyJoins(parse().blocks, [join], 'scan', { 15: 40, 16: 28 }, heads)).toThrow(/ends the chapter \(verse 40\)/);
+    });
+
+    it('is refused when the second block is not the next one, or does not begin the next chapter, or either begins on another leaf', () => {
+        expect(() => applyJoins(parse().blocks, [{ ...join, second: { chapter: 16, verseStart: 1, verseEnd: 3 } }], 'scan', verseCounts, heads)).toThrow(/next one in reading order, which is 16:1-4/);
+        const late = parse().blocks;
+        late[2].verseStart = 2;
+        expect(() => applyJoins(late, [{ ...join, second: { chapter: 16, verseStart: 2, verseEnd: 4 } }], 'scan', verseCounts, heads)).toThrow(/begins at verse 1 of the next chapter/);
+        expect(() => applyJoins(parse().blocks, [{ ...join, leaf: 181 }], 'scan', verseCounts, heads)).toThrow(/both begin on leaf 181, not 180 and 180/);
+        const turned = parse().blocks;
+        turned[2].source.leafStart = 181;
+        expect(() => applyJoins(turned, [join], 'scan', verseCounts, heads)).toThrow(/both begin on leaf 180, not 180 and 181/);
+    });
+
+    it('is refused when the parser met no chapter head inside the first block\'s lemma, whatever the blocks look like', () => {
+        // The same two blocks, but the parser reports no head inside a lemma there: the record describes no cut it made
+        expect(() => applyJoins(parse().blocks, [join], 'scan', verseCounts, [])).toThrow(/no chapter head inside the lemma at 15:39 on leaf 180/);
+        expect(() => applyJoins(parse().blocks, [join], 'scan', verseCounts, [{ chapter: 15, verse: 39, leaf: 179 }])).toThrow(/no chapter head inside the lemma/);
+        expect(applyJoins(parse().blocks, [join], 'scan', verseCounts, parse().report.chapterHeadsInLemma)).toHaveLength(2);
+    });
+
+    it('is refused when the chain carries a verse marker, which would not say its chapter', () => {
+        const marked = parse().blocks;
+        marked[2].excerpts[1].verse = 2;
+        expect(() => applyJoins(marked, [join], 'scan', verseCounts, heads)).toThrow(/no verse marker in it/);
+    });
+});
+
+describe('a passage whose chain comments on verses its lemma does not print (issue #546)', () => {
+    const body = (n: number) => Array.from({ length: n }, (_, i) => line(`and the text of the chain runs on in the body type here ${i}`));
+    // Pages 162 to 165 of the first Matthew part: the lemma prints verse 14, the chain goes on to 15 and 16, the next lemma is 17-19
+    const pages = () => [page(185,
+        line('CHAP. V.'),
+        line('13. Ye are the salt of the earth.', { indent: 90, h: 59 }),
+        line('CHRYS. When He had delivered to His Apostles such sublime precepts.'),
+        ...body(3),
+        line('14. Ye are the light of the world. A city that is', { indent: 90, h: 59 }),
+        line('set on an hill cannot be hid.', { h: 59 }),
+        line('GLOSS. As the doctors by their good conversation are the salt.'),
+        line('PSEUDO-CHRYS. How Christ manifests His saints, suffering them not to be hid.'),
+        line('HILARY; He instructs the Apostles to shine with such a light.'),
+        ...body(3),
+        line('17. Think not that I am come to destroy the Law,', { indent: 90, h: 59 }),
+        line('18. For verily I say unto you, Till heaven and', { indent: 90, h: 59 }),
+        line('19. Whosoever therefore shall break one of these', { indent: 90, h: 59 }),
+        line('GLOSS. Having now exhorted His hearers to undergo all things.'),
+        ...body(3))];
+    const verseCounts = { 5: 48 };
+    const parse = () => parseCatenaPages(pages(), 'scan', verseCounts, emptyReport());
+    const range: NavigationRange = { item: 'scan', leaf: 185, block: { chapter: 5, verseStart: 14, verseEnd: 14 }, lemma: 'Ye are the light of the world. A city that is set on an hill cannot be hid.', covers: { verseStart: 14, verseEnd: 16 }, reviewer: 'test', reviewed: '2026-12-21', note: 'test' };
+
+    it('answers for the verses its chain covers in navigation, with its lemma and chain exactly as printed', () => {
+        const before = parse();
+        expect(before.map((b) => [b.verseStart, b.verseEnd])).toEqual([[13, 13], [14, 14], [17, 19]]);
+        const printed = blockToEntry(before[1], 'Matt');
+        const after = applyNavigationRanges(parse(), [range], 'scan', verseCounts);
+        expect(after.map((b) => [b.verseStart, b.verseEnd, b.lemmaVerses ?? null])).toEqual([[13, 13, null], [14, 16, [14, 14]], [17, 19, null]]);
+        const entry = blockToEntry(after[1], 'Matt');
+        expect({ id: entry.id, startRef: entry.startRef, endRef: entry.endRef, heading: entry.heading, lemmaRange: entry.lemmaRange }).toEqual({ id: 'catena-matt-5-14-16', startRef: 'Matt.5.14', endRef: 'Matt.5.16', heading: 'Matthew 5:14-16', lemmaRange: { startRef: 'Matt.5.14', endRef: 'Matt.5.14' } });
+        expect(entry.content).toBe(printed.content);
+        expect(entry.content.split('\n\n')[0]).toBe('> Ye are the light of the world. A city that is set on an hill cannot be hid.');
+        expect(commentaryEntryProblem(entry)).toBeNull();
+        // Every other block's entry is as it was, with no lemma range
+        expect(blockToEntry(after[0], 'Matt')).toEqual(blockToEntry(before[0], 'Matt'));
+        expect(blockToEntry(after[2], 'Matt')).not.toHaveProperty('lemmaRange');
+        // A record for another scan part leaves these blocks alone
+        expect(applyNavigationRanges(parse(), [{ ...range, item: 'other' }], 'scan', verseCounts)[1].verseEnd).toBe(14);
+    });
+
+    it('adds no "Verse" heading where the chain carries no verse marker of its own', () => {
+        const after = applyNavigationRanges(parse(), [range], 'scan', verseCounts);
+        expect(blockToEntry(after[1], 'Matt').content).not.toMatch(/^## /m);
+        // Nor where a margin marker names the printed verse itself: the content is what it was before the range was widened
+        const marked = parse();
+        marked[1].excerpts[0].verse = 14;
+        const printed = blockToEntry(marked[1], 'Matt').content;
+        expect(blockToEntry(applyNavigationRanges(marked, [range], 'scan', verseCounts)[1], 'Matt').content).toBe(printed);
+    });
+
+    it('is refused unless it finds exactly the block it names, on its leaf, with the lemma it quotes', () => {
+        expect(() => applyNavigationRanges(parse(), [{ ...range, block: { chapter: 5, verseStart: 15, verseEnd: 15 } }], 'scan', verseCounts)).toThrow(/parsed 0 times, not once/);
+        expect(() => applyNavigationRanges(parse(), [{ ...range, leaf: 186 }], 'scan', verseCounts)).toThrow(/begins on leaf 185, not 186/);
+        expect(() => applyNavigationRanges(parse(), [{ ...range, lemma: 'Ye are the light of the world.' }], 'scan', verseCounts)).toThrow(/but the block's lemma is "Ye are the light of the world\. A city/);
+    });
+
+    it('is refused unless every verse it adds is one no other block covers, within the chapter, around the block\'s own', () => {
+        expect(() => applyNavigationRanges(parse(), [{ ...range, covers: { verseStart: 14, verseEnd: 17 } }], 'scan', verseCounts)).toThrow(/adds verse\(s\) 17, which another block covers/);
+        expect(() => applyNavigationRanges(parse(), [{ ...range, covers: { verseStart: 13, verseEnd: 16 } }], 'scan', verseCounts)).toThrow(/adds verse\(s\) 13, which another block covers/);
+        expect(() => applyNavigationRanges(parse(), [{ ...range, covers: { verseStart: 15, verseEnd: 16 } }], 'scan', verseCounts)).toThrow(/widens the block's own verses/);
+        expect(() => applyNavigationRanges(parse(), [{ ...range, covers: { verseStart: 14, verseEnd: 14 } }], 'scan', verseCounts)).toThrow(/widens the block's own verses/);
+        expect(() => applyNavigationRanges(parse(), [{ ...range, covers: { verseStart: 14, verseEnd: 16 } }], 'scan', { 5: 15 })).toThrow(/runs outside chapter 5/);
     });
 });

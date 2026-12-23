@@ -294,6 +294,38 @@ export class PaneState {
         this.enrichment = ent;
     }
 
+    /**
+     * Read the chapter on screen again, after an update replaced its
+     * translation behind the reader (issue #562). Not a move: the old text
+     * stays up while the new is read, and the location, the selection and the
+     * rail stay as they are. A chapter the new copy does not have stays on
+     * screen until the next move. `beforeReplace` runs just before the verses
+     * change, for a caller that has to hold the scroll.
+     */
+    async refreshText(beforeReplace?: () => void): Promise<void> {
+        const shown = this.#shown;
+        if (!shown) return;
+        // The next move must read the lists again even if it overtakes this
+        this.#listsFor = shown.listsFor = null;
+        if (this.#inFlight) return;
+        const isCurrent = this.#chapterLoad.current();
+        const { translation, book, chapter } = shown;
+        const [books, chapters, verses] = await Promise.all([
+            getBookList(translation),
+            getChapterList(translation, book),
+            getChapter(translation, book, chapter),
+        ]);
+        if (!isCurrent()) return;
+        this.availableBooks = shown.availableBooks = books;
+        this.availableChapters = shown.availableChapters = chapters;
+        this.#listsFor = shown.listsFor = { translation, book };
+        if (verses.length === 0) return;
+        beforeReplace?.();
+        this.verses = verses;
+        // A read of the chapter's people and places still under way was for the old records and drops itself
+        await this.refreshEnrichment();
+    }
+
     /** Tear down the live annotation subscription (pane closed or workspace destroyed). */
     dispose(): void {
         // A load still awaiting getChapter would otherwise pass its race

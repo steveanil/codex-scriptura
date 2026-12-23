@@ -41,6 +41,7 @@ export type LibraryFilter = 'all' | CorpusKind | 'installed';
 function taggingNote(t: Translation): string {
     if (t.aligned) return "Strong's, word-aligned";
     if (t.strongs) return "Strong's";
+    if (t.strongsWithdrawn) return "Strong's numbers withdrawn as unreliable";
     return '';
 }
 

@@ -158,6 +158,13 @@ export type Translation = {
      */
     aligned?: boolean;
     /**
+     * True when this translation's source carries Strong's numbers that we
+     * found unreliable and do not ship (issue #562), so `strongs` and
+     * `aligned` are off for a reason the UI should state, not because the
+     * text was never tagged. Removed once the tagging is rebuilt.
+     */
+    strongsWithdrawn?: boolean;
+    /**
      * The resource this translation is the content of (issue #51). Its
      * descriptor in the `resources` table carries the license, provenance
      * and version; the fields above are the reader-facing catalog copy.
@@ -376,6 +383,12 @@ export type RawCommentaryEntry = {
     startRef: string;
     /** Strict OSIS verse id of the last verse covered, inclusive. */
     endRef: string;
+    /**
+     * The verses the edition's own lemma prints, present only where they
+     * differ from the range above: the range is what the passage answers for
+     * in navigation, this is what the edition quotes.
+     */
+    lemmaRange?: { startRef: string; endRef: string };
     heading?: string;
     /** Codex Commentary Markdown v1 (packages/core/src/commentary.ts). Raw HTML is never markup. */
     content: string;

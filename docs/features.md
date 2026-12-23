@@ -85,7 +85,7 @@ Primary components: `ReaderWorkspace.svelte`, `ReaderPane.svelte`, `PaneState` i
 - **Commentary tab** on the Study Rail (#366) - commentary on the chapter the pane is reading, without leaving the reader. Open it from the empty rail's list ("Commentary") or the rail's overflow menu ("Open commentary"). One tab per pane; its header names the commentary ("Commentary  Catena Aurea"). A book the commentary does not cover shows an empty state, not an error.
 - **One passage at a time** (#537) - the tab shows one passage of the chapter, starting with the first, under a passage bar that stays put while the text scrolls: previous, the passage's reference and its place in the chapter ("Matthew 1:3-6, 3/14"), next, and Follow. On a narrow panel the count gives way before the reference is cut. The reference opens the chapter's outline: every passage with the start of its lemma and its number of excerpts, the one being read marked and those covering a selected verse tagged "selected", so any passage is two clicks away. The lemma (the Gospel text the passage comments on) is clamped to two lines and, when it is longer, opens on a click; the foot of the passage links its scanned pages and has buttons for the next passage and another selected one.
 - **Follow** (a labelled toggle, on by default) - selecting a verse that the passage being read does not cover takes the tab to the first passage that does, and a new chapter takes it to that chapter. Nothing else about the selection moves it: clearing it, highlighting, copying, or selecting another verse of the passage being read keeps the passage and the scroll position. Turning Follow on keeps the passage being read, and its scroll position, when it covers a selected verse (as where two passages hold John 1:14). A passage that runs over a chapter end is in both chapters, so a move between them, by Follow or "Go there", keeps it and its scroll position when it covers a selected verse, or when nothing is selected and it is the new chapter's first. Double-clicking a word to look it up never moves the tab, whether or not its verse was selected: the second click puts the selection back, and the tab goes back with it. There is no time window, so a quick Clear or highlight after a move keeps the passage. With Follow off the tab stays where it is, even across chapters, and one line under the bar says what is selected or where the reader is, with "Go there". The place (passage, Follow, scroll position) survives hiding the rail and switching tabs.
-- **One commentary ships, the Catena Aurea** (#85) - Thomas Aquinas's chain of comment from the Fathers on the four Gospels, in the English translation published at Oxford from 1841 to 1845: 822 entries holding 12,724 excerpts, on all 89 Gospel chapters. It installs with the shared datasets on first boot and reads offline after that; until its install is complete the tab shows a skeleton or a retry, never partial rows. The header gives the title, compiler, edition, license and a link to the source, all from the resource descriptor. The header, and a selector when a build carries more than one commentary, sit at the top of the outline under "About this text"; the choice holds from chapter to chapter.
+- **One commentary ships, the Catena Aurea** (#85) - Thomas Aquinas's chain of comment from the Fathers on the four Gospels, in the English translation published at Oxford from 1841 to 1845: 821 entries holding 12,724 excerpts, on all 89 Gospel chapters. It installs with the shared datasets on first boot and reads offline after that; until its install is complete the tab shows a skeleton or a retry, never partial rows. The header gives the title, compiler, edition, license and a link to the source, all from the resource descriptor. The header, and a selector when a build carries more than one commentary, sit at the top of the outline under "About this text"; the choice holds from chapter to chapter.
 - **Entries** - one per passage the edition comments on, named by its verse range on the passage bar, with a link at its foot to the scanned page it starts on. The Gospel text stands as a quotation; each excerpt opens with the Father's name in bold and, where the margin has one, its citation in italics. The content is Codex Commentary Markdown, a small subset (paragraphs, quotations, headings, bold, italics, links) drawn from parsed tokens and never interpreted as HTML.
 - **Provenance on every excerpt** - the text was read from scans by OCR, and one notice in the outline's "About this text" says so. Under each excerpt with a margin citation, a status line says whether the citation was checked against the page image (and whether a person or an AI reading did it, with the date when one is on record), is the OCR's unverified reading, or is unresolved. An excerpt with an open question shows the question and, where one is recorded, its issue number. An excerpt that may be missing words is marked as possibly incomplete. Every excerpt links to the scanned page it was read from at the Internet Archive.
 - **Citations are text, not links** - most are unverified OCR readings, so a jump would present a guess as a reference.
@@ -210,8 +210,8 @@ Auto-saved. A sticky section rail on the left (scroll-spied; a chip row on phone
 
 - Installable PWA (standalone display); everything except place-map tiles and the commentary's links out to scanned pages works offline once seeded/downloaded.
 - Service worker precaches the app shell only (seed data is fetched once into IndexedDB, never cached); navigations are network-first with an offline shell fallback; deploys take effect immediately.
-- Boot: the reader opens as soon as the manifest and the active translation are installed; the first-run screen lists every dataset with its size and a progress bar, and after that a quiet strip above the reader shows what is still arriving. Multi-tab upgrade notice; a failure before the reader is up shows a retry screen.
-- Datasets install one at a time and each is either complete or absent (an interrupted install restarts next boot). One failure shows a dismissible banner with Retry instead of blocking boot, and a feature that needs the missing dataset shows a skeleton, a retry or an empty state in its place until it lands.
+- Boot: once the manifest has answered or failed, the reader opens on a translation the device already holds without waiting for any download, and on a first run as soon as the active one is installed; the first-run screen lists every dataset with its size and a progress bar, and after that a quiet strip above the reader shows what is still arriving. Multi-tab upgrade notice; a failure before the reader is up shows a retry screen.
+- Datasets install one at a time and each is either complete or absent (an interrupted install restarts next boot). An installed translation stays readable while its update downloads behind the reader, and the open chapter takes up the new text in place once the update has arrived whole and been checked; an update that fails or is interrupted leaves the old text in use, the banner says so, and the next start tries again. One failure shows a dismissible banner with Retry instead of blocking boot, and a feature that needs the missing dataset shows a skeleton, a retry or an empty state in its place until it lands.
 - **What's New** - auto-opens once after an update (silent on true first run), sidebar badge until seen, last 5 entries, reopenable from the sidebar or Settings.
 
 ---
@@ -222,8 +222,8 @@ Auto-saved. A sticky section rail on the left (scroll-spied; a chip row on phone
 |---|---|---|---|---|
 | KJV (1769, with Apocrypha) | Public domain | yes | yes | |
 | WEB | Public domain text; CC BY 4.0 as shipped | yes (derived) | no | Strong's tagging derived from OSHB (CC BY 4.0); only translation with words-of-Jesus spans |
-| BSB | Public domain (2023) | yes | yes | |
-| ASV (1901) | Public domain | yes | yes | |
+| BSB | Public domain (2023) | withdrawn | no | The source's Strong's numbers are not shipped (issue #562): it uses none below 1000, so words such as God, earth and love are credited to the wrong originals |
+| ASV (1901) | Public domain | withdrawn | no | As for the BSB (issue #562) |
 | DBY (1890) | Public domain | yes | yes | |
 | YLT (1898) | Public domain | no | no | |
 | OEB | Public domain | no | no | NT + partial OT |
@@ -236,7 +236,7 @@ The table is generated from the pipeline manifest by `pnpm docs:check --update` 
 | Dataset | Records | Size |
 |---|---|---|
 | `book-matrix` | 2,101 | 0.1 MB |
-| `commentary:catena-aurea` | 822 | 6.9 MB |
+| `commentary:catena-aurea` | 821 | 6.9 MB |
 | `cross-references` | 298,737 | 32.5 MB |
 | `dictionary` | 3,962 | 2.1 MB |
 | `events` | 450 | 0.3 MB |
@@ -246,20 +246,18 @@ The table is generated from the pipeline manifest by `pnpm docs:check --update` 
 | `naves-topics` | 5,320 | 5.2 MB |
 | `persons` | 3,069 | 1.9 MB |
 | `places` | 1,274 | 1.1 MB |
-| `strongs-index:asv` | 10,736 | 3.7 MB |
-| `strongs-index:bsb` | 9,502 | 3.4 MB |
 | `strongs-index:dby` | 10,137 | 4.1 MB |
 | `strongs-index:kjv` | 14,076 | 4.3 MB |
 | `strongs-index:web` | 14,011 | 4.9 MB |
-| `translation:asv` | 31,086 | 22.3 MB |
-| `translation:bsb` | 31,086 | 20.9 MB |
+| `translation:asv` | 31,086 | 6.9 MB |
+| `translation:bsb` | 31,086 | 7.1 MB |
 | `translation:dby` | 31,099 | 21.7 MB |
 | `translation:kjv` | 36,807 | 18.1 MB |
 | `translation:oeb` | 11,703 | 2.4 MB |
 | `translation:web` | 36,680 | 10.9 MB |
 | `translation:ylt` | 31,102 | 6.9 MB |
 | `verse-degrees` | 30,290 | 1.0 MB |
-| **All datasets** | | **179.9 MB** |
+| **All datasets** | | **143.5 MB** |
 <!-- datasets:end -->
 
 ---

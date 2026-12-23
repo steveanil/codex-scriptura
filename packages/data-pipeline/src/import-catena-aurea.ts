@@ -24,8 +24,8 @@ import type { OcrPage } from './importers/djvu-xml.js';
 import { formsProblems, loadReaderForms, loadVerifiedTransforms, readerLog, type ReaderForms, type Transform, type TransformLog, type VerifiedTransform, supersededBy, type CorrectedLine } from './importers/transform-log.js';
 import { parseRapidOcrPages, rapidOcrProblem, vocabularyOf, settleVocabulary, type Lexicon, type RapidOcrDocument, type Vocabulary } from './importers/rapidocr-json.js';
 import { SOURCE_CHECKSUMS } from './core/source-checksums.js';
-import { parseCatenaPages, blockToEntry, allExcerpts, emptyReport, type Gospel, type CatenaParseReport, type ScanEnd } from './importers/catena-aurea.js';
-import { applyCorrections, loadCorrections, loadLineCorrections, type Correction, type LineCorrection } from './importers/catena-corrections.js';
+import { parseCatenaPages, blockToEntry, allExcerpts, emptyReport, type CatenaBlock, type Gospel, type CatenaParseReport, type ScanEnd } from './importers/catena-aurea.js';
+import { applyCorrections, applyJoins, applyNavigationRanges, loadCorrections, loadJoins, loadLineCorrections, loadNavigationRanges, type BlockJoin, type Correction, type LineCorrection, type NavigationRange } from './importers/catena-corrections.js';
 import { unicodeAnomalies, unicodeSummary } from './catena-unicode-report.js';
 import { excerptProvenance, questionRecordProblems, type ProvenanceRecords, type QuestionRecord } from './catena-provenance.js';
 
@@ -147,6 +147,28 @@ export function correctionScopeProblems(corrections: Correction[], lineCorrectio
 }
 
 /**
+ * Recorded fields of each navigation range that are missing or of the wrong
+ * type, one line per record, as gate exceptions are checked; and a block in
+ * a chapter its part does not own, which would be widened and then dropped
+ * with the part's foreign blocks without a word.
+ */
+export function navigationRangeProblems(ranges: NavigationRange[], scans = CATENA_SCANS): string[] {
+    const problems: string[] = [];
+    ranges.forEach((n, at) => {
+        const wrong: string[] = [];
+        const scan = scans.find((s) => s.item === n.item);
+        if (!scan) wrong.push(`item ${JSON.stringify(n.item)} is not a scan part`);
+        else if (n.block?.chapter < scan.chapters[0] || n.block?.chapter > scan.chapters[1]) wrong.push(`chapter ${n.block.chapter} is not one ${n.item} owns (${scan.gospel} ${scan.chapters[0]}-${scan.chapters[1]})`);
+        if (!Number.isInteger(n.leaf) || n.leaf < 0) wrong.push(`leaf ${JSON.stringify(n.leaf)} is not a leaf number`);
+        if (typeof n.reviewer !== 'string' || !n.reviewer.trim()) wrong.push('no reviewer');
+        if (typeof n.reviewed !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(n.reviewed)) wrong.push('reviewed is not a YYYY-MM-DD date');
+        if (typeof n.note !== 'string' || !n.note.trim()) wrong.push('no note');
+        if (wrong.length) problems.push(`navigation range ${at + 1} (${String(n.item)} ${n.block?.chapter}:${n.block?.verseStart}): ${wrong.join('; ')}`);
+    });
+    return problems;
+}
+
+/**
  * Ids are unique across the assembled corpus. The only repeat allowed is
  * the edition's own: consecutive blocks of the same scan on the same
  * verse range (John 1:14 is two blocks), which get -2, -3 suffixes in
@@ -169,6 +191,13 @@ export function assignUniqueIds(entries: Array<RawCommentaryEntry & { item: stri
     }
 }
 
+/** Whether a block belongs to a sample of chapters: a passage over a chapter end does when any chapter it touches is wanted. */
+export function inSample(block: Pick<CatenaBlock, 'chapter' | 'endChapter'>, gospel: Gospel, wanted: Set<string> | undefined): boolean {
+    if (!wanted) return true;
+    for (let c = block.chapter; c <= (block.endChapter ?? block.chapter); c++) if (wanted.has(`${gospel}.${c}`)) return true;
+    return false;
+}
+
 const textsDir = path.join(dataDir, 'texts', 'catena');
 
 export function verseCountsFor(gospel: Gospel): Record<number, number> {
@@ -182,6 +211,10 @@ export type ImportOptions = {
     chapters?: Set<string>;
     corrections?: Correction[];
     lineCorrections?: LineCorrection[];
+    /** Passages the edition runs over a chapter end; the joins file by default. */
+    joins?: BlockJoin[];
+    /** Passages whose chain comments on verses their lemma does not print; the navigation file by default. */
+    navigationRanges?: NavigationRange[];
     /** Where the scans are read from (source/ and ocr/ beneath it); the default is data/texts/catena. */
     textsDir?: string;
     log?: (line: string) => void;
@@ -254,6 +287,11 @@ export function importCatena(opts: ImportOptions = {}): { entries: RawCommentary
     const lineCorrections = opts.lineCorrections ?? loadLineCorrections();
     const unplaced = correctionScopeProblems(corrections, lineCorrections);
     if (unplaced.length) throw new Error(`[catena] ${unplaced.length} corrections refused:\n  ${unplaced.join('\n  ')}`);
+    const joins = opts.joins ?? loadJoins();
+    for (const j of joins) if (!CATENA_SCANS.some((s) => s.item === j.item)) throw new Error(`[catena] a join for an item no scan has: ${j.item} leaf ${j.leaf}`);
+    const navigationRanges = opts.navigationRanges ?? loadNavigationRanges();
+    const badRanges = navigationRangeProblems(navigationRanges);
+    if (badRanges.length) throw new Error(`[catena] ${badRanges.length} navigation ranges refused:\n  ${badRanges.join('\n  ')}`);
     let vocab: Vocabulary | undefined;
     let english: Lexicon | undefined;
     for (const scan of CATENA_SCANS) {
@@ -269,11 +307,12 @@ export function importCatena(opts: ImportOptions = {}): { entries: RawCommentary
         const pages = readScanPages(scan, opts.textsDir ?? textsDir, { vocab, log: record, forms, say: log });
         const counts = verseCountsFor(scan.gospel);
         const r = emptyReport();
-        const parsed = applyCorrections(parseCatenaPages(pages, scan.item, counts, r, { lineCorrections, onLineCorrected: (l) => corrected.set(scan.item, [...(corrected.get(scan.item) ?? []), l]), end: scan.end, firstChapter: scan.chapters[0], vocabulary: vocab, log: record, english, forms }), corrections, scan.item);
+        const parsed = applyNavigationRanges(applyJoins(applyCorrections(parseCatenaPages(pages, scan.item, counts, r, { lineCorrections, onLineCorrected: (l) => corrected.set(scan.item, [...(corrected.get(scan.item) ?? []), l]), end: scan.end, firstChapter: scan.chapters[0], vocabulary: vocab, log: record, english, forms }), corrections, scan.item), joins, scan.item, counts, r.chapterHeadsInLemma), navigationRanges, scan.item, counts);
+        for (const b of parsed) if (b.endChapter !== undefined && b.chapter >= scan.chapters[0] && b.chapter <= scan.chapters[1] && b.endChapter > scan.chapters[1]) problems.push(`${scan.item}: a joined passage runs on to chapter ${b.endChapter}, which this part does not own`);
         // A part's OCR may carry the neighbouring part's chapter at either end; only the chapters this part owns are its to emit
         const blocks = parsed
             .filter((b) => b.chapter >= scan.chapters[0] && b.chapter <= scan.chapters[1])
-            .filter((b) => !wanted || wanted.has(`${scan.gospel}.${b.chapter}`));
+            .filter((b) => inSample(b, scan.gospel, wanted));
         const foreign = parsed.filter((b) => b.chapter < scan.chapters[0] || b.chapter > scan.chapters[1]).map((b) => b.chapter);
         if (foreign.length) log(`[catena] ${scan.item}: ignoring ${foreign.length} block(s) of chapter(s) ${[...new Set(foreign)].join(', ')} owned by another part`);
         report[scan.item] = r;

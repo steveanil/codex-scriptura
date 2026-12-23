@@ -7,14 +7,14 @@
  * two activations and a neighbour in one, the bar naming the passage at
  * every scroll position, Following and not following, a boundary verse,
  * the place surviving the rail being hidden, another tab and the phone
- * sheet, a word lookup by double-click, the edges (no excerpts, no
- * passages, a long lemma and its toggle, excerpt counts), phones, large
+ * sheet, a word lookup by double-click, the edges (a passage over a
+ * chapter end, no passages, a long lemma and its toggle, excerpt counts), phones, large
  * text, the keyboard, every entry of three chapters shown once, in
  * order, with the text the parser reads from it, and Follow staying on a
  * passage being read that overlaps another (John 1:14, Matthew 2:9, #572).
  */
 import { fileURLToPath } from 'node:url';
-import { BASE, ensureServer, launch, makeChecker, openOutline, openReader, passageOnShow, showPassage } from './harness.mjs';
+import { BASE, ensureServer, launch, makeChecker, openOutline, openReader, passageOnShow } from './harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const server = await ensureServer();
@@ -327,10 +327,29 @@ check('raising the phone sheet and dropping it keeps the passage, Following and 
 await page.setViewportSize({ width: 1440, height: 900 });
 
 // ── Edges ──
-await goto('Matt', 15);
-await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
-await showPassage(page, 'catena-matt-15-39');
-check('Matthew 15:39 shows its lemma and says no commentary is recorded under it', await page.locator(`${PANEL} .no-excerpts`).innerText() === 'No commentary is recorded under this passage.' && /sent away the multitude/.test(await page.locator(`${PANEL} .lemma`).innerText()));
+// A passage over a chapter end (#541): the edition prints 15:39 and 16:1-4 as one lemma with one chain. A click on
+// 15:39 in Matthew 15 and on 16:1 in Matthew 16 opens the same passage, the last of the one chapter's outline and the
+// first of the other's. A passage with a lemma and no excerpts no longer occurs in the corpus (the gate refuses one);
+// CommentaryPanel.dom.test.ts keeps that state covered on a fixture.
+const CROSSING = 'catena-matt-15-39-16-4';
+const crossing = [];
+for (const [chapter, verse, place] of [[15, 39, 'last'], [16, 1, 'first']]) {
+    await goto('Matt', chapter);
+    await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
+    if (!await following()) await clickAt(`${PANEL} .follow-toggle`);
+    const at = await verseAt(verse);
+    await page.mouse.click(at.x, at.y);
+    const reached = await waitPassage(CROSSING);
+    const name = await barName();
+    const first = (await page.locator(`${PANEL} .entry .commentary > p`).first().innerText().catch(() => '')).replace(/\s+/g, ' ');
+    await clickAt(`${PANEL} .passage-ref`);
+    await page.waitForSelector(`${PANEL} .passage-outline`);
+    const rows = await page.evaluate(() => [...document.querySelectorAll('.commentary-panel .outline-row')].map((r) => r.dataset.entry));
+    const inPlace = place === 'last' ? rows.at(-1) === CROSSING : rows[0] === CROSSING;
+    crossing.push({ chapter, verse, reached, name, first: first.slice(0, 60), inPlace, rows: rows.length });
+}
+check('Matthew 15:39 and Matthew 16:1 both open "Matthew 15:39-16:4", Chrysostom\'s "As the Lord sent the multitudes away" first, the last passage of chapter 15 and the first of chapter 16',
+    crossing.length === 2 && crossing.every((c) => c.reached && c.name === 'Matthew 15:39-16:4' && /^Chrysostom\. As the Lord sent the multitudes away/.test(c.first) && c.inPlace), JSON.stringify(crossing));
 await goto('Gen', 1);
 await page.waitForFunction(() => /nothing on Genesis 1/.test(document.querySelector('.commentary-panel')?.textContent ?? ''), null, { timeout: 15000 }).catch(() => {});
 check('Genesis 1 shows the empty message in the outline', /This commentary has nothing on Genesis 1\./.test(await page.locator(`${PANEL} .passage-outline`).innerText().catch(() => '')));
@@ -465,8 +484,12 @@ await page.waitForTimeout(300);
 const reopened = await topBlock();
 check('opening the outline at once after a wheel, and closing it, comes back to the block scrolled to', restedTop > 0 && scrolledTo.block > 0 && reopened.block === scrolledTo.block && Math.abs(reopened.offset - scrolledTo.offset) <= 2, `rested at ${restedTop}, scrolled to ${JSON.stringify(scrolledTo)}, back at ${JSON.stringify(reopened)}`);
 
-// ── The notice for a verse no passage covers lasts until the reader's next change ──
-// Matthew 5:15 and 5:16 are the only verses of a covered chapter that no passage covers
+// ── Matthew 5:15 and 5:16 open the passage on 5:14 (#546) ──
+// The edition prints 5:14 alone as the lemma and comments on 5:15 and 5:16 under it, so a click on either verse opens
+// "Matthew 5:14-16", its lemma as printed, and no notice. The Catena no longer has a verse of a covered chapter that no
+// passage covers; the notice's rules (it goes with Clear, with a covered verse of the passage being read, with Follow
+// off, and names the newest uncovered verse) stay covered on a fixture in CommentaryPanel.dom.test.ts, "the notice for
+// a verse no passage covers lasts until the reader's next change".
 /** Wheel the reader until verse `n` is in view, then a point on its text that the browser agrees is the verse's. */
 async function verseAt(n) {
     for (let i = 0; i < 40; i++) {
@@ -495,25 +518,23 @@ const clickVerse = async (n) => { const p = await verseAt(n); await page.mouse.c
 const notice = async () => (await page.locator(`${PANEL} .reader-line`).innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
 await goto('Matt', 5);
 await page.waitForSelector(`${PANEL} .entry[data-entry="catena-matt-5-1-3"]`, { timeout: 20000 });
-const noticeSteps = [];
-await clickVerse(15);
-noticeSteps.push(['select 15', await notice(), 'Nothing in this commentary covers verse 15.']);
-await page.getByRole('button', { name: 'Clear', exact: true }).click();
-await page.waitForTimeout(200);
-noticeSteps.push(['then Clear', await notice(), '']);
-await clickVerse(15);
-await clickVerse(2);
-noticeSteps.push(['select 15 then 2', await notice(), '']);
-const stayed = await passageOnShow(page);
-await page.getByRole('button', { name: 'Clear', exact: true }).click();
-await clickVerse(15);
-await clickVerse(16);
-noticeSteps.push(['select 15 then 16', await notice(), 'Nothing in this commentary covers verse 16.']);
-await page.getByRole('button', { name: 'Clear', exact: true }).click();
-await page.waitForTimeout(200);
-noticeSteps.push(['then Clear', await notice(), '']);
-const wrongNotice = noticeSteps.filter(([, got, want]) => got !== want);
-check('Matthew 5: the notice for verse 15 or 16 goes with the reader\'s next change (Clear, a covered verse of the passage being read), and names the newest verse', wrongNotice.length === 0 && stayed === 'catena-matt-5-1-3' && await page.locator('.selection-toolbar').count() === 0, wrongNotice.map(([step, got]) => `${step}: "${got}"`).join(' | ') || `passage ${stayed}`);
+if (!await following()) await clickAt(`${PANEL} .follow-toggle`);
+const clear = async () => { await page.getByRole('button', { name: 'Clear', exact: true }).click(); await page.waitForTimeout(200); };
+const lemmaShown = async () => (await page.locator(`${PANEL} .lemma-text`).innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+const fifteen = [];
+for (const verses of [[15], [16], [15, 16]]) {
+    // From another passage each time, so the move to 5:14-16 is the click's
+    await clickVerse(2);
+    const away = await waitPassage('catena-matt-5-1-3');
+    await clear();
+    for (const v of verses) await clickVerse(v);
+    const reached = await waitPassage('catena-matt-5-14-16');
+    fifteen.push({ verses: verses.join('+'), away, reached, name: await barName(), lemma: await lemmaShown(), notice: await notice() });
+    await clear();
+}
+check('Matthew 5: selecting 5:15, 5:16 or both opens "Matthew 5:14-16" with the lemma as printed (verse 14) and no notice',
+    fifteen.length === 3 && fifteen.every((f) => f.away && f.reached && f.name === 'Matthew 5:14-16' && f.lemma === 'Ye are the light of the world. A city that is set on an hill cannot be hid.' && f.notice === '') && await page.locator('.selection-toolbar').count() === 0,
+    JSON.stringify(fifteen));
 
 // ── Phones ──
 const phoneNumbers = [];

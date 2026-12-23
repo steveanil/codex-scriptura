@@ -5,9 +5,10 @@
 // source of truth for "what is installed" and for per-translation
 // download/remove progress.
 
-import { getTranslations, getInstalledTranslationIds, getBookList, getResources } from '@codex-scriptura/db';
+import { getInstalledTranslationIds, getBookList, getResources, observeInstalledDatasets } from '@codex-scriptura/db';
 import type { ResourceDescriptor, Translation } from '@codex-scriptura/core';
 import { installTranslation, removeTranslation } from '../seed';
+import { readCatalog } from '../translation-capabilities';
 import { datasetStatus } from './datasetStatus.svelte';
 
 export type LibraryEntryState = {
@@ -26,9 +27,28 @@ function createTranslationLibrary() {
     let entryState = $state<Record<string, LibraryEntryState>>({});
     let loaded = $state(false);
 
+    // Translations also land, change and go without this store: the
+    // background update after boot, or another tab. Followed from the first
+    // refresh on, so the flags on offer are those of the verses on the device.
+    let following = false;
+    function follow(): void {
+        if (following) return;
+        following = true;
+        let known: string | null = null;
+        observeInstalledDatasets().subscribe({
+            next: (rows) => {
+                const now = rows.filter((r) => r.id.startsWith('translation:')).map((r) => `${r.id}@${r.version}:${r.contentHash}`).sort().join();
+                if (known !== null && known !== now) refresh().catch((err) => console.warn('[library] Could not re-read the catalog:', err));
+                known = now;
+            },
+            error: (err) => console.error('[library] live query failed:', err),
+        });
+    }
+
     async function refresh(): Promise<void> {
+        follow();
         const [translations, installed, descriptors] = await Promise.all([
-            getTranslations(),
+            readCatalog(),
             getInstalledTranslationIds(),
             getResources(),
         ]);
