@@ -1020,8 +1020,9 @@
                         >
                             <!-- The verse's control for the keyboard and for a screen reader. The
                                  text beside it has no role: one would hide its words or nest
-                                 the controls in it. A <sup> and not a <button>, which some
-                                 browsers will not drag. -->
+                                 the controls in it. A <sup> with the role, like the badges
+                                 below: Firefox drags a <button> by part of it only (Mozilla
+                                 bug 568313), and this is a drag handle. -->
                             <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
                             <sup
                                 class="verse-num"
