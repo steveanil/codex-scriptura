@@ -50,7 +50,7 @@ describe('an installed DBY whose stored record is from before its tagging was de
         await waitFor(() => expect(count()).toBe('1 verse'));
         expect(marks()).toEqual(['God']);
         expect(text('.result-card .hit-badge')).toEqual([]);
-        expect(text('.strongs-note')[0]).toMatch(/^DBY gives each English word one Strong's number per verse, .* some verses are missing/);
+        expect(text('.strongs-note')[0]).toMatch(/^DBY gives each English word one Strong's number per verse, .* for some numbers only part of the verses are found/);
     });
 
     it('a number that stands on small words alone still finds its verse, with nothing marked', async () => {

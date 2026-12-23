@@ -8,8 +8,10 @@
  * - `word-type`: each English word got one number per verse, shared by every occurrence of that word. The numbers a verse
  *   has are nearly all right, but many are missing, function words mostly carry a neighbour's, and nothing can be counted.
  * - `verse`: the numbers belong to the whole verse and to none of its words.
+ * - `unknown`: never declared. What the app says of a tagged translation that neither it nor the record describes;
+ *   nothing is counted, and marks are as careful as for `word-type`.
  */
-export type StrongsTagging = 'word' | 'word-type' | 'verse';
+export type StrongsTagging = 'word' | 'word-type' | 'verse' | 'unknown';
 
 /** A translation that declares nothing is taken as tagged per word; the registry has to declare every tagged one. */
 export function countsOccurrences(tagging: StrongsTagging | undefined): boolean {

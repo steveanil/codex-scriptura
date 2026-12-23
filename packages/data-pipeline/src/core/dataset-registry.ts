@@ -88,7 +88,8 @@ const TRANSLATIONS: DatasetDefinition[] = [
     translation('YLT'),
     // eBible's DBY gives each English word one number per verse, shared by all
     // its occurrences, so "the" and "and" carry a neighbour's number and no
-    // number can be counted (issue #576). Its verses and main words are right.
+    // number can be counted (issue #576). The numbers a verse has are nearly
+    // all right, but many are missing: G907 (baptize) stands in 8 verses of 65.
     // Before this says 'word': devices that still hold the old copy have to
     // stay limited (see the last comment on #562).
     translation('DBY', { strongs: true, aligned: true, strongsTagging: 'word-type' }),

@@ -146,7 +146,7 @@
             <a
                 class="dv-word-study-link"
                 href="/search?q={encodeURIComponent(lex.strongs)}&mode=concordance"
-                title="Every rendering of {lex.strongs} across your translations"
+                title="Look up {lex.strongs} in your translations"
             >Word Study {lex.strongs} &rarr;</a>
         </div>
     {/if}

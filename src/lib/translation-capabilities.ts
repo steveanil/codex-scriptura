@@ -13,7 +13,7 @@ import { getInstalledTranslations, getTranslations } from '@codex-scriptura/db';
 import type { StrongsTagging, Translation } from '@codex-scriptura/core';
 import { strongsTagging, strongsWithdrawn } from 'virtual:capability-policy';
 
-/** From the tagging that supports the most to the one that supports the least. */
+/** What can be declared, from the tagging that supports the most to the one that supports the least. */
 const TAGGINGS: readonly StrongsTagging[] = ['word', 'word-type', 'verse'];
 
 /**
@@ -23,7 +23,7 @@ const TAGGINGS: readonly StrongsTagging[] = ['word', 'word-type', 'verse'];
  */
 function taggingOf(translation: Translation, policy: Readonly<Record<string, StrongsTagging>>): StrongsTagging {
     const said = [policy[translation.id], translation.strongsTagging].map((t) => (t ? TAGGINGS.indexOf(t) : -1)).filter((i) => i >= 0);
-    if (said.length === 0) return translation.aligned ? 'word-type' : 'verse';
+    if (said.length === 0) return 'unknown';
     return TAGGINGS[Math.max(...said)];
 }
 

@@ -52,9 +52,9 @@ describe('the capability policy built into the app (issue #562)', () => {
         expect(limit(record('word-type'), { X: 'word' })).toBe('word-type');
         expect(limit(record('word'), { X: 'word-type' })).toBe('word-type');
         // A newer deploy's translation, seen by an older app
-        expect(limit(record(), {})).toBe('word-type');
-        expect(limit(record('per-morpheme'), {})).toBe('word-type');
-        expect(limit(record(undefined, false), {})).toBe('verse');
+        expect(limit(record(), {})).toBe('unknown');
+        expect(limit(record('per-morpheme'), {})).toBe('unknown');
+        expect(limit(record(undefined, false), {})).toBe('unknown');
         expect(limit(record('word'), {})).toBe('word');
     });
 

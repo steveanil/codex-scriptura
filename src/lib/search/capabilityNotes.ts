@@ -20,11 +20,11 @@ export function listIds(ids: string[], last = 'and'): string {
 const ids = (ts: Capabilities[]) => ts.map((t) => t.id);
 const some = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-const perWordType = (ts: Capabilities[]) => ids(ts.filter((t) => t.strongs && t.strongsTagging === 'word-type'));
+const taggedAs = (ts: Capabilities[], tagging: Capabilities['strongsTagging']) => ids(ts.filter((t) => t.strongs && t.strongsTagging === tagging));
 
 /** Whether the translation can group this English word or phrase by the originals behind it. */
 export function groupsByOriginal(t: Capabilities, query: string): boolean {
-    return !!t.aligned && !(t.strongsTagging === 'word-type' && onlyFunctionWords(query));
+    return !!t.aligned && (countsOccurrences(t.strongsTagging) || !onlyFunctionWords(query));
 }
 
 function strongsReasons(left: Capabilities[]): string[] {
@@ -39,11 +39,15 @@ function strongsReasons(left: Capabilities[]): string[] {
 function alignmentReasons(left: Capabilities[], query: string): string[] {
     const withdrawn = ids(left.filter((t) => t.strongsWithdrawn));
     const none = ids(left.filter((t) => !t.strongsWithdrawn && !t.aligned));
-    const limited = ids(left.filter((t) => t.aligned));
+    const aligned = left.filter((t) => t.aligned);
+    const limited = taggedAs(aligned, 'word-type');
+    const unknown = taggedAs(aligned, 'unknown');
+    const small = `${/\s/.test(query.trim()) ? 'small words' : 'a small word'} like "${query.trim()}"`;
     return [
         withdrawn.length > 0 ? `Word-level Strong's tags for ${listIds(withdrawn)} are withdrawn because they were found unreliable.` : '',
         none.length > 0 ? `${listIds(none)} ${none.length === 1 ? "isn't" : "aren't"} word-aligned.` : '',
-        limited.length > 0 ? `The Strong's numbers in ${listIds(limited)} can't show the original behind ${/\s/.test(query.trim()) ? 'small words' : 'a small word'} like "${query.trim()}".` : '',
+        limited.length > 0 ? `The Strong's numbers in ${listIds(limited)} can't show the original behind ${small}.` : '',
+        unknown.length > 0 ? `${notKnown(unknown)}, so ${small} is not grouped by original there.` : '',
     ].filter(Boolean);
 }
 
@@ -66,16 +70,26 @@ export function strongsSearchNote(selected: Capabilities[], searched: string[], 
     return reasons.join(' ');
 }
 
+const notKnown = (limited: string[]) => `This version of the app does not know how ${listIds(limited)} ${limited.length === 1 ? 'was' : 'were'} tagged`;
+
 /**
- * The limits of the translations that did answer a Strong's number. It
- * must not promise every verse: the tagging leaves some words out.
+ * Why verses are counted, not occurrences, in the translations that did
+ * answer a Strong's number. It must not promise every verse.
  */
 export function strongsLimitNote(searched: Capabilities[]): string | null {
-    const limited = perWordType(searched);
-    if (limited.length === 0) return null;
-    const [give, their] = limited.length === 1 ? ['gives', 'its'] : ['give', 'their'];
-    return `${listIds(limited)} ${give} each English word one Strong's number per verse, so ${their} matching verses are counted, not occurrences. ` +
-        'Small words like "the" are not marked, and some verses are missing, for example where a word is written with a hyphen.';
+    const typed = taggedAs(searched, 'word-type');
+    const byVerse = taggedAs(searched, 'verse');
+    const unknown = taggedAs(searched, 'unknown');
+    const its = (limited: string[]) => (limited.length === 1 ? 'its' : 'their');
+    const reasons = [
+        typed.length > 0
+            ? `${listIds(typed)} ${typed.length === 1 ? 'gives' : 'give'} each English word one Strong's number per verse, so ${its(typed)} matching verses are counted, not occurrences. ` +
+              `Many of ${its(typed)} words have no number, so for some numbers only part of the verses are found. Small words like "the" are not marked.`
+            : '',
+        byVerse.length > 0 ? `The numbers in ${listIds(byVerse)} belong to the whole verse, so ${its(byVerse)} matching verses are counted and no word is marked.` : '',
+        unknown.length > 0 ? `${notKnown(unknown)}, so ${its(unknown)} matching verses are counted, not occurrences.` : '',
+    ].filter(Boolean);
+    return reasons.join(' ') || null;
 }
 
 function countOf(results: ConcordanceSearchResult[], t?: Capabilities): string {
@@ -91,15 +105,38 @@ export function strongsCountLine(results: ConcordanceSearchResult[], searched: C
     return searched.map((t) => `${t.id}: ${countOf(results.filter((r) => r.verse.translationId === t.id), t)}`).join(' · ');
 }
 
-/** The count on a lemma group's header, per translation when one of them can only count verses: "KJV 2375× · DBY 1757 verses". */
-export function groupCountLabel(group: LemmaGroup, grouped: Capabilities[]): string {
-    if (grouped.every((t) => countsOccurrences(t.strongsTagging))) return `${group.hitCount}×`;
+/** What each translation adds to a lemma group: its occurrences, or its verses where it can only count those. */
+function groupCounts(group: LemmaGroup, grouped: Capabilities[]): { id: string; count: number; label: string }[] {
     return grouped.flatMap((t) => {
         const own = group.results.filter((r) => r.verse.translationId === t.id);
         if (own.length === 0) return [];
-        const count = countsOccurrences(t.strongsTagging) ? `${own.reduce((sum, r) => sum + (r.hitCount ?? 0), 0)}×` : some(own.length, 'verse');
-        return [grouped.length > 1 ? `${t.id} ${count}` : count];
-    }).join(' · ');
+        if (!countsOccurrences(t.strongsTagging)) return [{ id: t.id, count: own.length, label: some(own.length, 'verse') }];
+        const hits = own.reduce((sum, r) => sum + (r.hitCount ?? 0), 0);
+        return [{ id: t.id, count: hits, label: `${hits}×` }];
+    });
+}
+
+/** The count on a lemma group's header, per translation when one of them can only count verses: "KJV 2375× · DBY 1757 verses". */
+export function groupCountLabel(group: LemmaGroup, grouped: Capabilities[]): string {
+    if (grouped.every((t) => countsOccurrences(t.strongsTagging))) return `${group.hitCount}×`;
+    return groupCounts(group, grouped).map(({ id, label }) => (grouped.length > 1 ? `${id} ${label}` : label)).join(' · ');
+}
+
+/** Largest group first by the counts on show; occurrences without a number stay last. */
+export function sortGroups(groups: LemmaGroup[], grouped: Capabilities[]): LemmaGroup[] {
+    if (grouped.every((t) => countsOccurrences(t.strongsTagging))) return groups;
+    const size = new Map(groups.map((g) => [g, groupCounts(g, grouped).reduce((sum, c) => sum + c.count, 0)]));
+    return [...groups].sort((a, b) => Number(a.strongsId === null) - Number(b.strongsId === null) || size.get(b)! - size.get(a)!);
+}
+
+/** The heading and the explanation of the occurrences that belong to no group. */
+export function untaggedGroupText(grouped: Capabilities[]): { heading: string; text: string } {
+    const counted = grouped.filter((t) => countsOccurrences(t.strongsTagging));
+    const limited = ids(grouped.filter((t) => !counted.includes(t)));
+    const supplied = 'Occurrences the source leaves untagged - often words supplied by the translators';
+    if (limited.length === 0) return { heading: "No Strong's tag", text: `${supplied}.` };
+    if (counted.length === 0) return { heading: 'No reliable number', text: "Occurrences without a Strong's number that can be relied on." };
+    return { heading: 'No reliable number', text: `${supplied} - and, in ${listIds(limited)}, those without a number that can be relied on.` };
 }
 
 /**
@@ -109,9 +146,15 @@ export function groupCountLabel(group: LemmaGroup, grouped: Capabilities[]): str
  */
 export function wordStudyNote(selected: Capabilities[], grouped: string[], alignedInstalled: string[], query = ''): string | null {
     const left = selected.filter((t) => !groupsByOriginal(t, query));
-    const limited = perWordType(selected).filter((id) => grouped.includes(id));
-    const limits = limited.length > 0 ? [`${listIds(limited)} ${limited.length === 1 ? 'gives' : 'give'} a word one number per verse, so ${limited.length === 1 ? 'its' : 'their'} groups are counted in verses.`] : [];
-    if (left.length === 0) return limits[0] ?? null;
+    const answers = selected.filter((t) => grouped.includes(t.id));
+    const typed = taggedAs(answers, 'word-type');
+    const unknown = taggedAs(answers, 'unknown');
+    const inVerses = (limited: string[]) => `so ${limited.length === 1 ? 'its' : 'their'} groups are counted in verses.`;
+    const limits = [
+        typed.length > 0 ? `${listIds(typed)} ${typed.length === 1 ? 'gives' : 'give'} a word one number per verse, ${inVerses(typed)}` : '',
+        unknown.length > 0 ? `${notKnown(unknown)}, ${inVerses(unknown)}` : '',
+    ].filter(Boolean);
+    if (left.length === 0) return limits.join(' ') || null;
     const reasons = [...alignmentReasons(left, query), ...limits];
     if (grouped.length > 0) {
         reasons.push(`Groups and counts come from ${listIds(grouped)} only.`);

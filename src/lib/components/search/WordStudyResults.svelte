@@ -8,7 +8,7 @@
     import { highlightSurfaces } from '$lib/search/highlight';
     import { buildWordPattern } from '$lib/search/config';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
-    import { groupCountLabel, groupsByOriginal, strongsCountLine, strongsLimitNote, strongsSearchNote, wordStudyNote, type Capabilities } from '$lib/search/capabilityNotes';
+    import { groupCountLabel, groupsByOriginal, sortGroups, strongsCountLine, strongsLimitNote, strongsSearchNote, untaggedGroupText, wordStudyNote, type Capabilities } from '$lib/search/capabilityNotes';
     import { readCatalog } from '$lib/translation-capabilities';
     import SearchStatus from './SearchStatus.svelte';
     import VerseResultCard from './VerseResultCard.svelte';
@@ -190,11 +190,7 @@
                 );
                 if (gen !== generation) return;
                 const combined = mergeLemmaResults(perTranslation);
-                // In the order of the counts on show
-                if (!answering.some((t) => countsOccurrences(t.strongsTagging))) {
-                    combined.groups.sort((a, b) => (a.strongsId === null ? 1 : 0) - (b.strongsId === null ? 1 : 0) || b.results.length - a.results.length);
-                }
-                lemmaGroups = combined.groups;
+                lemmaGroups = sortGroups(combined.groups, answering);
                 groupedTotals = { hits: combined.totalHits, verses: combined.totalVerses, shared: combined.sharedHits };
                 if (combined.groups.length === 1) {
                     expandedGroups = new Set([groupKey(combined.groups[0])]);
@@ -367,23 +363,21 @@
                                     <span class="lex-translit">{group.entry.transliteration}</span>
                                 {/if}
                             {:else}
-                                <span class="untagged-label">No Strong's tag</span>
+                                <span class="untagged-label">{untaggedGroupText(answering).heading}</span>
                             {/if}
                             <span class="hit-badge group-hits">{groupCountLabel(group, answering)}</span>
                         </div>
                         {#if group.entry}
                             <p class="lex-gloss">{group.entry.gloss}</p>
                         {:else if group.strongsId === null}
-                            <p class="lex-gloss">{allCounted
-                                ? 'Occurrences the source leaves untagged - often words supplied by the translators.'
-                                : "Occurrences without a Strong's number that can be relied on."}</p>
+                            <p class="lex-gloss">{untaggedGroupText(answering).text}</p>
                         {/if}
                         <p class="group-surfaces">{formatSurfaces(group.surfaces)}{#if allCounted} · {group.results.length} verse{group.results.length === 1 ? '' : 's'}{/if}</p>
                     </button>
                     {#if expandedGroups.has(key)}
                         <div class="group-results">
                             {#if group.strongsId !== null}
-                                {@render occurrencesButton(group.strongsId, allCounted ? `Every ${group.strongsId} occurrence, all renderings` : `Verses with ${group.strongsId}, all renderings`)}
+                                {@render occurrencesButton(group.strongsId, allCounted ? `Every ${group.strongsId} occurrence, all renderings` : `Verses with ${group.strongsId}`)}
                             {/if}
                             {#each group.results.slice(0, visibleIn(key)) as result (result.verse.id)}
                                 <VerseResultCard verse={result.verse} html={resultHtml(result)} hitCount={countIn(result)} showTranslation={targets.length > 1} />

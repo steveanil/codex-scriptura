@@ -61,7 +61,7 @@ export async function strongsSearch(
         // true occurrence count (the verse-level lemma bag is deduplicated,
         // so `count` under-reports repeats within a verse).
         const counted = countsOccurrences(tagging);
-        const unmarked = tagging === 'word-type' && UNMARKED_NUMBERS.has(id);
+        const unmarked = !counted && UNMARKED_NUMBERS.has(id);
         const spans = unmarked ? [] : renderingSpans(verse, tagging).filter(s => s.strongs.includes(id));
         if (spans.length > 0 || !counted) {
             const surfaceMap = new Map<string, number>();
@@ -157,7 +157,7 @@ export function parseAlignment(align: string | undefined): AlignedSpan[] {
  */
 export function renderingSpans(verse: Pick<VerseRecord, 'text' | 'align'>, tagging?: StrongsTagging): AlignedSpan[] {
     const spans = parseAlignment(verse.align);
-    if (tagging !== 'word-type') return spans;
+    if (countsOccurrences(tagging)) return spans;
     return spans.filter(s => rendersNumber(verse.text.slice(s.start, s.end), s.strongs) && !s.strongs.every(sid => RIDER_RENDERINGS.has(sid)));
 }
 
