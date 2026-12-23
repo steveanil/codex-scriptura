@@ -515,6 +515,17 @@
     let pointerFocus = false;
 
     const controlKind = (el: Element) => (el.closest('.verse') ? el.classList[0] : 'row');
+    // Set on the one number, so that a long chapter does not work it out for
+    // every verse, when it is drawn and again on every arrow press.
+    $effect(() => {
+        void verses;
+        if (loading || focusInsideVerse) return;
+        const number = verseElement(stopVerse)?.querySelector<HTMLElement>('.verse-num');
+        if (!number) return;
+        number.tabIndex = 0;
+        return () => { number.tabIndex = -1; };
+    });
+
     const verseElement = (n: number | null | undefined) => scrollEl?.querySelector<HTMLElement>(`.verse[data-verse="${n}"]`) ?? null;
 
     function handleTextFocusIn(e: FocusEvent) {
@@ -1035,7 +1046,7 @@
                                 class="verse-num"
                                 class:has-note={verseHasNote(verse.verse)}
                                 role="button"
-                                tabindex={verse.verse === stopVerse && !focusInsideVerse ? 0 : -1}
+                                tabindex="-1"
                                 aria-pressed={pane.selectedVerses.includes(verse.verse)}
                                 aria-label={verseName(verse)}
                                 draggable="true"
