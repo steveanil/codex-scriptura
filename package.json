@@ -51,14 +51,14 @@
 		"@types/d3-force": "^3.0.10",
 		"@types/leaflet": "^1.9.23",
 		"fake-indexeddb": "^6.2.9",
-		"jsdom": "^31.1.0",
-		"playwright-core": "^1.66.0",
-		"svelte": "^5.60.2",
-		"svelte-check": "^4.7.9",
+		"jsdom": "^31.3.0",
+		"playwright-core": "^1.66.1",
+		"svelte": "^5.61.1",
+		"svelte-check": "^4.8.1",
 		"typescript": "^6.0.3",
 		"vite": "^7.3.8",
 		"vitest": "^5.1.2",
-		"wrangler": "4.173.1"
+		"wrangler": "4.176.0"
 	},
 	"dependencies": {
 		"@codex-scriptura/core": "workspace:*",
