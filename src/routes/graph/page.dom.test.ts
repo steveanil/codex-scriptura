@@ -2,8 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 
-// The ring's matrix read (issue #482): a read that rejects ends the
-// loading state and offers a retry that reads again.
+// The ring (issue #482): a matrix read that rejects ends the loading state and
+// offers a retry that reads again, and a selected book's strongest links stand
+// out from the rest.
 
 const graph = vi.hoisted(() => ({ getBookCrossReferenceMatrix: vi.fn() }));
 vi.mock('$lib/engines/graph', () => graph);
@@ -123,5 +124,48 @@ describe('graph page matrix read', () => {
         read.reject(new Error('late failure'));
         await new Promise((r) => setTimeout(r, 0));
         expect(errorSpy).not.toHaveBeenCalled();
+    });
+});
+
+describe('graph page selection', () => {
+    // Genesis has nine links, the seventh and eighth tied; Jude has none with it
+    const LINKED = new Map([
+        ['Gen', new Map([['Exod', 40], ['Ps', 100], ['Isa', 90], ['Matt', 80], ['Job', 70], ['Deut', 60], ['Obad', 2], ['Rom', 30], ['Heb', 30]])],
+        ['Jude', new Map([['Exod', 500]])],
+    ]);
+    const book = (container: HTMLElement, name: string) => container.querySelector(`circle[aria-label="Focus ${name}"]`)!;
+    const num = (el: Element, attr: string) => Number(el.getAttribute(attr));
+
+    async function selectGenesis() {
+        graph.getBookCrossReferenceMatrix.mockResolvedValue(LINKED);
+        const { container } = render(GraphPage);
+        await waitFor(() => expect(count(container)).toContain('10 links'));
+        await fireEvent.click(book(container, 'Genesis'));
+        return container;
+    }
+
+    it('draws the strongest links at full strength on top, and the rest faint', async () => {
+        const container = await selectGenesis();
+        const drawn = [...container.querySelectorAll('path.edge')];
+        // weakest first: Obadiah alone is not among the strongest, the tie at the cut is
+        expect(drawn.map((e) => num(e, 'opacity'))).toEqual([0.2, 1, 1, 1, 1, 1, 1, 1, 1]);
+        const widths = drawn.map((e) => num(e, 'stroke-width'));
+        expect(widths).toEqual([...widths].sort((a, b) => a - b));
+        expect(widths[1]).toBe(widths[2]);
+        expect(widths[0]).toBeLessThan(widths[1]);
+        expect(widths[8]).toBeGreaterThan(2 * widths[1]);
+    });
+
+    it('dims a book by how it is linked: strongly, weakly or not at all', async () => {
+        const container = await selectGenesis();
+        const opacity = (name: string) => num(book(container, name), 'opacity');
+        for (const name of ['Genesis', 'Psalms', 'Exodus', 'Romans', 'Hebrews']) expect(opacity(name), name).toBe(1);
+        expect(opacity('Obadiah')).toBeLessThan(0.5);
+        expect(opacity('Jude')).toBeLessThan(opacity('Obadiah'));
+
+        // The panel still names seven
+        expect(container.querySelectorAll('.link-row')).toHaveLength(7);
+        await fireEvent.keyDown(window, { key: 'Escape' });
+        for (const name of ['Obadiah', 'Jude']) expect(opacity(name), name).toBe(1);
     });
 });

@@ -22,6 +22,9 @@
         adjacencyFromMatrix,
         bookTotals,
         rankByCrossReferences,
+        rankLinks,
+        strongestLinkFloor,
+        STRONGEST_LINKS,
         type Adjacency,
         type BookTotals,
         type RingEdge,
@@ -52,23 +55,36 @@
         [...edges].sort((a, b) => b.weight - a.weight).slice(0, SHOW_ALL_EDGE_CAP),
     );
 
+    // Nearly every book is linked to nearly every other, so drawing a
+    // selection's links does not show which matter. The strongest, the ones the
+    // panel lists, keep full strength; the rest stay on the ring but faint.
+    const ownLinks = $derived(selectedBook ? rankLinks(adjacency, selectedBook) : []);
+    const strongFloor = $derived(strongestLinkFloor(ownLinks));
+
     // Only edges that are actually visible get mounted - hidden edges used to
     // sit in the DOM at opacity 0 and re-transition en masse on every toggle.
-    type DrawnEdge = { edge: RingEdge; opacity: number; active: boolean };
+    type DrawnEdge = { edge: RingEdge; opacity: number; width: number };
     const drawnEdges = $derived.by((): DrawnEdge[] => {
         if (selectedBook !== null) {
             const sel = selectedBook;
-            const own = edges.filter((e) => e.a === sel || e.b === sel);
-            // Weak links are drawn too, so strength has to show: a 1-ref link stays faint
-            const max = Math.max(1, ...own.map((e) => e.weight));
-            return own.map((edge) => ({ edge, opacity: 0.16 + 0.64 * Math.sqrt(edge.weight / max), active: true }));
+            const max = ownLinks[0]?.[1] ?? 1;
+            return edges
+                .filter((e) => e.a === sel || e.b === sel)
+                // Later paths are painted on top, so the strongest go last
+                .sort((a, b) => a.weight - b.weight)
+                .map((edge) => ({
+                    edge,
+                    // Not under 1: the edge colours are barely 3:1 on the light background as they are
+                    opacity: edge.weight >= strongFloor ? 1 : 0.2,
+                    width: 1.2 + 3.8 * (edge.weight / max),
+                }));
         }
         if (showAllLinks) {
             const max = strongestEdges[0]?.weight ?? 1;
             return strongestEdges.map((edge) => ({
                 edge,
                 opacity: 0.05 + 0.13 * Math.sqrt(edge.weight / max),
-                active: false,
+                width: 0.7,
             }));
         }
         return [];
@@ -273,6 +289,9 @@
     // ─── Presentation ─────────────────────────────────────
     const isConnected = (id: string) =>
         selectedBook !== null && (id === selectedBook || (adjacency.get(selectedBook)?.has(id) ?? false));
+    /** Linked to the selected book, but not by one of its strongest links. */
+    const isWeaklyLinked = (id: string) =>
+        selectedBook !== null && (adjacency.get(selectedBook)?.get(id) ?? Infinity) < strongFloor;
 
     type PanelBook = {
         name: string;
@@ -288,13 +307,10 @@
         if (!selectedBook) return null;
         const node = layout.nodeById.get(selectedBook);
         if (!node) return null;
-        const links = [...(adjacency.get(selectedBook) ?? new Map<string, number>())]
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, 7)
-            .map(([id, weight]) => {
-                const n = layout.nodeById.get(id);
-                return { id, name: n?.name ?? id, weight, fill: n?.fill ?? OT_NODE_COLOR };
-            });
+        const links = ownLinks.slice(0, STRONGEST_LINKS).map(([id, weight]) => {
+            const n = layout.nodeById.get(id);
+            return { id, name: n?.name ?? id, weight, fill: n?.fill ?? OT_NODE_COLOR };
+        });
         return {
             name: node.name,
             section: node.section,
@@ -415,14 +431,14 @@
                     <path class="ring-band" d={ringBand} fill="transparent" fill-rule="evenodd" onclick={pickFromBand} role="presentation" />
                 {/if}
 
-                <!-- edges (none by default; strongest faint on "show all"; strong when touching the selection) -->
-                {#each drawnEdges as { edge, opacity, active } (edge.a + '|' + edge.b)}
+                <!-- edges (none by default; strongest faint on "show all"; a selection's own, its strongest standing out) -->
+                {#each drawnEdges as { edge, opacity, width } (edge.a + '|' + edge.b)}
                     <path
                         class="edge"
                         d={edge.d}
                         fill="none"
                         stroke={edge.crossTestament ? EDGE_CROSS_TESTAMENT : EDGE_SAME_TESTAMENT}
-                        stroke-width={active ? 1.7 : 0.7}
+                        stroke-width={width}
                         {opacity}
                     />
                 {/each}
@@ -437,7 +453,7 @@
                         cy={n.y}
                         r={n.r}
                         fill={n.fill}
-                        opacity={dim ? 0.14 : 1}
+                        opacity={dim ? 0.14 : isWeaklyLinked(n.id) ? 0.4 : 1}
                         stroke={n.id === selectedBook ? 'var(--color-text-primary)' : connected && selectedBook ? 'color-mix(in srgb, var(--color-text-primary) 55%, transparent)' : 'transparent'}
                         stroke-width={n.id === selectedBook ? 3 : connected && selectedBook ? 1.5 : 0}
                         role="button"
