@@ -62,15 +62,19 @@ export async function ensureServer() {
     throw new Error(`dev server did not come up on :${PORT}`);
 }
 
-/** `options` adds context options, such as `{ hasTouch: true, isMobile: true }` for a touch phone. */
-export async function launch(options = {}) {
-    return chromium.launchPersistentContext(PROFILE_DIR, {
+/** `options` adds context options, such as `{ hasTouch: true, isMobile: true }` for a touch phone. `profile` names another profile directory than the suites' own. */
+export async function launch(options = {}, profile = PROFILE_DIR) {
+    const ctx = await chromium.launchPersistentContext(profile, {
         executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
         headless: true,
         serviceWorkers: 'block',
         viewport: { width: 1440, height: 900 },
         ...options,
     });
+    // How long a page takes to load says how busy the machine is, and no suite checks it. At Playwright's
+    // 30 s a new Chrome on a loaded machine gave up on a text file.
+    ctx.setDefaultNavigationTimeout(180000);
+    return ctx;
 }
 
 /** Contexts whose library has been made what the fixture asks for. */

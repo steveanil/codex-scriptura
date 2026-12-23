@@ -14,7 +14,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { chromium } from 'playwright-core';
 import { atRest, BASE, eachPassage, ensureServer, launch, letTimersRun, makeChecker, openOutline, openReader, passageOnShow, showPassage, STUDY, textNow, wheelOver } from './harness.mjs';
 
 const shots = process.argv[2];
@@ -526,7 +525,7 @@ const entries = [
     { id: 'fx-matt-16-5-12', startRef: 'Matt.16.5', endRef: 'Matt.16.12', content: `> Beware of the leaven.\n\n${paragraphs('On the leaven')}` },
 ];
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-two-commentaries-'));
-ctx = await chromium.launchPersistentContext(profile, { executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome', headless: true, serviceWorkers: 'block', viewport: { width: 1440, height: 900 } });
+ctx = await launch({}, profile);
 await ctx.route('**/data/manifest.json', async (route) => {
     const manifest = await (await route.fetch()).json();
     const catena = manifest.resources.find((r) => r.id === 'catena-aurea');
