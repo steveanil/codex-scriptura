@@ -71,6 +71,7 @@ export type {
     StrongsPostingRecord,
 } from './types.js';
 
+export { THEMES, COLUMN_WIDTHS, DENSITIES, STARTUP_MODES } from './types.js';
 export { BOOKS, OT_BOOKS, NT_BOOKS, AP_BOOKS, findBook, bookDisplayName, bookShortName } from './books.js';
 export type { RawVerse } from './verse-wire.js';
 export { LEGACY_DATASET_VERSION, DATASET_MANIFEST_FORMAT, RESOURCE_TYPES, REUSE_BASES, translationDatasetId, strongsIndexDatasetId } from './datasets.js';

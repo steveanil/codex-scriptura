@@ -522,6 +522,13 @@ export type StartupOptions = {
     chapter: number;
 };
 
+// Every allowed value, keyed by its union so a new member fails to compile
+// until it is listed here. Preference reads and backup import both check against these.
+export const THEMES: Record<Theme, true> = { light: true, dark: true, system: true };
+export const COLUMN_WIDTHS: Record<ReaderOptions['columnWidth'], true> = { narrow: true, medium: true, wide: true };
+export const DENSITIES: Record<ReaderOptions['density'], true> = { compact: true, normal: true, relaxed: true };
+export const STARTUP_MODES: Record<StartupOptions['mode'], true> = { last: true, fixed: true };
+
 export type UserPreferences = {
     id: string;
     activeTranslation: string;
