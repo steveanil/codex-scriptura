@@ -42,7 +42,7 @@ export function questionRecordProblems(questions: QuestionRecord[], items?: stri
     return recordProblems(questions, 'question', QUESTION_FIELDS, (q) => `${q.entry}, leaf ${q.leaf}`, (q) => [
         ...notAWord('status', q.status, QUESTION_STATUSES),
         ...(q.concerns === undefined ? [] : notAWord('concerns', q.concerns, QUESTION_CONCERNS)),
-        ...((q.concerns === undefined && q.excerpt === undefined) || q.excerpt?.trim() ? [] : ['quotes no excerpt, so the reader would mark none']),
+        ...((q.concerns === undefined && q.excerpt === undefined) || (typeof q.excerpt === 'string' && q.excerpt.trim()) ? [] : ['quotes no excerpt, so the reader would mark none']),
         ...unsaid({ question: q.question, entry: q.entry }),
         ...pageProblems(q, items),
         ...(q.issue === undefined || (Number.isInteger(q.issue) && q.issue > 0) ? [] : [`issue ${JSON.stringify(q.issue)} is not an issue number`]),

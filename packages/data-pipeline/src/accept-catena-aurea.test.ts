@@ -171,8 +171,9 @@ describe('recorded fields of reviewed discrepancies', () => {
         const os = await import('node:os');
         const path = await import('node:path');
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catena-discrepancies-'));
+        let files = 0;
         const load = (record: object) => {
-            const file = path.join(dir, 'd.json');
+            const file = path.join(dir, `d-${++files}.json`);
             fs.writeFileSync(file, JSON.stringify([good, record]));
             return () => loadDiscrepancies(file);
         };

@@ -32,11 +32,12 @@ const FILES: [file: string, load: (file: string) => unknown[], name: string, fie
     [EXCEPTIONS_FILE, loadGateExceptions, 'gate exception', 'reason'],
 ];
 
-let dir = '';
+let dir = '', files = 0;
 beforeAll(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catena-records-')); });
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+// A new file each time: rewriting one that was just written waits for the disk, seconds of it on a busy machine
 const written = (records: unknown): string => {
-    const file = path.join(dir, 'records.json');
+    const file = path.join(dir, `records-${++files}.json`);
     fs.writeFileSync(file, JSON.stringify(records));
     return file;
 };
@@ -83,7 +84,7 @@ describe('a question', () => {
     const question = (change: object) => loading(QUESTIONS_FILE, loadQuestions, change, quoted);
 
     it('that says what of an excerpt is in doubt quotes the excerpt, or the reader would see no question', () => {
-        for (const excerpt of [undefined, '', ' ']) expect(question({ excerpt })).toThrow('quotes no excerpt, so the reader would mark none');
+        for (const excerpt of [undefined, '', ' ', 5]) expect(question({ excerpt })).toThrow('quotes no excerpt, so the reader would mark none');
         // One about a page and no excerpt says neither
         expect(question({ excerpt: undefined, concerns: undefined })).not.toThrow();
         expect(question({ excerpt: '', concerns: undefined })).toThrow('quotes no excerpt');
