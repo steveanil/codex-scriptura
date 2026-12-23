@@ -426,12 +426,15 @@ await listen();
     await page.waitForFunction(() => document.activeElement?.classList.contains('passage-ref'), null, { timeout: 15000 }).catch(() => {});
     let a = await at();
     check('Open commentary takes the focus to it', a.place === 'rail' && a.kind === 'passage-ref', say(a));
+    const passed = [];
     let href = null;
     for (let i = 0; i < 40 && !href; i++) {
         await press('Tab');
-        href = await page.evaluate(() => (document.activeElement.closest('.study-rail') && document.activeElement.matches('a[href*="archive.org"]') ? document.activeElement.href : null));
+        const link = await page.evaluate(() => (document.activeElement.matches('.study-rail .page-link') ? document.activeElement.href : null));
+        passed.push((await at()).name?.slice(0, 20));
+        href = link;
     }
-    check('Tab reaches the page an excerpt was read from', !!href, String(href));
+    check('Tab reaches the scanned page an excerpt was read from', /archive\.org/.test(href ?? ''), href ?? passed.join(' > '));
     await seek('Shift+Tab', (a) => a.kind === 'rail-btn');
     a = await at();
     check('Shift+Tab goes back up to the rail\'s Close', a.name.startsWith('Close'), say(a));
@@ -479,6 +482,9 @@ await listen();
             const a = await at();
             check(`${name}, ${size}: every verse passed is on screen and clear of the toolbar`, seen && onVerse(a, 31) && (await selected()).length === 31, detail || say(a));
             await press('Escape');
+            await settle(100);
+            const end = await page.evaluate(() => { const c = document.querySelector('.reader-content'), f = c.querySelector('.verse-flow'); return { ok: !f.style.paddingBottom, bottom: Math.round(document.activeElement.closest('.verse').getBoundingClientRect().bottom - c.getBoundingClientRect().bottom) }; });
+            check(`${name}, ${size}: the room added under the last verse goes with the toolbar`, end.ok && end.bottom <= 1, `verse ends ${end.bottom}px from the foot`);
         }
     }
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -642,7 +648,10 @@ await ensureTranslationInstalled(page, 'WEB');
     };
     for (const i of [0, 1]) {
         await openTab(i, 'entities', () => rail(i).locator('.rail-empty-item', { hasText: "Who's here" }).click());
-        await openTab(i, 'entity', () => rail(i).locator('.entity-row').first().click());
+        await openTab(i, 'entity', async () => {
+            await rail(i).locator('.section-header').first().click();
+            await rail(i).locator('.entity-row').first().click();
+        });
         await openTab(i, 'commentary', commentary(i));
         await openTab(i, 'lookup', async () => {
             const p = await pane(i).locator('.verse[data-verse="2"]').evaluate((el) => {

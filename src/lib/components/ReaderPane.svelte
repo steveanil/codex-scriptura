@@ -579,8 +579,12 @@
         if (control && document.activeElement === control) scrollToControl(control);
     }
 
+    /** Added under the chapter's last verse, which the toolbar would otherwise lie over with no way to scroll it clear. */
+    let endRoom = $state(0);
+    $effect(() => { if (pane.selectedVerses.length === 0) endRoom = 0; });
+
     /** Bring a control into view, the whole verse for a number: clear of the toolbar, and no further than needed. */
-    function scrollToControl(control: HTMLElement) {
+    async function scrollToControl(control: HTMLElement) {
         if (!scrollEl) return;
         const box = scrollEl.getBoundingClientRect();
         const dock = scrollEl.parentElement?.querySelector('.selection-dock')?.getBoundingClientRect();
@@ -588,8 +592,13 @@
         const room = 8;
         const top = box.top + room;
         const bottom = (dock ? Math.min(dock.top, box.bottom) : box.bottom) - room;
-        if (at.top < top || at.height > bottom - top) scrollEl.scrollTop += at.top - top;
-        else if (at.bottom > bottom) scrollEl.scrollTop += at.bottom - bottom;
+        const by = at.top < top || at.height > bottom - top ? at.top - top : Math.max(0, at.bottom - bottom);
+        const left = scrollEl.scrollHeight - scrollEl.clientHeight - scrollEl.scrollTop;
+        if (dock && by > left) {
+            endRoom += Math.ceil(by - left);
+            await tick();
+        }
+        scrollEl.scrollTop += by;
     }
 
     function inView(verse: Element): boolean {
@@ -945,6 +954,7 @@
                 <h1 class="chapter-heading">{bookName} {chapter}</h1>
                 <!-- svelte-ignore a11y_no_static_element_interactions -->
                 <div class="verse-flow" class:verse-per-line={!paragraphMode} class:hide-verse-numbers={!showVerseNumbers} class:dv-off={!showDivergence}
+                    style:padding-bottom={endRoom ? `${endRoom}px` : undefined}
                     onkeydown={handleTextKeys} onfocusin={handleTextFocusIn} onfocusout={handleTextFocusOut}>
                     {#each verses as verse}
                         {@const verseRefs = chapterXrefs.get(verse.osisId)}
