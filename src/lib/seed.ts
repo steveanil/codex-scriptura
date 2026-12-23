@@ -382,8 +382,10 @@ async function resolveWantedTranslations(catalog: TranslationCatalogEntry[]): Pr
     const known = new Set(catalog.map((m) => m.id));
     const stored = await getKv<string[]>(WANTED_KV);
     if (Array.isArray(stored)) {
-        // Drop ids that no longer exist in the catalog; never drop to zero.
+        // Drop ids that no longer exist in the catalog; never drop to zero. The fallback is stored, because a
+        // translation that is not in the stored set gets no updates.
         const valid = stored.filter((id) => known.has(id));
+        if (valid.length === 0) await setKv(WANTED_KV, DEFAULT_WANTED);
         return valid.length > 0 ? valid : [...DEFAULT_WANTED];
     }
 

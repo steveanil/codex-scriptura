@@ -291,6 +291,21 @@ describe('an update while another tab changes the same translation', () => {
     });
 });
 
+describe.each<[string, string[]]>([['is empty', []], ['names nothing in the catalog', ['GONE']]])('a stored list of wanted translations that %s', (_what, stored) => {
+    it('falls back to the KJV for good, so its updates arrive', async () => {
+        await db.kv.put({ id: 'wantedTranslations', value: stored });
+        const untagged = (release: Copy['release'], parts: RawVerse[][]) => deployOf('KJV', { release, flags: {}, parts });
+        await start(untagged('old', [NEW_VERSES.slice(0, 3)]));
+        await seedEnhancements();
+        expect((await held('KJV')).verses).toHaveLength(3);
+        expect((await db.kv.get('wantedTranslations'))?.value).toEqual(['KJV']);
+
+        await start(untagged('new', [NEW_VERSES]));
+        await seedEnhancements();
+        expect((await held('KJV')).verses).toHaveLength(4);
+    });
+});
+
 describe('the flags on offer are those of the verses on the device', () => {
     const untagged: Copy = { release: 'old', flags: {}, parts: [OLD_VERSES.map(({ lemmas: _l, align: _a, ...v }) => v)] };
     const nowTagged: Copy = { release: 'new', flags: { strongs: true, aligned: true }, parts: [OLD_VERSES], postings: OLD_POSTINGS };
