@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FUNCTION_WORDS, countsOccurrences, onlyFunctionWords } from './strongs-tagging';
+import { FUNCTION_WORDS, FUNCTION_WORD_RENDERINGS, UNMARKED_NUMBERS, countsOccurrences, onlyFunctionWords, rendersNumber } from './strongs-tagging';
 
 describe("what a Strong's tagging supports (issue #576)", () => {
     it('only a tagging per word can count occurrences', () => {
@@ -9,6 +9,19 @@ describe("what a Strong's tagging supports (issue #576)", () => {
     it('knows text made of function words alone, in any case, spacing or apostrophe', () => {
         for (const text of ['the', 'And', ' of ', 'of the', 'Thou shalt', 'in, to']) expect(onlyFunctionWords(text), text).toBe(true);
         for (const text of ['the earth', 'God', 'mother-in-law', 'it’s', '', '  ', '...']) expect(onlyFunctionWords(text), text).toBe(false);
+    });
+
+    it('judges a small word together with its number', () => {
+        // "thy will be done", against "I will go"
+        expect([rendersNumber('will', ['G2307']), rendersNumber('Will', ['G2307']), rendersNumber('will', ['H3068'])]).toEqual([true, true, false]);
+        expect([rendersNumber('his own', ['G2398']), rendersNumber('own', ['G2398']), rendersNumber('the', ['G2307'])]).toEqual([false, true, false]);
+        expect([rendersNumber('God', ['H430']), rendersNumber('the earth', ['H853', 'H776'])]).toEqual([true, true]);
+    });
+
+    it('has a number either with its small words or unmarked, and lists only small words', () => {
+        expect([...FUNCTION_WORD_RENDERINGS.keys()].filter((id) => UNMARKED_NUMBERS.has(id))).toEqual([]);
+        expect([...FUNCTION_WORD_RENDERINGS.values()].flatMap((words) => [...words]).filter((w) => !FUNCTION_WORDS.has(w))).toEqual([]);
+        expect([...FUNCTION_WORD_RENDERINGS.keys(), ...UNMARKED_NUMBERS].filter((id) => !/^[HG][1-9]\d*$/.test(id))).toEqual([]);
     });
 
     it('holds lower-case single words, and none that carries its own original', () => {

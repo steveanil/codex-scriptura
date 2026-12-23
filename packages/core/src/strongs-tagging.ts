@@ -5,8 +5,8 @@
 
 /**
  * - `word`: each tagged stretch of English carries the numbers of the original it renders, so occurrences can be counted.
- * - `word-type`: each English word got one number per verse, shared by every occurrence of that word. The verse has the
- *   right numbers and its main words sit on their own, but function words carry a neighbour's and nothing can be counted.
+ * - `word-type`: each English word got one number per verse, shared by every occurrence of that word. The numbers a verse
+ *   has are nearly all right, but many are missing, function words mostly carry a neighbour's, and nothing can be counted.
  * - `verse`: the numbers belong to the whole verse and to none of its words.
  */
 export type StrongsTagging = 'word' | 'word-type' | 'verse';
@@ -17,7 +17,7 @@ export function countsOccurrences(tagging: StrongsTagging | undefined): boolean 
 }
 
 /**
- * English words whose number says nothing about them in a `word-type` tagging. Hebrew and Greek mostly express them
+ * English words whose number mostly says nothing about them in a `word-type` tagging. Hebrew and Greek mostly express them
  * inside another word (a prefix, a suffix, a verb form), so the tagger had no number of their own to give and used
  * whichever the verse offered.
  *
@@ -42,10 +42,51 @@ export const FUNCTION_WORDS: ReadonlySet<string> = new Set([
     'there more indeed o',
 ].flatMap((line) => line.split(' ')));
 
-const WORD = /[\p{L}\p{N}]+(?:['’ʼ][\p{L}\p{N}]+)*/gu;
+/**
+ * The numbers a function word does render, so that the word stays marked for them: "will" in "thy will be done"
+ * (G2307), "own" (G2398), "must" (G1163). Closed and measured on the DBY on 2026-12-23. A number is here when it is no
+ * function word itself, the KJV puts it on this word alone in at least two thirds of the same verses, and over its words
+ * here at most a tenth of the marks exceed its occurrences in the original (G2192 has the most, 9.9%). Of the words
+ * with 8 or more marks for a number, all others failed one of these. G5108 "such" passes and is let in as an adjective.
+ */
+export const FUNCTION_WORD_RENDERINGS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+    ['H14', ['would']],
+    ['H1369', ['might']],
+    ['H1819', ['like']],
+    ['H6213', ['do', 'does', 'did']],
+    ['G1163', ['must']],
+    ['G2192', ['have', 'has', 'had', 'having']],
+    ['G2307', ['will']],
+    ['G2309', ['will', 'would']],
+    ['G2398', ['own']],
+    ['G3664', ['like']],
+    ['G4160', ['do', 'does', 'did']],
+    ['G4238', ['do']],
+    ['G5108', ['such']],
+    ['G5225', ['being']],
+].map(([id, words]) => [id as string, new Set(words)]));
+
+/**
+ * Numbers that are function words themselves ("there" H8033, "to be" G1510, the article G3588), for which a
+ * `word-type` tagging marks nothing. Their own English is on the list above, and of what else carries them (words of a
+ * neighbour) under two thirds is right. Closed, measured on the DBY on 2026-12-23 over every such number in 20 or more
+ * verses; the ones left out keep sound marks ("also" G2532, "because" G3754, "came to pass" H1961).
+ */
+export const UNMARKED_NUMBERS: ReadonlySet<string> = new Set([
+    'H116', 'H853', 'H859', 'H4480', 'H8033',
+    'G235', 'G302', 'G575', 'G846', 'G1473', 'G1510', 'G2531', 'G3588', 'G3752', 'G5620',
+]);
+
+/** A word as Word Study counts them: letters and digits, with an apostrophe inside. */
+export const WORD_PATTERN = /[\p{L}\p{N}]+(?:['’ʼ][\p{L}\p{N}]+)*/gu;
 
 /** True for text made of function words alone: "the", "of the"; false for "the earth" and for text without a word. */
 export function onlyFunctionWords(text: string): boolean {
-    const words = text.toLowerCase().match(WORD);
+    const words = text.toLowerCase().match(WORD_PATTERN);
     return words !== null && words.every((w) => FUNCTION_WORDS.has(w));
+}
+
+/** Whether the word a `word-type` tagging put these numbers on can be shown as their rendering. */
+export function rendersNumber(surface: string, strongs: readonly string[]): boolean {
+    return !onlyFunctionWords(surface) || strongs.some((id) => FUNCTION_WORD_RENDERINGS.get(id)?.has(surface.toLowerCase()));
 }

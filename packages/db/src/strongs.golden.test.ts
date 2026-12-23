@@ -149,6 +149,21 @@ const COUNT_RATIO = { min: 0.95, max: 1.05 };
 /** Share of the marked words that render the number. Lowest measured: KJV 96.2, DBY 96.1; with every DBY span marked, 20.0. */
 const MIN_RENDERING_SHARE = 0.9;
 
+/**
+ * Numbers whose own English is a small word, for a translation tagged per
+ * word type (issue #576): the word list alone cannot judge them. `marks` is
+ * what must be marked, in at least `share` of the verses, or null where
+ * nothing may be. Measured on the DBY 2026-12-23: G2307 98%, G2398 97%,
+ * H6213 87%; without the pairs of word and number 0%, 0% and 49%.
+ */
+const SMALL_WORDS: { id: string; marks: RegExp | null; share?: number; holds: string }[] = [
+    { id: 'G2307', marks: /^will$/, share: 0.9, holds: '"will" stays marked where it is the noun, as in "thy will be done"' },
+    { id: 'G2398', marks: /^own$/, share: 0.9, holds: '"own" stays marked for idios, "his own"' },
+    { id: 'H6213', marks: /^(?:do|does|did|done|doing|mak(?:e|es|ing)|made)$/, share: 0.8, holds: '"do" and "did" stay marked for asah, beside "done" and "made"' },
+    { id: 'H8033', marks: null, holds: '"there" is a function word itself, so its neighbours ("left", "among", "place") are not marked for it' },
+    { id: 'G1510', marks: null, holds: '"to be" is one too: "good" in "be of good courage" is not its rendering' },
+];
+
 const tagged = DATASETS.flatMap((d) => (d.translation?.strongs ? [{ meta: d.translation, file: path.join(path.dirname(filePath), d.file) }] : []));
 
 describe.each(tagged)("golden Strong's search - $meta.id", ({ meta, file }) => {
@@ -160,7 +175,8 @@ describe.each(tagged)("golden Strong's search - $meta.id", ({ meta, file }) => {
 
         beforeAll(async () => {
             type Raw = { book: string; chapter: number; verse: number; osisId: string; text: string; lemmas?: string; align?: string };
-            const postings = new Map(FOUNDATIONAL.map(({ id }) => [id, [] as string[]]));
+            const ids = [...FOUNDATIONAL, ...SMALL_WORDS].map(({ id }) => id);
+            const postings = new Map(ids.map((id) => [id, [] as string[]]));
             const records: VerseRecord[] = [];
             for (const v of JSON.parse(fs.readFileSync(file, 'utf-8')) as Raw[]) {
                 const wanted = (v.lemmas ?? '').split(' ').filter((id) => postings.has(id));
@@ -171,7 +187,7 @@ describe.each(tagged)("golden Strong's search - $meta.id", ({ meta, file }) => {
             await db.verses.bulkPut(records);
             await db.strongsPostings.bulkPut([...postings].map(([strongsId, osisIds]) => ({ translationId: meta.id, strongsId, osisIds })));
             await db.datasets.put({ id: strongsIndexDatasetId(meta.id), version: 'g', contentHash: 'g', installedAt: 0, recordCount: postings.size });
-            for (const { id } of FOUNDATIONAL) found.set(id, await strongsSearch(meta.id, id, 'all', meta.strongsTagging));
+            for (const id of ids) found.set(id, await strongsSearch(meta.id, id, 'all', meta.strongsTagging));
         }, 60_000);
 
         it('finds each of them', () => {
@@ -197,6 +213,14 @@ describe.each(tagged)("golden Strong's search - $meta.id", ({ meta, file }) => {
                 return all > 0 && right / all >= MIN_RENDERING_SHARE ? [] : [`${id}: ${right} of ${all} marks`];
             });
             expect(off).toEqual([]);
+        });
+
+        if (meta.strongsTagging === 'word-type') it.each(SMALL_WORDS)('$id: $holds', ({ id, marks, share = 1 }) => {
+            const results = found.get(id)!;
+            const marked = results.filter((r) => r.matches.length > 0);
+            expect(results.length).toBeGreaterThan(50);
+            if (marks === null) expect(marked.map((r) => r.verse.osisId).slice(0, 5)).toEqual([]);
+            else expect(results.filter((r) => r.matches.some((m) => marks.test(m.surface))).length / results.length).toBeGreaterThanOrEqual(share);
         });
     });
 });

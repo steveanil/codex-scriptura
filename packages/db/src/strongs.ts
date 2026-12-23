@@ -1,5 +1,5 @@
 import type { VerseRecord, Translation, ConcordanceSearchResult, LexiconEntry, AlignedSpan, LemmaGroup, LemmaSearchResult, StrongsTagging } from '@codex-scriptura/core';
-import { findBook, compareCanonical, countsOccurrences, onlyFunctionWords, strongsIndexDatasetId } from '@codex-scriptura/core';
+import { UNMARKED_NUMBERS, WORD_PATTERN, findBook, compareCanonical, countsOccurrences, rendersNumber, strongsIndexDatasetId } from '@codex-scriptura/core';
 import { db } from './database.js';
 import { getVerse } from './verses.js';
 
@@ -28,7 +28,7 @@ export function parseStrongsQuery(query: string): string | null {
  *
  * `tagging` is how the translation's numbers were assigned (issue #576).
  * Where they cannot count occurrences, a result says which verse carries
- * the number and which main words do, and its hitCount is null.
+ * the number and which words render it, and its hitCount is null.
  */
 export async function strongsSearch(
     translationId: string,
@@ -60,8 +60,9 @@ export async function strongsSearch(
         // With word alignment, report the actual English renderings and the
         // true occurrence count (the verse-level lemma bag is deduplicated,
         // so `count` under-reports repeats within a verse).
-        const spans = renderingSpans(verse, tagging).filter(s => s.strongs.includes(id));
         const counted = countsOccurrences(tagging);
+        const unmarked = tagging === 'word-type' && UNMARKED_NUMBERS.has(id);
+        const spans = unmarked ? [] : renderingSpans(verse, tagging).filter(s => s.strongs.includes(id));
         if (spans.length > 0 || !counted) {
             const surfaceMap = new Map<string, number>();
             for (const s of spans) {
@@ -100,8 +101,6 @@ export const RIDER_RENDERINGS: ReadonlyMap<string, ReadonlySet<string>> = new Ma
     ['H853', new Set<string>()],
 ]);
 
-const WORD = /[\p{L}\p{N}]+(?:['’ʼ][\p{L}\p{N}]+)*/gu;
-
 /**
  * The IDs one occurrence (matched text starting at `start`) is credited to.
  * Each covering span is judged on the words of the occurrence inside it: a
@@ -111,7 +110,7 @@ const WORD = /[\p{L}\p{N}]+(?:['’ʼ][\p{L}\p{N}]+)*/gu;
  * words is not a rendering of a rider on the span. Span order is kept.
  */
 function creditedIds(text: string, start: number, covering: AlignedSpan[]): string[] {
-    const words = Array.from(text.matchAll(WORD), w => ({
+    const words = Array.from(text.matchAll(WORD_PATTERN), w => ({
         start: start + (w.index ?? 0),
         end: start + (w.index ?? 0) + w[0].length,
         word: w[0].toLowerCase(),
@@ -153,13 +152,13 @@ export function parseAlignment(align: string | undefined): AlignedSpan[] {
 
 /**
  * The alignment spans that may be shown as renderings of their numbers. A
- * `word-type` tagging (issue #576) puts a neighbour's number on function
- * words, and the riders' numbers on words that do not render them.
+ * `word-type` tagging (issue #576) puts a neighbour's number on most
+ * function words, and the riders' numbers on words that do not render them.
  */
 export function renderingSpans(verse: Pick<VerseRecord, 'text' | 'align'>, tagging?: StrongsTagging): AlignedSpan[] {
     const spans = parseAlignment(verse.align);
     if (tagging !== 'word-type') return spans;
-    return spans.filter(s => !onlyFunctionWords(verse.text.slice(s.start, s.end)) && !s.strongs.every(sid => RIDER_RENDERINGS.has(sid)));
+    return spans.filter(s => rendersNumber(verse.text.slice(s.start, s.end), s.strongs) && !s.strongs.every(sid => RIDER_RENDERINGS.has(sid)));
 }
 
 /**
