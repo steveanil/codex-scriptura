@@ -282,10 +282,17 @@ await listen();
     await inText(2);
     a = await at();
     check('closing the drawer goes back to the verse', await page.locator('.annotation-sidebar').count() === 0 && onVerse(a, 2) && a.ring, say(a));
+    await press('Space', 'Tab');
+    await seek('ArrowRight', (a) => a.name === 'Edit note');
+    await press('Enter');
+    await page.waitForSelector('.annotation-sidebar .note-editor textarea');
+    await settle();
+    a = await at();
+    check('Edit note goes to the note itself', a.place === 'drawer' && await page.evaluate(() => document.activeElement.value) === 'Keyboard suite note', say(a));
+    await press('Escape');
+    await settle();
+    check('Escape there closes the editor, not the drawer', await page.locator('.annotation-sidebar').count() === 1 && await page.locator('.annotation-sidebar .note-editor').count() === 0 && (await at()).place === 'drawer', say(await at()));
     // Off again, with the mouse
-    await clickVerse(2);
-    await page.locator('.selection-toolbar .action-btn', { hasText: 'Edit note' }).click();
-    await page.locator('.annotation-sidebar').getByRole('button', { name: 'Cancel' }).click();
     await page.locator('.annotation-sidebar').getByRole('button', { name: /delete/i }).first().click();
     await page.click('.annotation-sidebar .sidebar-header .close-btn');
     await page.waitForFunction(() => !document.querySelector('.verse-num.has-note'), null, { timeout: 5000 }).catch(() => {});
@@ -451,10 +458,18 @@ await listen();
     const perLine = (on) => page.evaluate((on) => document.querySelector('.verse-flow').classList.toggle('verse-per-line', on), on);
     for (const [name, on] of [['one verse per line', true], ['verses in a paragraph', false]]) {
         await perLine(on);
-        for (const size of ['100%', '200%']) {
-            await page.evaluate((s) => { document.documentElement.style.fontSize = s; }, size);
-            await goToVerse(1);
-            await press('Space');
+        // The scripture has a size of its own in px, so text at 200% is that one doubled as well; zoom at 200% is half the window
+        for (const size of ['100% text', '200% text', '200% zoom']) {
+            await page.evaluate((big) => {
+                const root = document.documentElement.style;
+                window.__size ??= root.getPropertyValue('--scripture-size');
+                root.fontSize = big ? '200%' : '';
+                root.setProperty('--scripture-size', big ? '38px' : window.__size);
+            }, size === '200% text');
+            await page.setViewportSize(size === '200% zoom' ? { width: 720, height: 450 } : { width: 1440, height: 900 });
+            await settle();
+            await page.locator('.verse-num[tabindex="0"]').focus();
+            await press('Home', 'Space');
             let seen = true, detail = '';
             for (let i = 0; i < 30; i++) {
                 await press('Shift+ArrowDown');
@@ -462,11 +477,11 @@ await listen();
                 if (!s.ok || !s.ring) { seen = false; detail = `verse ${(await at()).verse}: ${s.detail}`; break; }
             }
             const a = await at();
-            check(`${name}, text at ${size}: every verse passed is on screen and clear of the toolbar`, seen && onVerse(a, 31) && (await selected()).length === 31, detail || say(a));
+            check(`${name}, ${size}: every verse passed is on screen and clear of the toolbar`, seen && onVerse(a, 31) && (await selected()).length === 31, detail || say(a));
             await press('Escape');
         }
-        await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
     }
+    await page.setViewportSize({ width: 1440, height: 900 });
 }
 {
     await open('Ps', 119);
