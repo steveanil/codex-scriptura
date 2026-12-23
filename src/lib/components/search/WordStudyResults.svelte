@@ -333,7 +333,7 @@
     </SearchStatus>
 {:else if !query}
     <SearchStatus>
-        <p class="search-hint">Type a word to see every occurrence grouped by the original Hebrew or Greek word - or a Strong's number (H7225, G26) for its full concordance</p>
+        <p class="search-hint">Type a word to see every occurrence grouped by the original Hebrew or Greek word - or a Strong's number (H7225, G26) for the verses that carry it</p>
         <p class="search-hint-sub">8,674 Hebrew and 5,523 Greek lexicon entries back the groups</p>
     </SearchStatus>
 {:else}
