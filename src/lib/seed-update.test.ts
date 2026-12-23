@@ -249,6 +249,43 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s, when the download o
     });
 });
 
+describe('the flags on offer are those of the verses on the device', () => {
+    const untagged: Copy = { release: 'old', flags: {}, parts: [OLD_VERSES.map(({ lemmas: _l, align: _a, ...v }) => v)] };
+    const nowTagged: Copy = { release: 'new', flags: { strongs: true, aligned: true }, parts: [OLD_VERSES], postings: OLD_POSTINGS };
+    const flags = () => {
+        const { strongs, aligned } = translationLibrary.catalog.find((t) => t.id === 'KJV')!;
+        return { strongs, aligned };
+    };
+
+    it('a translation gains them with the verses that carry them, not from the manifest of an update that failed', async () => {
+        await db.kv.put({ id: 'wantedTranslations', value: ['KJV'] });
+        await start(deployOf('KJV', untagged));
+        await seedEnhancements();
+        await translationLibrary.refresh();
+
+        await start(deployOf('KJV', nowTagged), { 'kjv-verses-new-part1.json': 503 });
+        await seedEnhancements();
+        await translationLibrary.refresh();
+        expect(seedStatus.failures).toHaveLength(1);
+        expect(flags()).toEqual({ strongs: undefined, aligned: undefined });
+
+        // The good update brings them, and the library follows on its own
+        await start(deployOf('KJV', nowTagged));
+        expect(flags()).toEqual({ strongs: undefined, aligned: undefined });
+        await seedEnhancements();
+        await vi.waitFor(() => expect(flags()).toEqual({ strongs: true, aligned: true }));
+        expect((await strongsSearch('KJV', 'H7225')).map((r) => r.verse.osisId)).toEqual(['Gen.1.1']);
+    });
+
+    it('a translation loses them as soon as the manifest says so, before its update', async () => {
+        await installOnly('KJV');
+        await start(deployOf('KJV', { ...untagged, release: 'new' }));
+        await translationLibrary.refresh();
+        expect(flags()).toEqual({ strongs: undefined, aligned: undefined });
+        expect((await held('KJV')).verses).toHaveLength(3);
+    });
+});
+
 describe('a tagged translation whose update fails', () => {
     // The next KJV: the same verses with one added, and postings built from that copy
     const next: Copy = {

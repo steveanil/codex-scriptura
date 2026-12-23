@@ -1,6 +1,6 @@
 import { clearBookMatrixCache } from './engines/graph';
 import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, getInstalledDataset, installDatasetStream, wholeTablePlan, translationInstallPlan, strongsIndexPlan, removeStrongsIndex, syncResourceCatalog, commentaryPlan, type StreamInstallPlan, type DatasetTable } from '@codex-scriptura/db';
-import type { VerseRecord, Translation, Person, Place, BibleEvent, DictionaryEntry, CrossReference, Relationship, LexiconEntry, Topic, RawVerse, RawCommentaryEntry, DatasetManifestEntry, BookMatrixEntry, VerseDegree, StrongsPosting } from '@codex-scriptura/core';
+import type { VerseRecord, Translation, Person, Place, BibleEvent, DictionaryEntry, CrossReference, Relationship, LexiconEntry, Topic, RawVerse, RawCommentaryEntry, DatasetManifest, DatasetManifestEntry, BookMatrixEntry, VerseDegree, StrongsPosting } from '@codex-scriptura/core';
 import { strongsIndexDatasetId, COMMENTARY_CONTENT_FORMAT, toCommentaryEntry } from '@codex-scriptura/core';
 import { seedStatus } from './stores/seedStatus.svelte';
 import { datasetStatus } from './stores/datasetStatus.svelte';
@@ -339,12 +339,25 @@ async function loadTranslationCatalog(): Promise<TranslationCatalogEntry[]> {
  * entries need a record to list. Also refreshes fields added in later app
  * versions on already-seeded profiles. verseCount is preserved for
  * installed translations and 0 marks catalog-only entries.
+ *
+ * `strongs` and `aligned` describe the verses of one copy. While the device
+ * holds another copy than the manifest's they may be taken away here but
+ * not added: the install writes them with the verses that carry them.
  */
-async function upsertCatalog(catalog: TranslationCatalogEntry[]): Promise<void> {
+async function upsertCatalog(manifest: DatasetManifest, catalog: TranslationCatalogEntry[]): Promise<void> {
     for (const m of catalog) {
         try {
-            const existing = await db.translations.get(m.id);
-            await db.translations.put(catalogRecord(m, existing?.verseCount ?? 0));
+            const entry = findDataset(manifest, m.datasetId)!;
+            await db.transaction('rw', db.translations, db.datasets, async () => {
+                const existing = await db.translations.get(m.id);
+                const state = await getDatasetState(entry);
+                const otherCopy = state === 'stale' || state === 'legacy';
+                await db.translations.put(catalogRecord({
+                    ...m,
+                    strongs: m.strongs && (!otherCopy || existing?.strongs),
+                    aligned: m.aligned && (!otherCopy || existing?.aligned),
+                }, existing?.verseCount ?? 0));
+            });
         } catch (err) {
             // Best effort: the reader opens on the record it has
             console.warn(`[seed] The catalog record of ${m.id} could not be refreshed:`, err);
@@ -485,7 +498,7 @@ export async function seedCritical(): Promise<void> {
     const catalog = translationCatalog(manifest);
     const commentaries = commentaryCatalog(manifest);
     const wanted = await resolveWantedTranslations(catalog);
-    await upsertCatalog(catalog);
+    await upsertCatalog(manifest, catalog);
     // Descriptors are metadata about content that installs below; a failure here must not stop the reader from
     // opening, but the descriptors on disk may now lag the catalog records just written, so surfaces prefer the latter
     try {
