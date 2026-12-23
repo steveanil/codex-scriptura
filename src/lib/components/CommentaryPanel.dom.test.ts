@@ -355,12 +355,128 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         await rerender({ chapter: 15, selectedVerses: [33, 39] });
         await vi.waitFor(() => expect(q(container, '.reader-line').textContent!.replace(/\s+/g, ' ').trim()).toBe('Reader is at Matthew 15. Go there'));
         await fireEvent.click(q(container, '.go-there'));
+        // It covers verse 39, so it stays, though verse 33 is in the passage before it
+        await vi.waitFor(() => expect(barText(container)).toBe('Matthew 15:39-16:4 2/2, passage 2 of 2'));
+        await rerender({ selectedVerses: [33] });
+        await vi.waitFor(() => expect(q(container, '.reader-line').textContent).toContain('Selected: Matthew 15:32-38.'));
+        await fireEvent.click(q(container, '.go-there'));
         await vi.waitFor(() => expect(barText(container)).toBe('Matthew 15:32-38 1/2, passage 1 of 2'));
         await rerender({ selectedVerses: [39] });
         await vi.waitFor(() => expect(q(container, '.reader-line').textContent!.replace(/\s+/g, ' ').trim()).toBe('Selected: Matthew 15:39-16:4. Go there'));
         await fireEvent.click(q(container, '.go-there'));
         await vi.waitFor(() => expect(refs(container)).toEqual([OVER]));
         expect(q(container, '.follow-toggle').getAttribute('aria-pressed')).toBe('false');
+    });
+
+    describe('a passage over a chapter end, several paragraphs down, when the reader changes chapter', () => {
+        const OVER = 'fx-matt-15-39-16-4', BEFORE = 'fx-matt-15-32-38', AFTER = 'fx-matt-16-5-12';
+        const top = { block: 8, offset: 20 };
+        const paragraphs = (n: number) => Array.from({ length: n }, (_, i) => `**Fixture Father.** Paragraph ${i}.`).join('\n\n');
+        // jsdom lays nothing out: every paragraph is 100px tall, under a lemma of 100px, in a view that starts at 0
+        const DOWN = 100 + top.block * 100 + top.offset;
+        beforeEach(async () => {
+            vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+                const view = this.closest('.passage-scroll');
+                const i = view ? [...view.querySelectorAll('.entry .commentary > p')].indexOf(this) : -1;
+                const at = i < 0 ? 0 : 100 + i * 100 - view!.scrollTop;
+                return { top: at, bottom: at + 100 } as DOMRect;
+            });
+            await db.commentaryEntries.clear();
+            await addEntry(BEFORE, 'Matt.15.32', 'Matt.15.38', `> I have compassion on the multitude.\n\n${paragraphs(12)}`);
+            await addEntry(OVER, 'Matt.15.39', 'Matt.16.4', `> And he sent away the multitude.\n\n${paragraphs(12)}`);
+            await addEntry(AFTER, 'Matt.16.5', 'Matt.16.12', `> Beware of the leaven.\n\n${paragraphs(12)}`);
+            await receipt(DATASET);
+        });
+        afterEach(() => vi.restoreAllMocks());
+
+        const scrollTo = async (c: HTMLElement, y: number) => { q(c, '.passage-scroll').scrollTop = y; await fireEvent.scroll(q(c, '.passage-scroll')); };
+        const savedPlace = (chapter: number, verses: number[], more: Partial<CommentaryPlace> = {}): CommentaryPlace =>
+            ({ resourceId: null, following: true, book: 'Matt', chapter, passageId: OVER, answered: { book: 'Matt', chapter, verses }, outline: false, top, ...more });
+        /** The panel back on the passage at its scroll place, in the reader's chapter. */
+        async function open(chapter: number, verses: number[], more: Partial<CommentaryPlace> = {}) {
+            const onSave = vi.fn<(p: CommentaryPlace) => void>();
+            const view = mount({ bookId: 'Matt', chapter, selectedVerses: verses, saved: savedPlace(chapter, verses, more), onSave });
+            await vi.waitFor(() => expect(q(view.container, '.passage-scroll')?.scrollTop).toBe(DOWN));
+            return { ...view, onSave };
+        }
+        const settled = (c: HTMLElement, chapter: number, id: string, y: number) => vi.waitFor(() => {
+            expect(q(c, '.passage-ref').title).toBe(`Passages in Matthew ${chapter}`);
+            expect(refs(c)).toEqual([id]);
+            expect(q(c, '.passage-scroll').scrollTop).toBe(y);
+        });
+
+        it('following, it stays with its paragraph at the top, the last scroll included, and the saved place says so', async () => {
+            const { container, rerender, onSave } = await open(15, [39]);
+            // Not rested yet: the chapter changes within the 150ms the panel waits to keep a scroll
+            await scrollTo(container, DOWN + 130);
+            await rerender({ chapter: 16, selectedVerses: [] });
+            await settled(container, 16, OVER, DOWN + 130);
+            await vi.waitFor(() => expect(onSave.mock.lastCall?.[0]).toMatchObject({ chapter: 16, passageId: OVER, arriving: false, top: { block: 9, offset: 50 } }));
+        });
+
+        it('turning Follow on and Go there keep it too, from either chapter, a scroll made just before included', async () => {
+            for (const control of ['.follow-toggle', '.go-there']) {
+                for (const [from, to, verse] of [[15, 16, 1], [16, 15, 39]]) {
+                    const { container, rerender, unmount } = await open(from, [], { following: false });
+                    await rerender({ chapter: to, selectedVerses: [verse] });
+                    await vi.waitFor(() => expect(q(container, '.reader-line').textContent).toContain(`Reader is at Matthew ${to}.`));
+                    await scrollTo(container, DOWN + 130);
+                    await fireEvent.click(q(container, control));
+                    await settled(container, to, OVER, DOWN + 130);
+                    expect(q(container, '.follow-toggle').getAttribute('aria-pressed')).toBe(String(control === '.follow-toggle'));
+                    unmount();
+                }
+            }
+        });
+
+        it('it stays when the chapter changed while the panel was not mounted, or went away before the entries came', async () => {
+            for (const [from, to, verse] of [[15, 16, 1], [16, 15, 39]]) {
+                const first = await open(from, []);
+                first.unmount();
+                // Mounted again in the new chapter, and away once more before its entries are in
+                chapterQuery = () => new Promise(() => {});
+                const onSave = vi.fn<(p: CommentaryPlace) => void>();
+                const second = mount({ bookId: 'Matt', chapter: to, selectedVerses: [verse], saved: savedPlace(from, []), onSave });
+                await vi.waitFor(() => expect(barText(second.container)).toBe(`Matthew ${to}`));
+                second.unmount();
+                chapterQuery = null;
+                const { container, unmount } = mount({ bookId: 'Matt', chapter: to, selectedVerses: [verse], saved: onSave.mock.lastCall![0], onSave });
+                await settled(container, to, OVER, DOWN);
+                unmount();
+            }
+        });
+
+        it('a selection it does not cover goes to the passage that does, from its start, and nothing of it is shown or announced under the new chapter', async () => {
+            const { container, rerender } = await open(15, [39]);
+            const release: (() => void)[] = [];
+            const rows16 = await db.commentaryEntries.where('chapters').equals('Matt.16').toArray();
+            chapterQuery = () => new Promise((resolve) => { release.push(() => resolve(rows16)); });
+            await rerender({ chapter: 16, selectedVerses: [5] });
+            await vi.waitFor(() => expect(release).toHaveLength(1));
+            expect(refs(container)).toEqual([]);
+            expect(barText(container)).toBe('Matthew 16');
+            expect(q(container, '[aria-live="polite"]').textContent).toBe('');
+            expect(container.querySelector('.passage-foot')).toBeNull();
+            const seen: string[] = [];
+            const watch = new MutationObserver((changes) => {
+                for (const m of changes) {
+                    for (const n of m.addedNodes) seen.push(n instanceof Element ? n.outerHTML : n.textContent ?? '');
+                    if (m.type === 'characterData') seen.push(m.oldValue ?? '');
+                }
+            });
+            watch.observe(container, { subtree: true, childList: true, characterData: true, characterDataOldValue: true });
+            release[0]();
+            await settled(container, 16, AFTER, 0);
+            watch.disconnect();
+            expect(seen.some((t) => t.includes(AFTER))).toBe(true);
+            expect(seen.filter((t) => t.includes(OVER) || t.includes('15:39'))).toEqual([]);
+        });
+
+        it('the chapter before arrives at its first passage, from its start, as it does with nothing selected', async () => {
+            const { container, rerender } = await open(16, [2]);
+            await rerender({ chapter: 15, selectedVerses: [] });
+            await settled(container, 15, BEFORE, 0);
+        });
     });
 
     it('keeps its place in what it saves, and comes back to it from there', async () => {

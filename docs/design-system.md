@@ -310,7 +310,17 @@ the column.
   **The selection does not own the panel.** Selecting verses is also how a
   reader highlights, notes, tags and copies them, so only a newly
   selected verse moves the panel, only while Following is on, and only
-  when another passage covers it. Clearing or narrowing the selection,
+  when the passage being read covers none of the new verses; it then goes
+  to the first passage, in stored order, that covers one. Turning
+  Following on and "Go there" first go to the reader's chapter when it is
+  another; within it they apply the same rule to the whole selection:
+  if the passage being read covers at least one selected verse, it stays
+  (where two passages hold John 1:14, the one being read is kept), and
+  the line under the bar offers no move. An entry over a chapter end is
+  listed in both chapters, so a change of chapter does not drop the place:
+  the new chapter's entries settle it, by the same rule, or with nothing
+  selected on the chapter's first passage, and if that is the passage
+  being read its scroll position stays. Clearing or narrowing the selection,
   highlighting, copying and a verse inside the passage being read move
   nothing, scroll position included. A word lookup never moves the panel:
   the reader counts the second click of a double-click, which puts the

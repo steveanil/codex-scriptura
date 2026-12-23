@@ -58,11 +58,11 @@ describe('R1 and R8: arriving at a chapter', () => {
         expect(resolvePassage(known, reader([2]), matt1)).toBe(known);
     });
 
-    it('following, a reader in another chapter takes the panel there and clears its place in the old one', () => {
+    it('following, a reader in another chapter takes the panel there, and its place in the old one goes once the entries say it is not in the new one', () => {
         const from = at('m1-12-15', { top: { block: 3, offset: 5 }, outline: true });
         const { place } = step(from, reader([], 'Luke', 3), matt1);
-        expect(place).toMatchObject({ book: 'Luke', chapter: 3, passageId: null, top: null, outline: false, answered: reader([], 'Luke', 3) });
-        expect(step(place, reader([], 'Luke', 3), luke3).place.passageId).toBe('l3-1-6');
+        expect(place).toMatchObject({ book: 'Luke', chapter: 3, arriving: true, outline: false, answered: reader([], 'Luke', 3) });
+        expect(step(place, reader([], 'Luke', 3), luke3).place).toMatchObject({ passageId: 'l3-1-6', top: null, arriving: false });
     });
 
     it('a reader in another chapter with a selection lands on the passage covering it', () => {
@@ -101,9 +101,9 @@ describe('R2 and R3: following within the chapter', () => {
         expect(step(place, reader([3]), matt1).place.passageId).toBe('m1-12-15');
     });
 
-    it('a verse on a boundary goes to the first of its two passages', () => {
+    it('a verse on a boundary goes to the first of its two passages, unless the other is being read', () => {
         expect(step(at('m1-1', { answered: reader() }), reader([6]), matt1).place.passageId).toBe('m1-3-6');
-        expect(step(at('m1-6-8', { answered: reader() }), reader([6]), matt1).place.passageId).toBe('m1-3-6');
+        expect(step(at('m1-6-8', { answered: reader() }), reader([6]), matt1).place.passageId).toBe('m1-6-8');
     });
 
     it('a verse no passage covers stays and says which verse', () => {
@@ -185,32 +185,44 @@ describe('R6: Follow on, and Go there', () => {
     it('with the reader in another chapter, goes there as R1', () => {
         const place = at('m1-3-6', { following: false });
         const joined = joinReader(place, reader([8], 'Luke', 3), matt1, true);
-        expect(joined).toMatchObject({ following: true, book: 'Luke', chapter: 3, passageId: null });
+        expect(joined).toMatchObject({ following: true, book: 'Luke', chapter: 3, arriving: true });
         expect(resolvePassage(joined, reader([8], 'Luke', 3), luke3).passageId).toBe('l3-7-9');
         expect(joinReader(place, reader([], 'Luke', 3), matt1, false)).toMatchObject({ following: false, book: 'Luke', chapter: 3 });
     });
 });
 
 describe('a selection that mixes covered and uncovered verses', () => {
-    // Gaps between passages, a boundary verse, and nothing past 14; no real chapter's shape (since #546 no chapter the
-    // Catena covers has a verse that no passage covers)
-    const gaps = [P('g-1-3', 'Mark.2.1', 'Mark.2.3'), P('g-4', 'Mark.2.4'), P('g-6-8', 'Mark.2.6', 'Mark.2.8'), P('g-8-10', 'Mark.2.8', 'Mark.2.10'), P('g-13-14', 'Mark.2.13', 'Mark.2.14')];
+    // Gaps between passages, a boundary verse, a passage from the previous chapter over verses 1-2, two entries on
+    // verse 14 as John 1:14 has, and nothing past 14; no real chapter's shape (since #546 no chapter the Catena
+    // covers has a verse that no passage covers)
+    const gaps = [P('g-prev', 'Mark.1.44', 'Mark.2.2'), P('g-1-3', 'Mark.2.1', 'Mark.2.3'), P('g-4', 'Mark.2.4'), P('g-6-8', 'Mark.2.6', 'Mark.2.8'), P('g-8-10', 'Mark.2.8', 'Mark.2.10'), P('g-13-14', 'Mark.2.13', 'Mark.2.14'), P('g-14a', 'Mark.2.14'), P('g-14b', 'Mark.2.14')];
     const mark = (verses: number[]) => reader(verses, 'Mark', 2);
     const in2 = (id: string | null, more: Partial<CommentaryPlace> = {}) => at(id, { book: 'Mark', chapter: 2, ...more });
 
-    it('Go there goes to exactly the passage the line names, for every selection of up to three verses', () => {
+    it('Go there and Follow on go to exactly the passage the line names, and stay where it names none, for every selection of up to three verses', () => {
         const wrong: string[] = [];
         const verses = Array.from({ length: 16 }, (_, i) => i + 1);
         const selections = verses.flatMap((a) => [[a], ...verses.filter((b) => b > a).flatMap((b) => [[a, b], ...verses.filter((c) => c > b).map((c) => [a, b, c])])]);
+        const covers = (p: Passage, sel: number[]) => { const [from, to] = passageSpan(p, 'Mark', 2); return sel.some((v) => v >= from && v <= to); };
+        const top = { block: 4, offset: 9 };
         for (const current of gaps) {
             for (const sel of selections) {
-                const place = in2(current.id, { following: false });
+                const place = in2(current.id, { following: false, top });
                 const line = readerLine(place, mark(sel), gaps);
                 const covered = selectedPassages(place, mark(sel), gaps);
                 if (covered.length === 0 && line !== null) wrong.push(`${current.id} ${sel}: a line for a selection nothing covers`);
-                if (line?.kind !== 'selected') continue;
-                const went = joinReader(place, mark(sel), gaps, false);
-                if (went.passageId !== line.passageId || went.following) wrong.push(`${current.id} ${sel}: names ${line.passageId}, goes to ${went.passageId}`);
+                // The stay rule, stated apart from the code: the passage being read if it covers a verse, else the first that does
+                const expected = covers(current, sel) ? current.id : gaps.find((p) => covers(p, sel))?.id ?? current.id;
+                const named = line?.kind === 'selected' ? line.passageId : current.id;
+                if (named !== expected) wrong.push(`${current.id} ${sel}: line names ${named}, the rule says ${expected}`);
+                for (const follow of [false, true]) {
+                    const went = joinReader(place, mark(sel), gaps, follow);
+                    if (went.passageId !== named || went.following !== follow) wrong.push(`${current.id} ${sel} follow=${follow}: names ${named}, goes to ${went.passageId}`);
+                    if (went.passageId === current.id && went.top !== top) wrong.push(`${current.id} ${sel} follow=${follow}: stayed but lost its scroll`);
+                }
+                // Following, the same selection made from nothing leads to the same place
+                const followed = step(in2(current.id, { answered: mark([]), top }), mark(sel), gaps).place;
+                if (followed.passageId !== expected) wrong.push(`${current.id} ${sel} followed: goes to ${followed.passageId}, the rule says ${expected}`);
             }
         }
         expect(wrong).toEqual([]);
@@ -245,11 +257,11 @@ describe('a selection that mixes covered and uncovered verses', () => {
 
     it('arriving at the chapter lands on the passage covering the selection, not the chapter\'s first', () => {
         expect(resolvePassage(in2(null), mark([5, 9]), gaps).passageId).toBe('g-8-10');
-        expect(resolvePassage(in2(null), mark([5, 11]), gaps).passageId).toBe('g-1-3');
+        expect(resolvePassage(in2(null), mark([5, 11]), gaps).passageId).toBe('g-prev');
         // Go there from another chapter names the chapter, then lands as arriving does
         const away = at('m1-3-6', { following: false });
         const went = joinReader(away, mark([5, 9]), matt1, false);
-        expect(went).toMatchObject({ book: 'Mark', chapter: 2, passageId: null, following: false });
+        expect(went).toMatchObject({ book: 'Mark', chapter: 2, arriving: true, following: false });
         expect(resolvePassage(went, mark([5, 9]), gaps).passageId).toBe('g-8-10');
     });
 
@@ -260,6 +272,203 @@ describe('a selection that mixes covered and uncovered verses', () => {
         expect(joinReader(place, reader([3, 5], 'Mark', 3), ch3, false).passageId).toBe('b-3-5');
         expect(readerLine(at('b-3-5', { book: 'Mark', chapter: 3, following: false }), reader([3, 2], 'Mark', 3), ch3)).toEqual({ kind: 'selected', passageId: 'b-2-27' });
         expect(resolvePassage(at(null, { book: 'Mark', chapter: 3 }), reader([4, 6], 'Mark', 3), ch3).passageId).toBe('b-3-5');
+    });
+});
+
+describe('R6 stay rule (#572): the passage being read keeps the panel when it covers a relevant verse', () => {
+    // John 1:14 is held by two entries; Matthew 2:7-9 and 2:9 overlap on verse 9
+    const john1 = [P('j13', 'John.1.13'), P('j14a', 'John.1.14'), P('j14b', 'John.1.14'), P('j15-18', 'John.1.15', 'John.1.18')];
+    const john = (verses: number[]) => reader(verses, 'John', 1);
+    const inJohn = (id: string, more: Partial<CommentaryPlace> = {}) => at(id, { book: 'John', chapter: 1, ...more });
+    const matt2 = [P('m2-1-2', 'Matt.2.1', 'Matt.2.2'), P('m2-7-9', 'Matt.2.7', 'Matt.2.9'), P('m2-9', 'Matt.2.9'), P('m2-10-12', 'Matt.2.10', 'Matt.2.12')];
+    const m2 = (verses: number[]) => reader(verses, 'Matt', 2);
+    const inM2 = (id: string, more: Partial<CommentaryPlace> = {}) => at(id, { chapter: 2, ...more });
+    const top = { block: 6, offset: 12 };
+
+    it('Follow on while reading the second of two passages on the selected verse stays, scroll and all', () => {
+        const place = inJohn('j14b', { following: false, top, answered: john([]) });
+        expect(readerLine(place, john([14]), john1)).toBeNull();
+        expect(joinReader(place, john([14]), john1, true)).toMatchObject({ passageId: 'j14b', top, following: true });
+        expect(joinReader(place, john([14]), john1, false)).toMatchObject({ passageId: 'j14b', top, following: false });
+    });
+
+    it('reading the first of them stays too', () => {
+        expect(joinReader(inJohn('j14a', { following: false, top }), john([14]), john1, true)).toMatchObject({ passageId: 'j14a', top });
+    });
+
+    it('reading a passage that does not cover the selection goes to the first that does, and the line names it', () => {
+        const place = inJohn('j13', { following: false, top });
+        expect(readerLine(place, john([14]), john1)).toEqual({ kind: 'selected', passageId: 'j14a' });
+        expect(joinReader(place, john([14]), john1, true)).toMatchObject({ passageId: 'j14a', top: null });
+    });
+
+    it('a mixed selection stays when the passage being read covers part of it', () => {
+        const place = inM2('m2-9', { following: false, top });
+        expect(readerLine(place, m2([9, 11]), matt2)).toBeNull();
+        expect(joinReader(place, m2([9, 11]), matt2, true)).toMatchObject({ passageId: 'm2-9', top });
+        // None of it under the passage being read: the first passage covering any of it
+        expect(readerLine(place, m2([1, 11]), matt2)).toEqual({ kind: 'selected', passageId: 'm2-1-2' });
+    });
+
+    it('following, an added verse the passage being read covers stays, and re-selecting one does too', () => {
+        expect(step(inM2('m2-9', { answered: m2([]), top }), m2([9]), matt2).place).toMatchObject({ passageId: 'm2-9', top });
+        expect(step(inM2('m2-9', { answered: m2([8]), top }), m2([8, 9]), matt2).place).toMatchObject({ passageId: 'm2-9', top });
+        expect(step(inJohn('j14b', { answered: john([]), top }), john([14]), john1).place).toMatchObject({ passageId: 'j14b', top });
+    });
+
+    it('following, an added verse the passage being read does not cover moves, though earlier verses are still under it', () => {
+        expect(step(inM2('m2-9', { answered: m2([9]), top }), m2([8, 9]), matt2).place).toMatchObject({ passageId: 'm2-7-9', top: null });
+    });
+
+    it('a selection that only shrinks does not move the panel', () => {
+        expect(step(inM2('m2-9', { answered: m2([8, 9]), top }), m2([8]), matt2).place).toMatchObject({ passageId: 'm2-9', top });
+        expect(step(inM2('m2-7-9', { answered: m2([8, 9]), top }), m2([9]), matt2).place).toMatchObject({ passageId: 'm2-7-9', top });
+    });
+
+    it('an entry over a chapter end stays when read from either of its chapters', () => {
+        const crossing = P('x-44', 'Mark.1.44', 'Mark.2.2');
+        const ch1 = [P('x-40-45', 'Mark.1.40', 'Mark.1.45'), crossing];
+        const ch2 = [P('x-1-3', 'Mark.2.1', 'Mark.2.3'), crossing];
+        const from1 = at('x-44', { book: 'Mark', chapter: 1, following: false, top });
+        expect(readerLine(from1, reader([45], 'Mark', 1), ch1)).toBeNull();
+        expect(joinReader(from1, reader([45], 'Mark', 1), ch1, true)).toMatchObject({ passageId: 'x-44', top });
+        expect(joinReader(from1, reader([40], 'Mark', 1), ch1, true).passageId).toBe('x-40-45');
+        const from2 = at('x-44', { book: 'Mark', chapter: 2, following: false, top });
+        expect(readerLine(from2, reader([2], 'Mark', 2), ch2)).toBeNull();
+        expect(joinReader(from2, reader([2], 'Mark', 2), ch2, true)).toMatchObject({ passageId: 'x-44', top });
+        expect(joinReader(from2, reader([3], 'Mark', 2), ch2, true).passageId).toBe('x-1-3');
+    });
+});
+
+describe('a passage over a chapter end, read across the change of chapter', () => {
+    const matt15 = [P('m15-1-6', 'Matt.15.1', 'Matt.15.6'), P('m15-32-38', 'Matt.15.32', 'Matt.15.38'), over];
+    const matt16 = [over, P('m16-5-12', 'Matt.16.5', 'Matt.16.12'), P('m16-13-19', 'Matt.16.13', 'Matt.16.19')];
+    const top = { block: 8, offset: 20 };
+    const r15 = (...verses: number[]) => reader(verses, 'Matt', 15), r16 = (...verses: number[]) => reader(verses, 'Matt', 16);
+    const listOf = (r: ReaderPlace) => (r.chapter === 15 ? matt15 : matt16);
+    /** `id` being read, several paragraphs down, in the chapter `from` was answered in. */
+    const reading = (id: string, from: ReaderPlace, more: Partial<CommentaryPlace> = {}) => at(id, { book: from.book, chapter: from.chapter, answered: from, top, ...more });
+    /** The three ways to another chapter, each as the panel does it: the move while the old entries are in, then the new chapter's entries. */
+    const ways: [string, boolean, (place: CommentaryPlace, to: ReaderPlace, old: Passage[] | null) => CommentaryPlace][] = [
+        ['following', true, (place, to, old) => step(place, to, old).place],
+        ['turning Follow on', false, (place, to, old) => joinReader(place, to, old, true)],
+        ['Go there', false, (place, to, old) => joinReader(place, to, old, false)],
+    ];
+    const arrive = (id: string, from: ReaderPlace, to: ReaderPlace, [, following, go]: (typeof ways)[number], lists = listOf) =>
+        step(go(reading(id, from, { following }), to, lists(from)), to, lists(to)).place;
+
+    for (const way of ways) {
+        const [name] = way;
+        const following = name !== 'Go there';
+
+        it(`${name}: a selection it covers keeps it and its scroll place, in both directions`, () => {
+            expect(arrive(over.id, r15(39), r16(1), way)).toEqual(reading(over.id, r16(1), { following }));
+            expect(arrive(over.id, r16(4), r15(39), way)).toEqual(reading(over.id, r15(39), { following }));
+            expect(arrive(over.id, r15(39), r16(4, 5), way)).toMatchObject({ passageId: over.id, top });
+        });
+
+        it(`${name}: a selection it does not cover goes to the passage that does, from its start`, () => {
+            expect(arrive(over.id, r15(39), r16(5), way)).toMatchObject({ passageId: 'm16-5-12', top: null });
+            expect(arrive(over.id, r16(4), r15(1), way)).toMatchObject({ passageId: 'm15-1-6', top: null });
+        });
+
+        it(`${name}: with nothing selected arrives at the first passage, which keeps its scroll place when it is the one being read`, () => {
+            expect(arrive(over.id, r15(39), r16(), way)).toMatchObject({ passageId: over.id, top });
+            expect(arrive(over.id, r16(4), r15(), way)).toMatchObject({ passageId: 'm15-1-6', top: null });
+            // A selection no passage covers is no better than none
+            expect(arrive(over.id, r15(39), r16(30), way)).toMatchObject({ passageId: over.id, top });
+            expect(arrive(over.id, r16(4), r15(20), way)).toMatchObject({ passageId: 'm15-1-6', top: null });
+        });
+
+        it(`${name}: does the same where the passage runs into another book`, () => {
+            const book = P('gen-exod', 'Gen.50.22', 'Exod.1.7');
+            const gen50 = [P('gen-50-1', 'Gen.50.1', 'Gen.50.21'), book], exod1 = [book, P('exod-1-8', 'Exod.1.8', 'Exod.1.22')];
+            const lists = (r: ReaderPlace) => (r.book === 'Gen' ? gen50 : exod1);
+            const gen = (...v: number[]) => reader(v, 'Gen', 50), exod = (...v: number[]) => reader(v, 'Exod', 1);
+            expect(arrive(book.id, gen(26), exod(1), way, lists)).toMatchObject({ book: 'Exod', chapter: 1, passageId: book.id, top });
+            expect(arrive(book.id, exod(7), gen(22), way, lists)).toMatchObject({ book: 'Gen', chapter: 50, passageId: book.id, top });
+            expect(arrive(book.id, gen(26), exod(8), way, lists)).toMatchObject({ passageId: 'exod-1-8', top: null });
+        });
+    }
+
+    it('every way, both directions, every passage and every selection of up to three verses: the passage and the scroll place are those the rule gives', () => {
+        // Which verses of each chapter a passage covers, written out rather than asked of the code
+        const covered: Record<number, Record<string, number[]>> = {
+            15: { 'm15-1-6': [1, 2, 3, 4, 5, 6], 'm15-32-38': [32, 33, 34, 35, 36, 37, 38], [over.id]: [39] },
+            16: { [over.id]: [1, 2, 3, 4], 'm16-5-12': [5, 6, 7, 8, 9, 10, 11, 12], 'm16-13-19': [13, 14, 15, 16, 17, 18, 19] },
+        };
+        // The ends of every passage and verses in the gaps
+        const verses: Record<number, number[]> = { 15: [1, 6, 7, 20, 31, 32, 38, 39], 16: [1, 2, 4, 5, 12, 13, 19, 20, 28] };
+        const upTo3 = (all: number[]) => [[], ...all.flatMap((a) => [[a], ...all.filter((b) => b > a).flatMap((b) => [[a, b], ...all.filter((c) => c > b).map((c) => [a, b, c])])])];
+        const wrong: string[] = [];
+        let cases = 0;
+        for (const [from, to] of [[15, 16], [16, 15]]) {
+            const ids = Object.keys(covered[to]);
+            for (const current of Object.keys(covered[from])) {
+                for (const sel of upTo3(verses[to])) {
+                    const has = (id: string) => sel.some((v) => covered[to][id]?.includes(v));
+                    const expected = has(current) ? current : ids.find(has) ?? ids[0];
+                    for (const way of ways) {
+                        cases++;
+                        const went = arrive(current, reader([], 'Matt', from), reader(sel, 'Matt', to), way);
+                        const where = `${way[0]}, ${current} ${from} to ${to}:${sel}`;
+                        if (went.passageId !== expected) wrong.push(`${where}: goes to ${went.passageId}, the rule says ${expected}`);
+                        else if (went.top !== (expected === current ? top : null)) wrong.push(`${where}: on ${expected} with top ${JSON.stringify(went.top)}`);
+                        if (went.arriving || went.chapter !== to) wrong.push(`${where}: not settled in chapter ${to}`);
+                    }
+                }
+            }
+        }
+        // 93 selections in chapter 15 and 130 in chapter 16, three passages read, three ways
+        expect(cases).toBe((93 + 130) * 3 * 3);
+        expect(wrong).toEqual([]);
+    });
+
+    it('is remembered through a second change of chapter before any entries arrive', () => {
+        for (const [, following, go] of ways) {
+            const through17 = go(reading(over.id, r15(39), { following }), reader([], 'Matt', 17), matt15);
+            expect(through17.chapter).toBe(17);
+            expect(step(go(through17, r16(2), null), r16(2), matt16).place).toMatchObject({ chapter: 16, passageId: over.id, top });
+            const thereAndBack = go(go(reading(over.id, r15(39), { following }), r16(), matt15), r15(39), null);
+            expect(step(thereAndBack, r15(39), matt15).place).toMatchObject({ chapter: 15, passageId: over.id, top });
+        }
+    });
+
+    it('answers a selection changed after the move and before the entries', () => {
+        const waiting = answerReader(reading(over.id, r15(39)), r16(), matt15).place;
+        expect(answerReader(waiting, r16(3), null).place).toBe(waiting);
+        expect(step(waiting, r16(3), matt16).place).toMatchObject({ passageId: over.id, top, answered: r16(3) });
+        expect(step(waiting, r16(6), matt16).place).toMatchObject({ passageId: 'm16-5-12', top: null });
+    });
+
+    it('is forgotten in a chapter with no entries', () => {
+        const none = arrive(over.id, r15(39), reader([1], 'Matt', 17), ways[0], (r) => (r.chapter === 17 ? [] : listOf(r)));
+        expect(none).toMatchObject({ chapter: 17, passageId: null, top: null });
+        const back = step(none, r16(1), []).place;
+        expect(step(back, r16(1), matt16).place).toMatchObject({ passageId: over.id, top: null });
+    });
+
+    it('is forgotten for another commentary, though that one uses the same id', () => {
+        const waiting = answerReader(reading(over.id, r15(39)), r16(1), matt15).place;
+        const chosen = chooseResource(waiting, 'haydock');
+        expect(chosen).toMatchObject({ passageId: null, top: null });
+        expect(resolvePassage(chosen, r16(1), matt16)).toMatchObject({ passageId: over.id, top: null });
+        expect(chooseResource(waiting, waiting.resourceId!)).toBe(waiting);
+    });
+
+    it('once arrived, a passage chosen by hand stays, and so does one in a place saved without the flag', () => {
+        const arrived = arrive(over.id, r15(39), r16(1), ways[0]);
+        const byHand = choosePassage(arrived, 'm16-13-19');
+        expect(resolvePassage(byHand, r16(1), matt16)).toBe(byHand);
+        const { arriving: _, ...older } = reading('m16-13-19', r16(1));
+        expect(resolvePassage(older, r16(1), matt16)).toBe(older);
+    });
+
+    it('has no line under the bar for a selection it covers in the new chapter', () => {
+        const went = arrive(over.id, r15(39), r16(1), ways[2]);
+        expect(went.following).toBe(false);
+        expect(readerLine(went, r16(1), matt16)).toBeNull();
+        expect(readerLine(went, r16(5), matt16)).toEqual({ kind: 'selected', passageId: 'm16-5-12' });
     });
 });
 
@@ -294,6 +503,9 @@ describe('saving', () => {
         expect(samePlace({ ...a, passageId: 'm1-2' }, a)).toBe(false);
         expect(samePlace({ ...a, answered: reader([2, 3]) }, a)).toBe(false);
         expect(samePlace({ ...a, following: false }, a)).toBe(false);
+        expect(samePlace({ ...a, arriving: true }, a)).toBe(false);
+        // A place saved before the flag existed is one that has arrived
+        expect(samePlace({ ...a, arriving: undefined }, a)).toBe(true);
     });
 });
 
