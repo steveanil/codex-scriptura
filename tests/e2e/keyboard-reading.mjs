@@ -426,9 +426,11 @@ await listen();
     await page.waitForFunction(() => document.activeElement?.classList.contains('passage-ref'), null, { timeout: 15000 }).catch(() => {});
     let a = await at();
     check('Open commentary takes the focus to it', a.place === 'rail' && a.kind === 'passage-ref', say(a));
+    // The bar comes first, the passage under it when it has been read
+    await page.waitForSelector('.study-rail .page-link', { timeout: 15000 });
     const passed = [];
     let href = null;
-    for (let i = 0; i < 40 && !href; i++) {
+    for (let i = 0; i < 12 && !href; i++) {
         await press('Tab');
         const link = await page.evaluate(() => (document.activeElement.matches('.study-rail .page-link') ? document.activeElement.href : null));
         passed.push((await at()).name?.slice(0, 20));
@@ -657,9 +659,9 @@ await ensureTranslationInstalled(page, 'WEB');
             const p = await pane(i).locator('.verse[data-verse="2"]').evaluate((el) => {
                 const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
                 for (let n = w.nextNode(); n; n = w.nextNode()) {
-                    const k = n.textContent.indexOf('darkness');
+                    const k = n.textContent.indexOf('arkness');
                     if (k < 0) continue;
-                    const r = document.createRange(); r.setStart(n, k + 1); r.setEnd(n, k + 6);
+                    const r = document.createRange(); r.setStart(n, k); r.setEnd(n, k + 5);
                     const b = r.getBoundingClientRect();
                     return [b.left + b.width / 2, b.top + b.height / 2];
                 }
