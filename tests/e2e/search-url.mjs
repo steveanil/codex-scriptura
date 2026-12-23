@@ -10,7 +10,7 @@
 import { BASE, ensureServer, ensureTranslationInstalled, launch, makeChecker, openReader } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish } = makeChecker();
+const { check, finish } = makeChecker({ plan: 53 });
 
 const ctx = await launch();
 const page = await ctx.newPage();

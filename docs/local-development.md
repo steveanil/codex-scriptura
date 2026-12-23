@@ -74,3 +74,17 @@ When you start the dev server (`pnpm dev`) and load `http://localhost:5173`, `sr
 A dataset you regenerate with the pipeline reinstalls on its own at the next load, because its manifest version changes.
 
 *Tip: to test a first boot from scratch, open Chrome DevTools → Application → Storage → Clear site data. The dev service worker serves stale modules; block or unregister it when testing in a browser (see `.claude/skills/verify`).*
+
+## Browser Suites
+
+`tests/e2e/*.mjs` drive the app in headless system Chrome (`CHROME_PATH` to name another); each has a `pnpm test:e2e:...` script. They need `static/data/` and do not run in CI. The suite that checks reading offline serves a production build: run `pnpm build` first.
+
+Each suite makes the state it starts from and checks it before its first assertion: KJV, WEB and OEB installed and nothing else, factory settings, one pane on Genesis 1, no annotations. The first run on a new profile installs the library, which takes a minute or two. The profile, `.e2e/chrome-profile` by default, belongs to the suites and is cleared each time, so never name one you read with.
+
+To run suites side by side, give each its own port and profile; an empty directory is a new profile:
+
+```bash
+E2E_PORT=5301 E2E_PROFILE=/tmp/e2e-a pnpm test:e2e
+```
+
+A suite says `ALL PASS` only when every check it planned ran and passed. One that stops early exits 1 and says how far it got, and what a run cannot measure is listed as `NOT MEASURED`. A new suite passes its number of checks to `makeChecker({ plan })`; when you add a check, raise it. No suite needs the Internet Archive; `E2E_NETWORK=1` also checks that a link to a scan still resolves there.

@@ -8,10 +8,10 @@
  * Run with `pnpm test:e2e:partial-settings`. It uses the shared profile and
  * puts the profile's own settings record back at the end, pass or fail.
  */
-import { BASE, ensureServer, launch, makeChecker } from './harness.mjs';
+import { BASE, ensureServer, launch, makeChecker, openReader } from './harness.mjs';
 
 await ensureServer();
-const { check, finish } = makeChecker();
+const { check, finish } = makeChecker({ plan: 6 });
 
 /** Run in a page of the app's origin that is not the app, so nothing else reads or writes the record meanwhile. */
 function settingsRecord(page, write) {
@@ -37,6 +37,8 @@ const page = await ctx.newPage();
 const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(e.message.split('\n')[0]));
 
+// The app has to have run once: a profile it never opened has no database to write to
+await openReader(page);
 await page.goto(`${BASE}/robots.txt`);
 const original = await settingsRecord(page);
 try {
