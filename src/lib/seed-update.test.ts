@@ -200,14 +200,16 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s, when its update goe
         expect(await held(id)).toEqual(before);
         await seedEnhancements();
         repair?.();
-        expect(await held(id)).toEqual({ ...before, postings: [], postingsReceipt: undefined });
+        // The postings go whatever became of the update: this deploy no longer tags the translation
+        const kept = { ...before, postings: [], postingsReceipt: undefined };
+        expect(await held(id)).toEqual(kept);
         expect(seedStatus.failures).toEqual([{ dataset: `${id} text`, message: expect.stringMatching(fault.reason), kept: true }]);
         expect(await capabilities(id)).toEqual(WITHDRAWN);
         expect((await db.translations.get(id))?.verseCount).toBe(3);
 
         // A later start without a network opens on the same copy
         await start({});
-        expect((await held(id)).verses).toEqual(before.verses);
+        expect(await held(id)).toEqual(kept);
         expect(translationLibrary.isInstalled(id)).toBe(true);
         expect(await capabilities(id)).toEqual(WITHDRAWN);
 
