@@ -300,7 +300,7 @@
     }
     .book-btn.active,
     .chapter-btn.active {
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         background: var(--color-accent-subtle);
         font-weight: 700;
     }

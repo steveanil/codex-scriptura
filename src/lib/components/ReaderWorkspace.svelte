@@ -1234,7 +1234,7 @@
         transition: all var(--transition-fast);
     }
     .breadcrumb-item:hover {
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         background: var(--color-accent-subtle);
     }
 

@@ -548,7 +548,7 @@
     .ref-place { flex: none; white-space: nowrap; font-weight: 400; color: var(--color-text-secondary); }
     .passage-ref svg { flex: none; margin-left: auto; color: var(--color-text-secondary); }
     .follow-toggle { padding: 0 var(--space-2); font-family: var(--font-ui); font-size: 0.75rem; font-weight: 500; }
-    .follow-toggle[aria-pressed='true'] { color: var(--color-accent); background: var(--color-accent-subtle); border-color: var(--color-accent); }
+    .follow-toggle[aria-pressed='true'] { color: var(--color-text-primary); background: var(--color-accent-subtle); border-color: var(--color-accent); }
     .follow-toggle[aria-pressed='false'] { border-color: var(--color-border); }
 
     .reader-line {

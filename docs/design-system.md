@@ -29,6 +29,14 @@ Two governing habits:
 - The accent means "interactive or selected" and nothing else.
   `--color-mark` is the one attention colour (search hit, jump flash,
   lineage seed). Categorical colour comes from the `--cat-*` pool.
+- Text on an accent wash (`--color-accent-subtle`, or a `color-mix` of the
+  accent with transparent) is `--color-text-primary`, never the accent: the
+  accent is tuned for text on a plain surface, and its own tint behind it
+  takes that away. A selected state or a link on a wash also has a border,
+  a weight, an underline or an icon, so nothing hangs on the text colour.
+  `src/lib/accent-wash.test.ts` finds every wash in the sources and fails
+  when text on one is under 4.5:1 (an icon under 3:1) in either theme with
+  any preset.
 
 ## Elevation
 
