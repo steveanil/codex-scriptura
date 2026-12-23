@@ -31,13 +31,37 @@ describe('the capability policy built into the app (issue #562)', () => {
         }
     });
 
-    it('is applied to every read of the catalog: nothing else in the app reads the records past it', () => {
+    // Every way to reach the translations table or the db package's own readers of it
+    const REACHES_THE_TABLE = [
+        /\bget(Installed)?Translations\b/,
+        /\bdb\s*[?!]?\s*\.\s*translations\b/,
+        /\bdb\s*\[/,
+        /\btables?\s*(<[^>]*>)?\s*\(?\s*['"`]translations['"`]/,
+        /\bdb\s*\.\s*tables\b/,
+        /\{[^{}]*\btranslations\b[^{}]*\}\s*=\s*db\b/,
+    ];
+    const reaches = (code: string) => REACHES_THE_TABLE.some((pattern) => pattern.test(code));
+    /** The files that may, and why the policy is not needed there. */
+    const EXCEPTIONS: Record<string, string> = {
+        'lib/translation-capabilities.ts': 'applies the policy',
+        'lib/seed.ts': 'writes the records; what it reads back only decides the next write and is never shown',
+    };
+
+    it.each([
+        'await getTranslations()', 'getInstalledTranslations()', 'db.translations.toArray()', 'db.translations.get(id)', 'db.translations.bulkGet(ids)',
+        'db.translations.toCollection()', "db.translations.orderBy('id')", 'db\n    .translations\n    .where(x)', "db['translations'].get(id)",
+        "db.table('translations').toArray()", 'db.table<Translation>("translations")', 'const { verses, translations } = db;', 'db.tables.find((t) => t.name === name)',
+    ])('the check below notices %j', (code) => expect(reaches(code)).toBe(true));
+
+    it.each(['await getInstalledTranslationIds()', 'const { translations } = props;', 'translationLibrary.catalog', 'db.verses.get(id)'])('and is not set off by %j', (code) => expect(reaches(code)).toBe(false));
+
+    it('is applied to every read of the catalog: nothing else in the app touches the table', () => {
         const src = join(import.meta.dirname, '..');
         const walk = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
             const path = join(dir, name);
             return statSync(path).isDirectory() ? walk(path) : /\.(ts|svelte)$/.test(name) && !/\.test\.ts$/.test(name) ? [path] : [];
         });
-        const readers = walk(src).filter((p) => /\b(getTranslations|getInstalledTranslations)\b|\bdb\.translations\.(toArray|where|filter|each)\b/.test(readFileSync(p, 'utf8')));
-        expect(readers.map((p) => relative(src, p))).toEqual(['lib/translation-capabilities.ts']);
+        const readers = walk(src).filter((p) => reaches(readFileSync(p, 'utf8'))).map((p) => relative(src, p));
+        expect(readers.sort()).toEqual(Object.keys(EXCEPTIONS).sort());
     });
 });
