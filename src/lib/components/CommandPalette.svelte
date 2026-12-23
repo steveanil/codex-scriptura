@@ -182,9 +182,10 @@
             });
         }
 
-        // 3. Open commentary: the rail's own menu item, so only where a reader is
+        // 3. Open commentary: the rail's own menu item, so only where a reader is,
+        // and not with the annotation drawer lying over the rail
         const words = qlc.split(/\s+/);
-        if (page.url.pathname === '/read' && words.some(strongWord) && words.every((w) => w === 'open' || strongWord(w))) {
+        if (page.url.pathname === '/read' && !ui.annotationSidebarOpen && words.some(strongWord) && words.every((w) => w === 'open' || strongWord(w))) {
             // Where it opens and no passage: a tab already open keeps its own place
             const sublabel = ui.splitRail ? "In the first pane's Study rail" : 'In the Study rail';
             nav.push({ id: 'open-commentary', type: 'navigate', label: 'Open commentary', sublabel, url: '', run: () => ui.openCommentary() });

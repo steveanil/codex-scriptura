@@ -114,6 +114,7 @@ describe('CommandPalette note search (issue #47)', () => {
 describe('CommandPalette Open commentary (issue #570)', () => {
     const CATENA = [{ datasetId: 'commentary:catena-aurea', resource: { title: 'Catena Aurea' } }];
     beforeEach(() => {
+        ui.annotationSidebarOpen = false;
         appState.page.url = new URL('http://localhost/read?book=John&chapter=3');
         installed.list = CATENA;
         installed.load = async () => installed.list;
@@ -121,7 +122,7 @@ describe('CommandPalette Open commentary (issue #570)', () => {
         ui.splitRail = false;
         nav.goto.mockClear();
     });
-    afterEach(() => { verseHits.ids = []; ui.splitRail = false; });
+    afterEach(() => { verseHits.ids = []; ui.splitRail = false; ui.annotationSidebarOpen = false; });
 
     async function typeQuery(value: string) {
         render(CommandPalette);
@@ -196,6 +197,20 @@ describe('CommandPalette Open commentary (issue #570)', () => {
         await typeQuery('commentary');
         await new Promise((r) => setTimeout(r, 150));
         expect(offered()).toBe(false);
+    });
+
+    it('is not offered with the annotation drawer over the rail, where index 0 is what it was without the entry, and is once it is closed', async () => {
+        verseHits.ids = ['Gen.1.1'];
+        ui.annotationSidebarOpen = true;
+        await typeQuery('commentary');
+        await waitFor(() => expect(first()).toBe('Genesis 1:1'));
+        await new Promise((r) => setTimeout(r, 150));
+        expect(offered()).toBe(false);
+        expect(first()).toBe('Genesis 1:1');
+        cleanup();
+        ui.annotationSidebarOpen = false;
+        await typeQuery('commentary');
+        await waitFor(() => expect(first()).toBe('Open commentary'));
     });
 
     // A tab already open keeps its own place, so no passage is promised, whatever the address says

@@ -158,7 +158,7 @@ Four modes (a segmented control; `Alt+M` cycles it), live-as-you-type, with a te
 - **Verse text search** - top 5 verses from the active translation (index cached, rebuilt on translation change).
 - **Note search** - top 3 of your notes, matched the same way as Search's Annotations mode (body and tag names, every word).
 - Grouped results, full keyboard navigation, mouse hover-select, Esc/backdrop close, empty-state hint.
-- **Open commentary** - its one action, offered in the reader for five or more letters of "commentary" or of a word in an installed commentary's title ("catena"). Opens the Commentary tab, in the first pane when the reader is split. No other app commands yet (no toggling theme or opening settings).
+- **Open commentary** - its one action, offered in the reader while the Annotations drawer is closed, for five or more letters of "commentary" or of a word in an installed commentary's title ("catena"). Opens the Commentary tab, in the first pane when the reader is split. No other app commands yet (no toggling theme or opening settings).
 
 ---
 
@@ -272,7 +272,7 @@ Things a reader of this document might assume exist but do not. Kept here so the
 - **Backup merge does not carry deletions** - a record deleted in one browser comes back when a backup that still holds it is merged; deletion records arrive with sync (#59, #62).
 - **Tag colors are unused** - stored tag colors are never shown or editable. (Filtering by tag is `#tag` in Search's Annotations mode; maintenance is Settings > Tags.)
 - **Bookmark and memorization** annotation types exist in the data model with zero UI.
-- **Command palette has one action** - "Open commentary", in the reader; the rest is navigation and search, and there is no `>` syntax.
+- **Command palette has one action** - "Open commentary", in the reader while the Annotations drawer is closed; the rest is navigation and search, and there is no `>` syntax.
 - **No keyboard navigation of search-page results** (palette only).
 - **No pan/zoom** on the canon ring, neighborhood graph, or genealogy tree (scroll container only); no search within the genealogy tree.
 - **No share action** - clipboard copy only (verse text with its reference); no share sheet or link.

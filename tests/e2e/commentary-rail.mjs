@@ -374,6 +374,34 @@ await page.keyboard.press('Enter');
 await page.waitForFunction(() => document.activeElement?.classList.contains('passage-ref'), null, { timeout: 5000 }).catch(() => {});
 check('palette: and it opens on the place the tab kept', await passageOnShow(page) === pinned && await focusedClass() === 'passage-ref', `${await passageOnShow(page)}, focus on ${await focusedClass()}`);
 
+// The annotation drawer lies over the rail, so the entry waits until it is closed, and the note being written is left alone
+await soloJohn3();
+await page.locator('.verse[data-verse="3"]').click();
+await page.locator('.selection-toolbar').getByRole('button', { name: 'Note', exact: true }).click();
+const draft = page.locator('.annotation-sidebar.open .note-textarea');
+await draft.click();
+await page.keyboard.type('half a note');
+await page.keyboard.press('Control+k');
+await page.waitForFunction(() => document.activeElement?.classList.contains('palette-input'), null, { timeout: 10000 });
+await page.keyboard.type('commentary', { delay: 30 });
+// The verse hits, or that there are none, say the list has been worked out
+await page.waitForSelector('.palette .result-item, .palette-empty', { timeout: 10000 });
+await page.waitForTimeout(500);
+const offeredOverDrawer = await paletteEntry().count();
+await page.keyboard.press('Escape');
+await page.waitForSelector('.palette', { state: 'detached', timeout: 5000 });
+const draftText = await draft.inputValue().catch(() => 'the drawer is gone');
+check('annotation drawer open: the palette does not offer the commentary, and the half typed note is as it was', offeredOverDrawer === 0 && draftText === 'half a note', `${offeredOverDrawer} entries, "${draftText}"`);
+await page.locator('.annotation-sidebar .close-btn').click();
+await page.waitForSelector('.annotation-sidebar', { state: 'detached', timeout: 5000 });
+await fromPalette('commentary');
+const reached = await page.evaluate(() => {
+    const ref = document.querySelector('.commentary-panel .passage-ref');
+    const r = ref.getBoundingClientRect();
+    return document.activeElement === ref && ref.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+});
+check('annotation drawer closed: the entry is back, and it opens the commentary with nothing over it', reached);
+
 // Two panes: the first pane opens it, and the entry says so
 await soloJohn3();
 await page.keyboard.press('Control+\\');
