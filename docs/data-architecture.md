@@ -84,7 +84,7 @@ The ids below are the keys of `SOURCES` in `core/source-registry.ts`; "pinned" m
 | `bsb-text` | Berean Standard Bible | Public domain | text | eBible USFX; its Strong's tagging is not shipped (issue #562); checksum-accepted |
 | `ylt-text` | Young's Literal Translation (1898) | Public domain | text | eBible USFX, untagged; checksum-accepted |
 | `dby-text` | Darby Translation (1890) | Public domain | text | eBible USFX, Strong's-tagged and word-aligned; checksum-accepted |
-| `oshb-morphhb` | OpenScriptures Hebrew Bible (morphhb / WLC) | CC BY 4.0 | morphology | Feeds the WEB OT Strong's derivation (issue #134); not shipped as a reading text; pinned |
+| `oshb-morphhb` | OpenScriptures Hebrew Bible (morphhb / WLC) | CC BY 4.0 | morphology | Feeds the WEB OT Strong's derivation (issue #134) and places UBS's Hebrew verse numbers in the cross-references (issue #283); not shipped as a reading text; pinned |
 | `byzantine-majority-text` | Robinson-Pierpont Byzantine Majority Text | Public domain | morphology | Feeds the WEB NT Strong's derivation (issue #134); not shipped as a reading text; pinned |
 | `naves` | Nave's Topical Bible (CrossWire SWORD module) | Public domain | topics | Topical index; checksum-accepted |
 
@@ -171,7 +171,7 @@ Each data domain has its own precedence rules. "Precedence" means: when displayi
 | Priority | Source | Role |
 |---|---|---|
 | 1 | OpenBible/TSK | Primary - verse-to-verse links with community vote weights |
-| 2 | OT-NT-Reference-Map / UBS Parallel Passages | Type classification overlay - the only source of `quotation`. UBS verse pairs are typed from their per-word match data (quotation when at least half the NT verse fully matches, or a five-word run does); OT-NT chapter pairs carry curated q/a/p codes, and a chapter-level quotation needs the verse pair attested at 3 votes. The higher-priority label wins when both match; see `parse-typed-overlays.ts` |
+| 2 | OT-NT-Reference-Map / UBS Parallel Passages | Type classification overlay - the only source of `quotation`. UBS verse pairs are typed from their per-word match data (quotation when at least half the NT verse fully matches, or a five-word run does); OT-NT chapter pairs carry curated q/a/p codes, and a chapter-level quotation needs the verse pair attested at 3 votes. The higher-priority label wins when both match; see `parse-typed-overlays.ts`. UBS numbers the Hebrew Bible as the BHS does (Ps 22:2 for Ps 22:1), so each reference is turned into its canonical verse first; one with no single English verse makes no pair and is named in the import output |
 | 3 | (future) STEPBible | Enrichment - additional typed cross-references |
 
 **One record per pair:** OpenBible lists ~42K pairs in both directions with independent votes. The importer collapses every row onto one undirected pair, oriented canonically (`sourceVerse` is the later verse in canon order, `targetVerse` the earlier - so quotations and allusions are always stored NT -> OT), with `votes` = the max either listing received and the type classified once from that. Readers query both indexes and show a pair at both ends; the graph never double-counts it.
@@ -389,6 +389,7 @@ The pipeline logic lives in `packages/data-pipeline/src/importers/`, with thin t
 - `importers/import-genealogy.ts` - Theographic family columns (primary) + BibleData supplement → `genealogy.json`
 - `importers/import-hebrew-strongs.ts` / `import-greek-strongs.ts` (entry: `import-lexicon.ts`) - BibleData Strong's CSV and OpenScriptures Strong's dictionary → `lexicon-hebrew.json`, `lexicon-greek.json`
 - `importers/parse-typed-overlays.ts` - OT-NT-Reference-Map + UBS overlays → typed edge lookup for the cross-reference importer
+- `core/bhs-versification.ts` - Hebrew-Bible verse numbers in the canonical numbering (D18), read from morphhb's `VerseMap.xml`; used by the WEB's Strong's derivation and the UBS overlay, and the `bhs` scheme #435 builds on
 - `importers/import-osis.ts` / `import-usfx.ts` (entries: `import-kjv-osis.ts`, `import-web-usfx.ts`) - Bible text importers
 - `core/validate-texts.ts` (entry: `validate-texts.ts`) - corpus invariant stage (issue #321), runs at the end of `import:all` and fails the pipeline on a hard error; structural checks against `core/kjv-versification.ts` (a generated per-chapter verse-count table, regenerate with `pnpm run generate:versification`) plus text-shape and alignment invariants; `core/golden.ts` is the anchor checker `golden-texts.test.ts` uses
 
@@ -403,6 +404,7 @@ packages/data-pipeline/src/
     conflict-store.ts            - conflict record accumulation → conflicts.json
     import-runs.ts               - import-run ledger → _metadata/import-runs.json
     validate-texts.ts            - versification validation stage
+    bhs-versification.ts         - Hebrew verse numbers → canonical verses
     csv.ts / xml.ts / paths.ts   - RFC 4180 CSV parser, note-safe XML helpers, path constants
     types.ts                     - pipeline-specific types (ImportRun, SourceRef, etc.)
   importers/                     ← individual dataset importers (see 7.1)
