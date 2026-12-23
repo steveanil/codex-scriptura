@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
-import { BASE, eachPassage, ensureServer, launch, makeChecker, openOutline, openReader, showPassage } from './harness.mjs';
+import { BASE, eachPassage, ensureServer, launch, makeChecker, openOutline, openReader, passageOnShow, showPassage } from './harness.mjs';
 
 const shots = process.argv[2];
 const server = await ensureServer();
@@ -312,6 +312,211 @@ for (const [w, h] of [[390, 844], [320, 568]]) {
 check('the status line wraps onto a second row in at least one of those layouts', wrapped > 0, `${wrapped} wrapped`);
 await page.locator('.rail-scrim').click({ position: { x: 195, y: 80 } }).catch(() => {});
 await page.setViewportSize({ width: 1440, height: 900 });
+await ctx.close();
+
+// ── From the command palette (issue #570) ──
+// Typed with real keys: the shortcut, the word, Enter. The rail opens on the chapter's first passage, focus goes into it.
+const inRail = () => page.evaluate(() => !!document.activeElement?.closest('.study-rail'));
+const focusedClass = () => page.evaluate(() => { const e = document.activeElement; return !e || e === document.body ? 'the page' : e.classList[0] ?? e.tagName; });
+async function typeInPalette(text, delay = 30) {
+    await page.keyboard.press('Control+k');
+    await page.waitForFunction(() => document.activeElement?.classList.contains('palette-input'), null, { timeout: 10000 });
+    await page.keyboard.type(text, { delay });
+    await page.waitForSelector('.result-item:has-text("Open commentary")', { timeout: 10000 });
+}
+const paletteEntry = () => page.locator('.result-item', { hasText: 'Open commentary' });
+async function fromPalette(text) {
+    await typeInPalette(text);
+    const top = await page.locator('.result-item .result-label').first().innerText();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.commentary-panel .entry', { timeout: 20000 });
+    await page.waitForFunction(() => !!document.activeElement?.closest('.study-rail'), null, { timeout: 5000 }).catch(() => {});
+    return top;
+}
+const firstPassageOfJohn3 = async () => {
+    const id = await passageOnShow(page);
+    const ref = await page.locator('.commentary-panel .ref-name').first().innerText();
+    return { ok: !!id?.startsWith('catena-john-3-') && /^John 3:1(\D|$)/.test(ref), detail: `${id} ${ref}` };
+};
+async function soloJohn3() {
+    await page.goto(`${BASE}/read?book=John&chapter=3`);
+    await page.waitForSelector('.verse[data-verse="1"]', { timeout: 60000 });
+    if (await page.locator('.wn-got-it').count() > 0) await page.click('.wn-got-it');
+    if (await page.locator('.study-rail').count() > 0) await page.click('.study-rail .rail-close');
+}
+
+ctx = await launch();
+page = await ctx.newPage();
+watch(page);
+await openReader(page);
+await soloJohn3();
+check('palette: "commentary" puts Open commentary first', await fromPalette('commentary') === 'Open commentary');
+let shown = await firstPassageOfJohn3();
+check('palette: Enter opens the Commentary tab on the first passage of the chapter being read', shown.ok, shown.detail);
+check('palette: focus is inside the rail once the palette closes', await inRail(), await page.evaluate(() => document.activeElement?.className || document.activeElement?.tagName));
+await page.keyboard.press('Tab');
+check('palette: the next Tab stays inside the rail', await inRail(), await page.evaluate(() => document.activeElement?.className || document.activeElement?.tagName));
+
+// A tab already open keeps its own place, so the entry names no passage
+await page.goto(`${BASE}/read?book=Matt&chapter=5`);
+await page.waitForSelector('.verse[data-verse="1"]', { timeout: 60000 });
+await fromPalette('commentary');
+await page.click('.commentary-panel .follow-toggle');
+const pinned = await passageOnShow(page);
+await page.click('#book-selector-toggle');
+await page.fill('.picker-input', 'John 3');
+await page.keyboard.press('Enter');
+await page.waitForFunction(() => document.querySelector('.chapter-heading')?.textContent?.trim() === 'John 3', null, { timeout: 20000 });
+await typeInPalette('commentary');
+const pinnedSub = await paletteEntry().locator('.result-sublabel').innerText();
+check('palette: with the commentary pinned to Matthew 5 and the reader on John 3, the entry says only where it opens', !!pinned?.startsWith('catena-matt-5-') && pinnedSub === 'In the Study rail', `${pinned}: "${pinnedSub}"`);
+await page.keyboard.press('Enter');
+await page.waitForFunction(() => document.activeElement?.classList.contains('passage-ref'), null, { timeout: 5000 }).catch(() => {});
+check('palette: and it opens on the place the tab kept', await passageOnShow(page) === pinned && await focusedClass() === 'passage-ref', `${await passageOnShow(page)}, focus on ${await focusedClass()}`);
+
+// The annotation drawer lies over the rail, so the entry waits until it is closed, and the note being written is left alone
+await soloJohn3();
+await page.locator('.verse[data-verse="3"]').click();
+await page.locator('.selection-toolbar').getByRole('button', { name: 'Note', exact: true }).click();
+const draft = page.locator('.annotation-sidebar.open .note-textarea');
+await draft.click();
+await page.keyboard.type('half a note');
+await page.keyboard.press('Control+k');
+await page.waitForFunction(() => document.activeElement?.classList.contains('palette-input'), null, { timeout: 10000 });
+await page.keyboard.type('commentary', { delay: 30 });
+// The verse hits, or that there are none, say the list has been worked out
+await page.waitForSelector('.palette .result-item, .palette-empty', { timeout: 10000 });
+await page.waitForTimeout(500);
+const offeredOverDrawer = await paletteEntry().count();
+await page.keyboard.press('Escape');
+await page.waitForSelector('.palette', { state: 'detached', timeout: 5000 });
+const draftText = await draft.inputValue().catch(() => 'the drawer is gone');
+check('annotation drawer open: the palette does not offer the commentary, and the half typed note is as it was', offeredOverDrawer === 0 && draftText === 'half a note', `${offeredOverDrawer} entries, "${draftText}"`);
+await page.locator('.annotation-sidebar .close-btn').click();
+await page.waitForSelector('.annotation-sidebar', { state: 'detached', timeout: 5000 });
+await fromPalette('commentary');
+const reached = await page.evaluate(() => {
+    const ref = document.querySelector('.commentary-panel .passage-ref');
+    const r = ref.getBoundingClientRect();
+    return document.activeElement === ref && ref.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+});
+check('annotation drawer closed: the entry is back, and it opens the commentary with nothing over it', reached);
+
+// Two panes: the first pane opens it, and the entry says so
+await soloJohn3();
+await page.keyboard.press('Control+\\');
+await page.waitForSelector('.pane-extra', { timeout: 10000 });
+await page.waitForTimeout(600);
+await typeInPalette('commentary');
+const splitSub = await paletteEntry().locator('.result-sublabel').innerText();
+check('two panes: the entry names the first pane, and no chapter', splitSub === "In the first pane's Study rail", splitSub);
+await page.keyboard.press('Enter');
+await page.waitForSelector('.commentary-panel .entry', { timeout: 20000 });
+const panes = await page.evaluate(() => ({ panels: document.querySelectorAll('.commentary-panel').length, inExtra: !!document.querySelector('.commentary-panel')?.closest('.pane-extra') }));
+shown = await firstPassageOfJohn3();
+check('two panes: the commentary opens in the first pane only, on its first passage', panes.panels === 1 && !panes.inExtra && shown.ok, `${JSON.stringify(panes)} ${shown.detail}`);
+await page.keyboard.press('Control+\\');
+await page.waitForSelector('.pane-extra', { state: 'detached', timeout: 10000 });
+await ctx.close();
+
+ctx = await launch({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+page = await ctx.newPage();
+watch(page);
+await soloJohn3();
+await fromPalette('catena');
+shown = await firstPassageOfJohn3();
+const sheet = await page.locator('.study-rail').boundingBox();
+check('phone (emulated touch): the palette opens the commentary sheet on the first passage', shown.ok && !!sheet && sheet.width <= 390, `${shown.detail} ${JSON.stringify(sheet)}`);
+check('phone: focus is inside the sheet', await inRail());
+await ctx.close();
+
+// ── From the palette, with the list of commentaries slow to come ──
+// With no network the panel reads its list from the resources table. A held transaction keeps that table waiting, as a
+// long write would; the panel then has no passage bar for as long as the test likes, and what the reader does meanwhile decides.
+ctx = await launch();
+await ctx.route('**/data/manifest.json', (route) => route.abort());
+page = await ctx.newPage();
+watch(page);
+await openReader(page);
+const holdList = () => page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('codex-scriptura');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+        const store = open.result.transaction('resources', 'readwrite').objectStore('resources');
+        window.__listHeld = true;
+        const keep = () => { store.count().onsuccess = () => { if (window.__listHeld) keep(); else open.result.close(); }; };
+        keep();
+        resolve();
+    };
+}));
+const letListCome = async () => {
+    const waited = /Loading the commentary list/.test(await page.locator('.commentary-panel').innerText().catch(() => ''));
+    await page.evaluate(() => { window.__listHeld = false; });
+    return waited;
+};
+const barDrawn = async () => { await page.waitForSelector('.commentary-panel .passage-ref', { timeout: 10000 }).catch(() => {}); await page.waitForTimeout(400); };
+async function askWhileHeld() {
+    await soloJohn3();
+    await holdList();
+    await typeInPalette('commentary');
+}
+
+await askWhileHeld();
+const entryBox = await paletteEntry().boundingBox();
+await page.mouse.click(entryBox.x + entryBox.width / 2, entryBox.y + entryBox.height / 2);
+await page.waitForTimeout(3500);
+const meanwhile = await focusedClass();
+let waited = await letListCome();
+await barDrawn();
+check('slow list, the entry clicked and nothing done since: focus lands on the passage reference when it comes, 3.5 s later', waited && meanwhile === 'the page' && await focusedClass() === 'passage-ref', `meanwhile on ${meanwhile}, then on ${await focusedClass()}`);
+
+await soloJohn3();
+await page.click('.rail-toggle-btn');
+await page.locator('.rail-empty-item').first().click();
+await holdList();
+await typeInPalette('commentary');
+await page.keyboard.press('Enter');
+await page.waitForSelector('.commentary-panel');
+await page.locator('.study-rail .rail-tab', { hasText: "Who's here" }).click();
+await page.click('#book-selector-toggle');
+await page.locator('.picker-input').click();
+const sentence = 'words typed for longer than three seconds';
+await page.keyboard.type(sentence, { delay: 90 });
+const typedIn = await page.locator('.picker-input').inputValue().catch(() => 'the input is gone');
+await letListCome();
+await page.waitForTimeout(400);
+check('slow list, another tab opened and typing in an input: every letter lands there and focus stays', typedIn === sentence && await focusedClass() === 'picker-input', `"${typedIn}", focus on ${await focusedClass()}`);
+
+await askWhileHeld();
+await page.keyboard.press('Enter');
+await page.waitForSelector('.commentary-panel');
+const versePoint = await page.locator('.verse[data-verse="3"]').evaluate((v) => { const r = v.getClientRects()[0]; return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+await page.mouse.click(versePoint.x, versePoint.y);
+await page.waitForSelector('.verse[data-verse="3"].selected', { timeout: 5000 }).catch(() => {});
+waited = await letListCome();
+await barDrawn();
+check('slow list, a verse clicked: it is selected and focus is not taken from the text', waited && await page.locator('.verse[data-verse="3"].selected').count() === 1 && await focusedClass() === 'the page', `focus on ${await focusedClass()}`);
+
+await askWhileHeld();
+await page.keyboard.press('Enter');
+await page.waitForSelector('.commentary-panel');
+// The palette was the last thing on the page, so a first Tab can leave it before the next comes in at the top
+for (let i = 0; i < 4 && await focusedClass() === 'the page'; i++) await page.keyboard.press('Tab');
+const tabbedTo = await focusedClass();
+waited = await letListCome();
+await barDrawn();
+check('slow list, Tab to another control: focus stays on it', waited && tabbedTo !== 'the page' && await focusedClass() === tabbedTo, `on ${tabbedTo}, then on ${await focusedClass()}`);
+
+await askWhileHeld();
+await page.keyboard.press('Enter');
+await page.waitForSelector('.commentary-panel');
+await typeInPalette('commentary', 380);
+const askedAgain = { text: await page.locator('.palette-input').inputValue(), focus: await focusedClass() };
+await page.keyboard.press('Enter');
+await page.waitForSelector('.palette', { state: 'detached', timeout: 5000 }).catch(() => {});
+waited = await letListCome();
+await barDrawn();
+check('slow list, asked a second time: the palette keeps focus while it is typed in, and the second is answered', waited && askedAgain.text === 'commentary' && askedAgain.focus === 'palette-input' && await focusedClass() === 'passage-ref', `"${askedAgain.text}" on ${askedAgain.focus}, then on ${await focusedClass()}`);
 await ctx.close();
 
 // ── Two commentaries ──

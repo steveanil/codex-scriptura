@@ -1,9 +1,10 @@
 <script lang="ts">
     import { onMount } from 'svelte';
     import { goto } from '$app/navigation';
+    import { page } from '$app/state';
     import { parseReference, formatReference, findBook, BOOKS, parseOsisId } from '@codex-scriptura/core';
     import { readerHref } from '$lib/utils/readerHref';
-    import { db } from '@codex-scriptura/db';
+    import { db, getInstalledCommentaries } from '@codex-scriptura/db';
     import { preferences } from '$lib/stores/preferences.svelte';
     import { ui } from '$lib/stores/ui.svelte';
     import { PALETTE_SEARCH_OPTIONS } from '$lib/search/config';
@@ -29,7 +30,16 @@
         label: string;
         sublabel: string;
         url: string;
+        /** An action instead of a destination. */
+        run?: () => void;
     };
+
+    // Words that find "Open commentary": its own name and the words of the
+    // installed commentaries' titles, so the client still names no commentary
+    // itself. Five letters at least on both sides, so a short query keeps what
+    // Enter did before (a verse, a book) and "the" in a title matches nothing.
+    let commentaryWords = $state<string[]>(['commentary']);
+    const strongWord = (w: string) => w.length >= 5 && commentaryWords.some((k) => k.startsWith(w));
 
     let navResults = $state<PaletteResult[]>([]);
     let verseResults = $state<PaletteResult[]>([]);
@@ -76,6 +86,12 @@
         selectedIndex = 0;
         requestAnimationFrame(() => inputEl?.focus());
         buildIndex();
+        getInstalledCommentaries()
+            .then((list) => {
+                commentaryWords = ['commentary', ...list.flatMap((c) => c.resource.title.toLowerCase().split(/\s+/)).filter((w) => w.length >= 5)];
+                if (query.trim()) computeResults();
+            })
+            .catch(() => {});
     }
 
     function close() {
@@ -166,9 +182,18 @@
             });
         }
 
+        // 3. Open commentary: the rail's own menu item, so only where a reader is,
+        // and not with the annotation drawer lying over the rail
+        const words = qlc.split(/\s+/);
+        if (page.url.pathname === '/read' && !ui.annotationSidebarOpen && words.some(strongWord) && words.every((w) => w === 'open' || strongWord(w))) {
+            // Where it opens and no passage: a tab already open keeps its own place
+            const sublabel = ui.splitRail ? "In the first pane's Study rail" : 'In the Study rail';
+            nav.push({ id: 'open-commentary', type: 'navigate', label: 'Open commentary', sublabel, url: '', run: () => ui.openCommentary() });
+        }
+
         navResults = nav;
 
-        // 3. Verse text search (MiniSearch, lazy)
+        // 4. Verse text search (MiniSearch, lazy)
         if (q.length >= 3 && searchIndex) {
             const ids = searchIndex.search(q, PALETTE_SEARCH_OPTIONS).slice(0, 5).map(r => r.id as string);
             // The index stores ids only; the text shown comes from the verses table
@@ -189,7 +214,7 @@
             verseResults = [];
         }
 
-        // 4. Note search: the Annotations search mode's matcher, notes only
+        // 5. Note search: the Annotations search mode's matcher, notes only
         if (q.length >= 3) {
             const noteQuery = parseAnnotationQuery(q);
             const notes = await db.annotations
@@ -221,7 +246,8 @@
     }
 
     function navigate(r: PaletteResult) {
-        goto(r.url);
+        if (r.run) r.run();
+        else goto(r.url);
         close();
     }
 

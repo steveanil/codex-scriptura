@@ -273,6 +273,36 @@
         rail.show({ id: 'commentary', kind: 'commentary', title: 'Commentary' });
     }
 
+    let commentaryFocusWanted = $state(false);
+    /**
+     * For a caller outside the rail (the command palette, issue #570), whose
+     * own control is gone once it closes: open the tab, then move focus into
+     * it. The panel takes the focus when it has drawn its passage bar, however
+     * long that is, unless the reader has moved on by then.
+     */
+    export function openCommentaryAndFocus() {
+        openCommentaryTab();
+        commentaryFocusWanted = true;
+    }
+    function commentaryFocusSettled(taken: boolean) {
+        commentaryFocusWanted = false;
+        // No passage bar to take it, so the rail's own button does
+        if (!taken) scrollEl?.closest('.reader-body')?.querySelector<HTMLElement>('.study-rail .rail-close')?.focus();
+    }
+    // Moving on is a press or a focus anywhere, or the commentary no longer in
+    // front. A key press is not: a screen reader's own keys would count.
+    $effect(() => {
+        if (!commentaryFocusWanted) return;
+        const drop = () => { commentaryFocusWanted = false; };
+        if (activeTab?.kind !== 'commentary') return drop();
+        window.addEventListener('pointerdown', drop, true);
+        window.addEventListener('focusin', drop, true);
+        return () => {
+            window.removeEventListener('pointerdown', drop, true);
+            window.removeEventListener('focusin', drop, true);
+        };
+    });
+
     // The commentary keeps its place in the tab (issue #537), and the panel
     // is its only writer. The qualifier names the commentary; where it is
     // reading is on the panel's own passage bar.
@@ -868,6 +898,8 @@
                         saved={tab.payload as CommentaryPlace | undefined}
                         onSave={saveCommentaryPlace}
                         onResource={nameCommentary}
+                        focusWanted={commentaryFocusWanted}
+                        onFocusSettled={commentaryFocusSettled}
                     />
                 {:else if tab.kind === 'lineage'}
                     {@const p = tab.payload as LineagePayload}
