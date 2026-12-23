@@ -130,8 +130,8 @@ Four modes (a segmented control; `Alt+M` cycles it), live-as-you-type, with a te
 ### Word Study (concordance)
 
 - **Word queries** - exhaustive whole-word concordance in canonical order (uncapped), with an optional "Match word variants" stemmer (loved/loves/loveth...), apostrophe-insensitive matching, per-verse hit counts.
-- **Lemma grouping** (the flagship) - with a word-aligned translation selected, English occurrences group by the underlying Hebrew/Greek lemma ("love" splits into agapao, phileo, ahab...), each group headed by its lexicon entry, surface-form counts, expandable verse lists, and "Every HNNNN occurrence, all renderings".
-- **Strong's queries** (`H7225`, `g26`) - full concordance across tagged translations with a lexicon header card; falls back to all tagged translations with an explanatory note if yours aren't tagged.
+- **Lemma grouping** (the flagship) - with a word-aligned translation selected, English occurrences group by the underlying Hebrew/Greek lemma ("love" splits into agapao, phileo, ahab...), each group headed by its lexicon entry, surface-form counts, expandable verse lists, and "Every HNNNN occurrence, all renderings". In the DBY only main words group, and a group counts its verses: the source gives each English word one number per verse, so a small word ("the", "and") carries a neighbour's number and gets a plain list with the reason (issue #576).
+- **Strong's queries** (`H7225`, `g26`) - full concordance across tagged translations with a lexicon header card; falls back to all tagged translations with an explanatory note if yours aren't tagged. Occurrences are counted only in the KJV; the WEB and the DBY show how many verses match, and in the DBY only main words are marked and some verses are missing, for example where a word is written with a hyphen.
 - **"From the lexicon"** - gloss/lemma/transliteration matches (diacritic-folded) surface below results, expandable, with "See every occurrence".
 
 ### Topics
@@ -221,10 +221,10 @@ Auto-saved. A sticky section rail on the left (scroll-spied; a chip row on phone
 | Translation | License | Strong's | Word-aligned | Notes |
 |---|---|---|---|---|
 | KJV (1769, with Apocrypha) | Public domain | yes | yes | |
-| WEB | Public domain text; CC BY 4.0 as shipped | yes (derived) | no | Strong's tagging derived from OSHB (CC BY 4.0); only translation with words-of-Jesus spans |
+| WEB | Public domain text; CC BY 4.0 as shipped | yes, by verse (derived) | no | Strong's tagging derived from OSHB (CC BY 4.0); only translation with words-of-Jesus spans |
 | BSB | Public domain (2023) | withdrawn | no | The source's Strong's numbers are not shipped (issue #562): it uses none below 1000, so words such as God, earth and love are credited to the wrong originals |
 | ASV (1901) | Public domain | withdrawn | no | As for the BSB (issue #562) |
-| DBY (1890) | Public domain | yes | yes | |
+| DBY (1890) | Public domain | yes, by verse | main words only | The source gives each English word one number per verse, so small words carry a neighbour's number and occurrences cannot be counted (issue #576); hyphenated words have none |
 | YLT (1898) | Public domain | no | no | |
 | OEB | Public domain | no | no | NT + partial OT |
 

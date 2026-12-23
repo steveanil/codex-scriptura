@@ -83,7 +83,7 @@ The ids below are the keys of `SOURCES` in `core/source-registry.ts`; "pinned" m
 | `asv-text` | American Standard Version (1901) | Public domain | text | eBible USFX; its Strong's tagging is not shipped (issue #562); checksum-accepted |
 | `bsb-text` | Berean Standard Bible | Public domain | text | eBible USFX; its Strong's tagging is not shipped (issue #562); checksum-accepted |
 | `ylt-text` | Young's Literal Translation (1898) | Public domain | text | eBible USFX, untagged; checksum-accepted |
-| `dby-text` | Darby Translation (1890) | Public domain | text | eBible USFX, Strong's-tagged and word-aligned; checksum-accepted |
+| `dby-text` | Darby Translation (1890) | Public domain | text | eBible USFX, Strong's-tagged with one number per English word per verse (issue #576); checksum-accepted |
 | `oshb-morphhb` | OpenScriptures Hebrew Bible (morphhb / WLC) | CC BY 4.0 | morphology | Feeds the WEB OT Strong's derivation (issue #134); not shipped as a reading text; pinned |
 | `byzantine-majority-text` | Robinson-Pierpont Byzantine Majority Text | Public domain | morphology | Feeds the WEB NT Strong's derivation (issue #134); not shipped as a reading text; pinned |
 | `naves` | Nave's Topical Bible (CrossWire SWORD module) | Public domain | topics | Topical index; checksum-accepted |
