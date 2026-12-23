@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatasetManifest, DatasetManifestEntry, RawVerse, ResourceDescriptor, StrongsPosting, TranslationMeta } from '@codex-scriptura/core';
 import { strongsIndexDatasetId, translationDatasetId } from '@codex-scriptura/core';
-import { db, getInstalledDataset, strongsSearch } from '@codex-scriptura/db';
+import { db, getChapter, getInstalledDataset, strongsSearch } from '@codex-scriptura/db';
 import { resetDataManifest } from './data-manifest';
 import { seedCritical, seedEnhancements } from './seed';
 import { datasetStatus } from './stores/datasetStatus.svelte';
@@ -19,8 +19,11 @@ type Deploy = Record<string, unknown>;
 let deploy: Deploy = {};
 /** Status answered for a file instead of its content. */
 let statuses: Record<string, number> = {};
+/** Runs when a verses file is asked for, before it is answered. */
+let onVerses: (() => Promise<unknown>) | null = null;
 const fakeFetch = vi.fn(async (input: string | URL | Request) => {
     const name = String(input).split('/').pop()!;
+    if (name.includes('-verses-')) await onVerses?.();
     if (statuses[name]) return new Response('unavailable', { status: statuses[name] });
     // A static host answers an unknown path with the app's own page and status 200
     if (!(name in deploy)) return new Response('<!doctype html>', { status: 200, headers: { 'content-type': 'text/html' } });
@@ -99,6 +102,8 @@ async function held(id: string) {
     };
 }
 
+const versesAsked = () => fakeFetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes('-verses-new'));
+
 async function capabilities(id: string) {
     await translationLibrary.refresh();
     const { strongs, aligned, strongsWithdrawn } = translationLibrary.catalog.find((t) => t.id === id)!;
@@ -118,7 +123,7 @@ beforeEach(async () => {
     fakeFetch.mockClear();
     await Promise.all(db.tables.map((t) => t.clear()));
 });
-afterEach(() => { seedStatus.failures.length = 0; });
+afterEach(() => { seedStatus.failures.length = 0; onVerses = null; });
 afterAll(() => { vi.unstubAllGlobals(); });
 
 describe.each(['ASV', 'BSB'])('a device holding only the %s with numbers, starting the app that withdraws them (issue #562)', (id) => {
@@ -186,18 +191,21 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s, when its update goe
         fault.over?.(update, id);
         const repair = fault.breakWrites?.();
 
-        // The start with the failing update opens, and says the installed copy is still in use
+        // The start with the failing update opens before anything is downloaded; then the update fails, and says the installed copy is still in use
         await start(update, fault.statuses?.(id));
-        repair?.();
-        expect(await held(id)).toEqual(before);
-        expect(seedStatus.failures).toEqual([{ dataset: `${id} text`, message: expect.stringMatching(fault.reason), kept: true }]);
         expect(datasetStatus.phase).toBe('enhancing');
+        expect(versesAsked()).toEqual([]);
+        expect(await held(id)).toEqual(before);
+        await seedEnhancements();
+        repair?.();
+        expect(await held(id)).toEqual({ ...before, postings: [], postingsReceipt: undefined });
+        expect(seedStatus.failures).toEqual([{ dataset: `${id} text`, message: expect.stringMatching(fault.reason), kept: true }]);
         expect(await capabilities(id)).toEqual(WITHDRAWN);
         expect((await db.translations.get(id))?.verseCount).toBe(3);
 
         // A later start without a network opens on the same copy
         await start({});
-        expect(await held(id)).toEqual(before);
+        expect((await held(id)).verses).toEqual(before.verses);
         expect(translationLibrary.isInstalled(id)).toBe(true);
         expect(await capabilities(id)).toEqual(WITHDRAWN);
 
@@ -211,6 +219,33 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s, when its update goe
         expect(after.receipt?.contentHash).not.toBe(before.receipt?.contentHash);
         expect([after.postings, after.indexes, after.postingsReceipt]).toEqual([[], [], undefined]);
         expect(await capabilities(id)).toEqual(WITHDRAWN);
+    });
+});
+
+describe.each(['ASV', 'BSB'])('a device holding only the %s, when the download of its update stalls', (id) => {
+    it('opens at once on the text it has, which stays readable until the update lands behind the reader', async () => {
+        await installOnly(id);
+        const before = await held(id);
+        let answer!: () => void;
+        onVerses = () => new Promise<void>((resolve) => { answer = resolve; });
+
+        const opened = await Promise.race([start(deployOf(id, corrected)).then(() => 'open'), new Promise((r) => setTimeout(r, 1500, 'still waiting'))]);
+        expect(opened).toBe('open');
+        const update = seedEnhancements();
+        await vi.waitFor(() => expect(versesAsked()).toHaveLength(1));
+
+        expect((await getChapter(id, 'Gen', 1)).map((v) => v.text)).toEqual(OLD_VERSES.map((v) => v.text));
+        expect(await held(id)).toEqual(before);
+        expect(await capabilities(id)).toEqual(WITHDRAWN);
+        expect(datasetStatus.state(translationDatasetId(id))).toBe('installed');
+        expect(seedStatus.failures).toEqual([]);
+
+        onVerses = null;
+        answer();
+        await update;
+        expect((await getChapter(id, 'Gen', 1)).map((v) => v.text)).toEqual(NEW_VERSES.map((v) => v.text));
+        expect(seedStatus.failures).toEqual([]);
+        expect(datasetStatus.phase).toBe('done');
     });
 });
 
@@ -242,8 +277,8 @@ describe('a tagged translation whose update fails', () => {
     });
 });
 
-describe('what the boot screen says during an update', () => {
-    it('the translation being replaced is in use and shown as on its way, not as ready', async () => {
+describe('what the progress strip says during an update', () => {
+    it('the translation being replaced is in use and shown as on its way', async () => {
         await installOnly('ASV');
         await vi.waitFor(() => expect(datasetStatus.isInstalled('translation:asv')).toBe(true));
         const seen: unknown[] = [];
@@ -254,6 +289,7 @@ describe('what the boot screen says during an update', () => {
             return new Response(JSON.stringify(corrected.parts[0]));
         });
         await start(deployOf('ASV', corrected));
+        await seedEnhancements();
         expect(seen).toEqual([['installed', true, 'translation:asv', 'translation:asv']]);
         expect(datasetStatus.isUpdating('translation:asv')).toBe(false);
         expect(datasetStatus.remaining.map((d) => d.id)).not.toContain('translation:asv');

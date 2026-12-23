@@ -12,10 +12,12 @@ import { manifestSource, mapParts } from './dataset-stream';
  *
  * Two phases. `seedCritical` installs what the reader needs to open: the
  * translation catalog and the active (or default) translation. The layout
- * awaits only that. `seedEnhancements` then continues in the background
- * with the other wanted translations, cross-references, genealogy, the
- * lexicon, the topical index and the Theographic entities; features that
- * need one of those watch `datasetStatus` and light up when it lands.
+ * awaits only that. A translation the device already holds is enough to
+ * open on, so its update is not waited for. `seedEnhancements` then
+ * continues in the background with that update, the other wanted
+ * translations, cross-references, genealogy, the lexicon, the topical index
+ * and the Theographic entities; features that need one of those watch
+ * `datasetStatus` and light up when it lands.
  *
  * Every dataset streams part by part through `installDatasetStream`, so
  * the whole of a 37 MB file is never in memory twice, and a failure leaves
@@ -428,6 +430,8 @@ export function pickCriticalTranslation(wanted: string[], active: string | undef
 
 type BootPlan = {
     critical: TranslationCatalogEntry | undefined;
+    /** Phase one installed the critical translation, or tried to: phase two must not download it again. */
+    criticalDone: boolean;
     otherTranslations: TranslationCatalogEntry[];
     commentaries: CommentaryCatalogEntry[];
 };
@@ -456,8 +460,11 @@ async function run(label: string, id: string, task: () => Promise<void>): Promis
  * Phase one: what the reader needs to open. Resolves only when at least
  * one wanted translation holds a complete receipt; otherwise it throws a
  * CriticalSeedError and the layout shows the retry screen instead of an
- * empty reader. A deploy whose manifest cannot be fetched (offline) still
- * opens on a translation this profile already holds.
+ * empty reader. A critical translation the device already holds, even an
+ * old copy, is opened as it is: its update waits for phase two, so a slow or
+ * stalled download of it never stands between a reader and their text. A
+ * deploy whose manifest cannot be fetched (offline) still opens on a
+ * translation this profile already holds.
  */
 export async function seedCritical(): Promise<void> {
     datasetStatus.watch();
@@ -509,7 +516,8 @@ export async function seedCritical(): Promise<void> {
     ]);
 
     let failure: unknown;
-    if (critical) {
+    const criticalDone = critical !== undefined && !(await getInstalledDataset(critical.datasetId));
+    if (critical && criticalDone) {
         try {
             await seedTranslation(critical);
         } catch (err) {
@@ -519,9 +527,8 @@ export async function seedCritical(): Promise<void> {
     }
 
     // Scripture is not degradable: without one complete translation the
-    // reader must not open. A failed update leaves the older copy complete,
-    // so it, or another wanted translation, is enough to open on (the
-    // failure stays as a banner).
+    // reader must not open. Another wanted translation is enough to open on
+    // (the failure stays as a banner).
     const complete = await getInstalledTranslationIds();
     if (complete.length === 0) {
         const name = critical?.name ?? 'The default translation';
@@ -531,7 +538,7 @@ export async function seedCritical(): Promise<void> {
         console.warn(`[seed] ${critical.id} is not installed; opening on ${complete.join(', ')}`);
     }
     // Only a boot that passed the guard hands work to seedEnhancements
-    bootPlan = { critical, otherTranslations, commentaries };
+    bootPlan = { critical, criticalDone, otherTranslations, commentaries };
     datasetStatus.setPhase('enhancing');
 }
 
@@ -560,18 +567,19 @@ export async function retryDataset(id: string): Promise<void> {
 }
 
 /**
- * Phase two, after the reader is live: the remaining wanted translations
- * and every shared dataset, sequentially so the browser is never asked to
+ * Phase two, after the reader is live: the update of the translation it
+ * opened on, the remaining wanted translations and every shared dataset,
+ * sequentially so the browser is never asked to
  * insert two datasets at once. Each dataset is its own step: one failing
  * (missing file, quota, DB error) is reported against that dataset alone
  * and the rest still run.
  */
 export async function seedEnhancements(): Promise<void> {
     if (!bootPlan) return;
-    // The critical translation's verses landed in phase one; its postings wait until the reader is open
+    // A critical translation's postings always wait until the reader is open; its verses do when the device already held a copy
     const translations = [...(bootPlan.critical ? [bootPlan.critical] : []), ...bootPlan.otherTranslations];
     for (const m of translations) {
-        if (m !== bootPlan.critical) await run(m.name, m.datasetId, () => seedWantedTranslation(m));
+        if (m !== bootPlan.critical || !bootPlan.criticalDone) await run(m.name, m.datasetId, () => seedWantedTranslation(m));
         await run(strongsIndexLabel(m), strongsIndexDatasetId(m.id), () => seedStrongsIndex(m));
     }
     for (const [id, seeder] of Object.entries(SHARED_SEEDERS)) {

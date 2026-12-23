@@ -1,8 +1,9 @@
 <script lang="ts">
-    import { onMount } from 'svelte';
+    import { onMount, tick } from 'svelte';
     import { page } from '$app/state';
     import { seedCritical, seedEnhancements, CriticalSeedError } from '$lib/seed';
     import { db, deleteKv, getKv, setKv } from '@codex-scriptura/db';
+    import { readerOpened } from '$lib/reader/opening';
     import { preferences } from '$lib/stores/preferences.svelte';
     import { seedStatus } from '$lib/stores/seedStatus.svelte';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
@@ -65,7 +66,8 @@
             }
 
             ready = true;
-            seedEnhancements().catch((err) => {
+            // The tick mounts the page. A reader on it gets its first chapter before the installs start writing
+            tick().then(readerOpened).then(seedEnhancements).catch((err) => {
                 console.error('[seed] Enhancement seeding failed:', err);
                 seedStatus.fail('Library', err);
             });
@@ -209,7 +211,7 @@
             {:else if datasetStatus.queue.length > 0}
                 <ul class="boot-datasets" aria-label="Library downloads">
                     {#each datasetStatus.queue as d (d.id)}
-                        {@const state = datasetStatus.isUpdating(d.id) ? 'loading' : datasetStatus.state(d.id)}
+                        {@const state = datasetStatus.state(d.id)}
                         <li class="boot-dataset" class:is-active={state === 'loading' && d.fraction !== null}>
                             <span class="boot-dataset-name">{d.label}</span>
                             <span class="boot-dataset-size data-label">{d.bytes !== undefined ? formatBytes(d.bytes) : ""}</span>
