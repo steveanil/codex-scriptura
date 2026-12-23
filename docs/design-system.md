@@ -393,17 +393,24 @@ have something to follow:
   name that changed as well would contradict it. A tap, Enter, Space and a
   screen reader's click are all its click, which moves the sheet to the
   other stop. A drag of 40px or more moves it up or down, and the click a
-  mouse drag ends in is ignored. Its focus ring goes round the bar in it,
+  mouse drag ends in is ignored; anything shorter is a press. Its focus ring goes round the bar in it,
   since the sheet clips at the grip's own edges.
 - **A phone on its side** (480 to 768px wide, 480px high or less): the
   height is short and the width is not, so rows sit side by side, at both
   stops. The grip (44px wide), the rail header and the tab strip share one
-  row for every tab; beside a strip the header drops the kind icon and the
-  qualifier, so its title stays whole. The commentary's passage bar and
+  row for every tab. Beside a strip the header has up to half the row and
+  drops the kind icon and the qualifier to give it to the title; a name
+  too long for that ("Mother of Zebedees children" at 568px) ends in an
+  ellipsis. Tabs are as tall as the row at every density, and the rings of
+  the header's buttons go round their icons. The commentary's passage bar and
   reader line share the next, where the line's words take two short lines
   before they are cut and its button is never cut. Controls stay 44px and
   the order on screen is the document's. That leaves at least two complete
   lines of commentary at the default text size from 568x320 up.
+- **The selected tab is always in the strip's view**: the strip has no
+  scrollbar, so it scrolls itself when the selection, the number of tabs
+  or the window's width changes, in every layout and without animation. A
+  strip scrolled by hand stays where it was put until one of those does.
 - **Commentary at the peek stop** (#566): the lemma is shown at the full
   stop only, and the passage bar, rail header and Go there line keep no
   padding beyond their 44px controls. When the lemma comes or goes with the
