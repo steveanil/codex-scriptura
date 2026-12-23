@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { Snippet } from 'svelte';
     import { clampRailWidth, type RailTab, type RailTabKind, type StudyRailState } from '$lib/stores/studyRail.svelte';
-    import { nextSheetStop, toggleSheetStop, type SheetStop } from '$lib/utils/sheet';
+    import { nextSheetStop, SWIPE_THRESHOLD, toggleSheetStop, type SheetStop } from '$lib/utils/sheet';
 
     /**
      * The Study Rail (issue #243): the one right-hand column a reader pane
@@ -41,24 +41,20 @@
     // (issue #253). The stop is component state; tabs live in `rail`.
     let sheetStop = $state<SheetStop>('peek');
     let dragStartY: number | null = null;
-    let dragMoved = false;
     // A mouse drag ends in a click on the grip, which holds the pointer, and that click is not a press of it
     let dragClick = false;
 
     function onHandleDown(e: PointerEvent) {
         dragStartY = e.clientY;
-        dragMoved = false;
         dragClick = false;
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     }
-    function onHandleMove(e: PointerEvent) {
-        if (dragStartY !== null && Math.abs(e.clientY - dragStartY) > 4) dragMoved = true;
-    }
     function onHandleUp(e: PointerEvent) {
-        if (dragStartY !== null && dragMoved) {
-            sheetStop = nextSheetStop(sheetStop, e.clientY - dragStartY);
-            // A finger that moved far enough to drag gets no click; one that gets it was tapping
-            dragClick = e.pointerType !== 'touch';
+        if (dragStartY !== null) {
+            const delta = e.clientY - dragStartY;
+            sheetStop = nextSheetStop(sheetStop, delta);
+            // Anything shorter was a press, and its click counts
+            dragClick = Math.abs(delta) >= SWIPE_THRESHOLD;
         }
         dragStartY = null;
     }
@@ -136,7 +132,6 @@
         aria-expanded={sheetStop === 'full'}
         title={sheetStop === 'peek' ? 'Drag up or tap to expand' : 'Drag down or tap to collapse'}
         onpointerdown={onHandleDown}
-        onpointermove={onHandleMove}
         onpointerup={onHandleUp}
         onpointercancel={() => { dragStartY = null; }}
         onclick={onHandleClick}

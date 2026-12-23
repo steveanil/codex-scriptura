@@ -108,7 +108,6 @@ describe('StudyRail', () => {
             button.setPointerCapture = vi.fn();
             const drag = async (dy: number, pointerType: string) => {
                 await fireEvent(button, new PointerEvent('pointerdown', { bubbles: true, pointerType, clientY: 400 }));
-                await fireEvent(button, new PointerEvent('pointermove', { bubbles: true, pointerType, clientY: 400 + dy }));
                 await fireEvent(button, new PointerEvent('pointerup', { bubbles: true, pointerType, clientY: 400 + dy }));
             };
             return { button, drag, full: () => button.getAttribute('aria-expanded') };
@@ -132,6 +131,22 @@ describe('StudyRail', () => {
             expect(full()).toBe('true');
             await fireEvent.click(button, { detail: 1 });
             expect(full()).toBe('false');
+        });
+
+        it('a press that moves less than 40px is a press for a mouse, a pen and a finger alike', async () => {
+            for (const [pointerType, dy] of [['mouse', -6], ['mouse', -39], ['pen', -20], ['touch', -8]] as const) {
+                const { button, drag, full } = grip();
+                await drag(dy, pointerType);
+                expect(full()).toBe('false');
+                await fireEvent.click(button, { detail: 1 });
+                expect(full(), `${pointerType} ${dy}px`).toBe('true');
+                cleanup();
+            }
+            const { button, drag, full } = grip();
+            await drag(-40, 'mouse');
+            expect(full()).toBe('true');
+            await fireEvent.click(button, { detail: 1 });
+            expect(full()).toBe('true');
         });
 
         it('a key press after a drag that ended in no click still counts', async () => {
