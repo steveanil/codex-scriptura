@@ -21,6 +21,8 @@ let deploy: Deploy = {};
 let statuses: Record<string, number> = {};
 /** Runs when a verses file is asked for, before it is answered: a stall, or what another tab does meanwhile. */
 let onVerses: (() => Promise<unknown>) | null = null;
+/** Undoes a staged write failure; also after a test that failed, so the next one starts on a working database. */
+let repair: (() => void) | undefined;
 const fakeFetch = vi.fn(async (input: string | URL | Request) => {
     const name = String(input).split('/').pop()!;
     if (name.includes('-verses-')) await onVerses?.();
@@ -123,7 +125,7 @@ beforeEach(async () => {
     fakeFetch.mockClear();
     await Promise.all(db.tables.map((t) => t.clear()));
 });
-afterEach(() => { seedStatus.failures.length = 0; onVerses = null; });
+afterEach(() => { seedStatus.failures.length = 0; onVerses = null; repair?.(); repair = undefined; });
 afterAll(() => { vi.unstubAllGlobals(); });
 
 describe.each(['ASV', 'BSB'])('a device holding only the %s with numbers, starting the app that withdraws them (issue #562)', (id) => {
@@ -189,7 +191,7 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s, when its update goe
         const before = await held(id);
         const update = deployOf(id, corrected);
         fault.over?.(update, id);
-        const repair = fault.breakWrites?.();
+        repair = fault.breakWrites?.();
 
         // The start with the failing update opens before anything is downloaded; then the update fails, and says the installed copy is still in use
         await start(update, fault.statuses?.(id));
