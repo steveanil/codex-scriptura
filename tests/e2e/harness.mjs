@@ -274,6 +274,12 @@ export async function ensureTranslationInstalled(page, id, fixture = STUDY) {
 }
 
 /**
+ * The words of the first match as they are now, or '' when there is none.
+ * Playwright's own innerText waits half a minute for what is rightly absent.
+ */
+export const textNow = (page, selector) => page.evaluate((s) => document.querySelector(s)?.innerText.replace(/\s+/g, ' ').trim() ?? '', selector);
+
+/**
  * Let every timer of the app's shorter than `ms` run. This one is the
  * page's own and is set after them, so it fires after them however slow the
  * machine is, which a wait in Node does not promise.

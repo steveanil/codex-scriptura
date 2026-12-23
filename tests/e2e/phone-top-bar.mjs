@@ -10,7 +10,7 @@
  * before the change; those depend on the widest translation label and on
  * the font, which the harness's fixture fixes.
  */
-import { atRest, BASE, ensureServer, launch, makeChecker, openReader, STUDY } from './harness.mjs';
+import { atRest, BASE, ensureServer, launch, makeChecker, openReader, STUDY, textNow } from './harness.mjs';
 
 const server = await ensureServer();
 const { check, finish } = makeChecker({ plan: 193 });
@@ -299,8 +299,8 @@ try {
                     const at = `[${w}x${h} ${state}]`;
                     await page.setViewportSize({ width: w, height: h });
                     await atRest(page, BAR);
-                    const note = await page.locator('.library-note').textContent().catch(() => '');
-                    check(`${at} the reader shows the download's status`, text.test(note ?? ''), note);
+                    const note = await textNow(page, '.library-note');
+                    check(`${at} the reader shows the download's status`, text.test(note), note);
                     const bar = await measureBar(page);
                     const out = Object.entries(bar.controls).filter(([, b]) => !b || b.x < -0.5 || b.right > w + 0.5).map(([k]) => k);
                     check(`${at} every control is inside the window`, out.length === 0, out.join(', '));

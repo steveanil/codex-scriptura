@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
-import { atRest, BASE, eachPassage, ensureServer, launch, letTimersRun, makeChecker, openOutline, openReader, passageOnShow, showPassage, STUDY, wheelOver } from './harness.mjs';
+import { atRest, BASE, eachPassage, ensureServer, launch, letTimersRun, makeChecker, openOutline, openReader, passageOnShow, showPassage, STUDY, textNow, wheelOver } from './harness.mjs';
 
 const shots = process.argv[2];
 const server = await ensureServer();
@@ -48,7 +48,7 @@ check('the commentary opens as a second tab and becomes the active one', JSON.st
 await page.click('[aria-label="Rail options"]');
 check('the menu no longer offers to open a commentary that is open', await page.getByRole('menuitem', { name: 'Open commentary' }).count() === 0);
 await page.keyboard.press('Escape');
-await page.locator('.rail-menu-overlay').click().catch(() => {});
+if (await page.locator('.rail-menu-overlay').count() > 0) await page.locator('.rail-menu-overlay').click();
 await page.locator('.study-rail .rail-tab', { hasText: "Who's here" }).click();
 await page.waitForFunction(() => !document.querySelector('.commentary-panel'), null, { timeout: 5000 }).catch(() => {});
 check('switching tabs shows the other section', await page.locator('.commentary-panel').count() === 0 && (await tabs(page))[0] === "Who's here*");
@@ -442,7 +442,7 @@ const holdList = () => page.evaluate(() => new Promise((resolve, reject) => {
     };
 }));
 const letListCome = async () => {
-    const waited = /Loading the commentary list/.test(await page.locator('.commentary-panel').innerText().catch(() => ''));
+    const waited = /Loading the commentary list/.test(await textNow(page, '.commentary-panel'));
     await page.evaluate(() => { window.__listHeld = false; });
     return waited;
 };
@@ -592,7 +592,8 @@ await page.waitForFunction(() => document.querySelector('.commentary-panel .entr
 await page.click('.commentary-panel .follow-toggle');
 await page.locator('.verse[data-verse="4"]').click();
 await page.locator('.verse[data-verse="6"]').click();
-const gapLine = (await page.locator('.commentary-panel .reader-line').innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+await page.waitForSelector('.commentary-panel .reader-line', { timeout: 5000 }).catch(() => {});
+const gapLine = await textNow(page, '.commentary-panel .reader-line');
 await page.click('.commentary-panel .go-there').catch(() => {});
 await page.waitForFunction(() => document.querySelector('.commentary-panel .entry')?.dataset.entry === 'fx-mark-2-6-8', null, { timeout: 5000 }).catch(() => {});
 check('with verses 4 (no passage) and 6 selected and Follow off, the line names Mark 2:6-8 and "Go there" goes there', gapLine === 'Selected: Mark 2:6-8. Go there' && (await entryIds(page))[0] === 'fx-mark-2-6-8', `"${gapLine}", on ${(await entryIds(page))[0]}`);

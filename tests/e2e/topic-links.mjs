@@ -8,7 +8,7 @@
  * second pane's. A link to a topic opened before the topical index is
  * installed waits for it and then opens the topic.
  */
-import { atRest, BASE, ensureServer, forgetDataset, launch, letTimersRun, makeChecker, openReader, waitForAsync, wheelOver } from './harness.mjs';
+import { atRest, BASE, ensureServer, forgetDataset, launch, letTimersRun, makeChecker, openReader, textNow, waitForAsync, wheelOver } from './harness.mjs';
 
 const server = await ensureServer();
 const { check, finish, abort } = makeChecker({ plan: 14 });
@@ -163,7 +163,7 @@ try {
     arrive();
     const name = page.locator('.topic-detail .topic-name');
     await name.waitFor({ timeout: 120000 }).catch(() => {});
-    const landed = { topic: await name.textContent().catch(() => null), search: await page.evaluate(() => location.search) };
+    const landed = { topic: await textNow(page, '.topic-detail .topic-name'), search: await page.evaluate(() => location.search) };
     check('when the index lands, the topic the link names opens by itself and the address still names it', landed.topic === 'Aaron' && /topic=aaron/.test(landed.search), JSON.stringify(landed));
     await page.unroute('**/data/naves-topics.json');
     const lateRef = page.locator('.topic-ref[title="Exod.28"]').first();

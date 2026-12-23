@@ -14,7 +14,7 @@
  * passage being read that overlaps another (John 1:14, Matthew 2:9, #572).
  */
 import { fileURLToPath } from 'node:url';
-import { atRest, BASE, ensureServer, launch, letTimersRun, makeChecker, openOutline, openReader, passageOnShow, wheelOver } from './harness.mjs';
+import { atRest, BASE, ensureServer, launch, letTimersRun, makeChecker, openOutline, openReader, passageOnShow, textNow, wheelOver } from './harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const server = await ensureServer();
@@ -67,7 +67,7 @@ const settle = async () => { await atRest(page, '.study-rail, .commentary-panel 
 const scrollTop = () => page.locator(SCROLL).evaluate((el) => Math.round(el.scrollTop));
 const following = async () => (await page.getAttribute(`${PANEL} .follow-toggle`, 'aria-pressed')) === 'true';
 const railHeader = () => page.locator('.study-rail .rail-header').innerText();
-const qualifier = () => page.locator('.study-rail .rail-qualifier').innerText().catch(() => '');
+const qualifier = () => textNow(page, '.study-rail .rail-qualifier');
 const barName = () => page.locator(`${PANEL} .ref-name`).innerText();
 
 /** A real click at the centre of an element, once the browser agrees that the point is that element's. */
@@ -231,7 +231,7 @@ const steps = [];
 await page.locator('.verse[data-verse="12"]').click();
 await settle();
 steps.push(['clicking verse 12', await unmoved()]);
-const line = async () => (await page.locator(`${PANEL} .reader-line`).innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+const line = () => textNow(page, `${PANEL} .reader-line`);
 check('not following: the line under the bar names the selected passage', await line() === 'Selected: Matthew 1:12-15. Go there', await line());
 await page.locator('.selection-toolbar .color-btn').first().click();
 await settle();
@@ -515,12 +515,10 @@ async function verseAt(n) {
     throw new Error(`verse ${n} could not be brought into view`);
 }
 const clickVerse = async (n) => { const p = await verseAt(n); await page.mouse.click(p.x, p.y); await settle(); };
-const notice = async () => (await page.locator(`${PANEL} .reader-line`).innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
 await goto('Matt', 5);
 await page.waitForSelector(`${PANEL} .entry[data-entry="catena-matt-5-1-3"]`, { timeout: 20000 });
 if (!await following()) await clickAt(`${PANEL} .follow-toggle`);
 const clear = async () => { await page.getByRole('button', { name: 'Clear', exact: true }).click(); await settle(); };
-const lemmaShown = async () => (await page.locator(`${PANEL} .lemma-text`).innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
 const fifteen = [];
 for (const verses of [[15], [16], [15, 16]]) {
     // From another passage each time, so the move to 5:14-16 is the click's
@@ -529,7 +527,7 @@ for (const verses of [[15], [16], [15, 16]]) {
     await clear();
     for (const v of verses) await clickVerse(v);
     const reached = await waitPassage('catena-matt-5-14-16');
-    fifteen.push({ verses: verses.join('+'), away, reached, name: await barName(), lemma: await lemmaShown(), notice: await notice() });
+    fifteen.push({ verses: verses.join('+'), away, reached, name: await barName(), lemma: await textNow(page, `${PANEL} .lemma-text`), notice: await line() });
     await clear();
 }
 check('Matthew 5: selecting 5:15, 5:16 or both opens "Matthew 5:14-16" with the lemma as printed (verse 14) and no notice',
@@ -819,7 +817,7 @@ async function followOnFrom(id, verse) {
     await clickVerse(verse);
     await settle();
     const selected = await isSelected(verse);
-    const offered = await notice();
+    const offered = await line();
     await clickAt(`${PANEL} .follow-toggle`);
     await settle();
     return { before, selected, offered, after: { id: await passageOnShow(page), name: await barName(), top: await scrollTop(), following: await following() } };
@@ -836,7 +834,7 @@ await setFollow(false);
 await clearSelection();
 await byOutline('catena-john-1-15');
 await clickVerse(14);
-const johnLine = await notice();
+const johnLine = await line();
 await clickAt(`${PANEL} .reader-line .go-there`);
 check('reading John 1:15 with verse 14 selected, the line names "(1 of 2)" and Go there opens it', johnLine === 'Selected: John 1:14 (1 of 2). Go there' && await waitPassage('catena-john-1-14') && await barName() === 'John 1:14 (1 of 2)', `line "${johnLine}", bar ${await barName()}`);
 
@@ -848,10 +846,10 @@ await clickVerse(8);
 check('following from 2:9, selecting verse 8 as well goes to Matthew 2:7-9 from its top', await waitPassage('catena-matt-2-7-9') && await scrollTop() === 0, `${await passageOnShow(page)} at ${await scrollTop()}`);
 await setFollow(false);
 await byOutline('catena-matt-2-9');
-const bothLine = await notice();
+const bothLine = await line();
 await clearSelection();
 await clickVerse(8);
-const eightLine = await notice();
+const eightLine = await line();
 await clickAt(`${PANEL} .reader-line .go-there`);
 check('not following on 2:9: with 8 and 9 selected no line; with 8 alone the line names Matthew 2:7-9 and Go there opens it', bothLine === '' && eightLine === 'Selected: Matthew 2:7-9. Go there' && await waitPassage('catena-matt-2-7-9') && !await following(), `8 and 9: "${bothLine}"; 8: "${eightLine}"; now ${await passageOnShow(page)}`);
 await clearSelection();

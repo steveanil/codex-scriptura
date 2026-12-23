@@ -10,7 +10,7 @@
  * behind by a move is seen (issue #530). All input is real: clicks, keys,
  * page.goBack() and page.goForward().
  */
-import { atRest, BASE, ensureServer, launch, makeChecker, openReader, settingsSaved } from './harness.mjs';
+import { atRest, BASE, ensureServer, launch, makeChecker, openReader, settingsSaved, textNow } from './harness.mjs';
 
 const server = await ensureServer();
 const { check, finish, abort } = makeChecker({ plan: 71 });
@@ -52,7 +52,7 @@ async function snapshot() {
         address: url.pathname + url.search + url.hash,
         stored: `${prefs?.lastBook} ${prefs?.lastChapter}`,
         trail: (hist?.value?.entries ?? []).map((e) => `${e.book} ${e.chapter}`),
-        current: (await page.locator('.breadcrumb-current').textContent().catch(() => '')).trim(),
+        current: await textNow(page, '.breadcrumb-current'),
     };
 }
 
