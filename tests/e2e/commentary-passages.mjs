@@ -7,13 +7,13 @@
  * two activations and a neighbour in one, the bar naming the passage at
  * every scroll position, Following and not following, a boundary verse,
  * the place surviving the rail being hidden, another tab and the phone
- * sheet, a word lookup by double-click, the edges (no excerpts, no
- * passages, a long lemma and its toggle, excerpt counts), phones, large
+ * sheet, a word lookup by double-click, the edges (a passage over a
+ * chapter end, no passages, a long lemma and its toggle, excerpt counts), phones, large
  * text, the keyboard, and every entry of three chapters shown once, in
  * order, with the text the parser reads from it.
  */
 import { fileURLToPath } from 'node:url';
-import { BASE, ensureServer, launch, makeChecker, openOutline, openReader, passageOnShow, showPassage } from './harness.mjs';
+import { BASE, ensureServer, launch, makeChecker, openOutline, openReader, passageOnShow } from './harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const server = await ensureServer();
@@ -326,10 +326,29 @@ check('raising the phone sheet and dropping it keeps the passage, Following and 
 await page.setViewportSize({ width: 1440, height: 900 });
 
 // ── Edges ──
-await goto('Matt', 15);
-await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
-await showPassage(page, 'catena-matt-15-39');
-check('Matthew 15:39 shows its lemma and says no commentary is recorded under it', await page.locator(`${PANEL} .no-excerpts`).innerText() === 'No commentary is recorded under this passage.' && /sent away the multitude/.test(await page.locator(`${PANEL} .lemma`).innerText()));
+// A passage over a chapter end (#541): the edition prints 15:39 and 16:1-4 as one lemma with one chain. A click on
+// 15:39 in Matthew 15 and on 16:1 in Matthew 16 opens the same passage, the last of the one chapter's outline and the
+// first of the other's. A passage with a lemma and no excerpts no longer occurs in the corpus (the gate refuses one);
+// CommentaryPanel.dom.test.ts keeps that state covered on a fixture.
+const CROSSING = 'catena-matt-15-39-16-4';
+const crossing = [];
+for (const [chapter, verse, place] of [[15, 39, 'last'], [16, 1, 'first']]) {
+    await goto('Matt', chapter);
+    await page.waitForSelector(`${PANEL} .entry`, { timeout: 20000 });
+    if (!await following()) await clickAt(`${PANEL} .follow-toggle`);
+    const at = await verseAt(verse);
+    await page.mouse.click(at.x, at.y);
+    const reached = await waitPassage(CROSSING);
+    const name = await barName();
+    const first = (await page.locator(`${PANEL} .entry .commentary > p`).first().innerText().catch(() => '')).replace(/\s+/g, ' ');
+    await clickAt(`${PANEL} .passage-ref`);
+    await page.waitForSelector(`${PANEL} .passage-outline`);
+    const rows = await page.evaluate(() => [...document.querySelectorAll('.commentary-panel .outline-row')].map((r) => r.dataset.entry));
+    const inPlace = place === 'last' ? rows.at(-1) === CROSSING : rows[0] === CROSSING;
+    crossing.push({ chapter, verse, reached, name, first: first.slice(0, 60), inPlace, rows: rows.length });
+}
+check('Matthew 15:39 and Matthew 16:1 both open "Matthew 15:39-16:4", Chrysostom\'s "As the Lord sent the multitudes away" first, the last passage of chapter 15 and the first of chapter 16',
+    crossing.length === 2 && crossing.every((c) => c.reached && c.name === 'Matthew 15:39-16:4' && /^Chrysostom\. As the Lord sent the multitudes away/.test(c.first) && c.inPlace), JSON.stringify(crossing));
 await goto('Gen', 1);
 await page.waitForFunction(() => /nothing on Genesis 1/.test(document.querySelector('.commentary-panel')?.textContent ?? ''), null, { timeout: 15000 }).catch(() => {});
 check('Genesis 1 shows the empty message in the outline', /This commentary has nothing on Genesis 1\./.test(await page.locator(`${PANEL} .passage-outline`).innerText().catch(() => '')));

@@ -1,0 +1,11 @@
+[
+  {
+    "item": "a6788682p201thomuoft",
+    "leaf": 180,
+    "first": { "chapter": 15, "verseStart": 39, "verseEnd": 39 },
+    "second": { "chapter": 16, "verseStart": 1, "verseEnd": 4 },
+    "reviewer": "Claude (AI model) reading the page image for the maintainer; not checked by a second reader",
+    "reviewed": "2026-12-21",
+    "note": "Issue #541. Leaf 180 (file a6788682p201thomuoft_0181.jp2), printed page 573, running head 'VER. 32-39. ST. MATTHEW.'. After the chain on 15:32-38 ends ('... the palm of their eternal reward.') the page sets one lemma block in lemma type: '39. And he sent away the multitude, and took ship, and came into the coasts of Magdala.', then on a new line of the same block 'CHAP. XVI. 1. The Pharisees also with the Sadducees came, ...' and verses 2, 3 and 4, ending 'And he left them, and departed.'. One chain follows the whole block, opening 'CHRYS. As the Lord sent the multitudes away after the miracle of the five loaves, so also now, not on foot, but'. The page does not mark where the chain turns from 15:39 to 16:1, so the two verses' lemmas are one passage with one chain. First read 2026-12-16 for the issue; read again 2026-12-21 before this record was written."
+  }
+]

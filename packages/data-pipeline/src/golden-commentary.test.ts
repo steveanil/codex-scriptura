@@ -86,3 +86,26 @@ describe.runIf(sameCorpus)(`golden sample - ${sample.resource} against the corpu
         }
     });
 });
+
+// Issue #541: the edition prints Matthew 15:39 and 16:1-4 as one lemma with one chain, so the corpus holds that passage
+// once, over both chapters, and no lemma anywhere stands without commentary. How the app stores and reads it is
+// checked in packages/db/src/commentary.golden.test.ts.
+describe.runIf(corpusText !== '')(`${sample.resource}: the passage Matthew 15:39-16:4`, () => {
+    const entries = corpusText ? (JSON.parse(corpusText) as RawCommentaryEntry[]) : [];
+
+    it('is one entry over both chapters, its lemma both verses\' and its chain opening on 15:39', () => {
+        const found = entries.filter((e) => e.id === 'catena-matt-15-39-16-4');
+        expect(found).toHaveLength(1);
+        expect(found[0]).toMatchObject({ startRef: 'Matt.15.39', endRef: 'Matt.16.4', heading: 'Matthew 15:39-16:4' });
+        const [lemma, first] = found[0].content.split('\n\n');
+        expect(lemma).toMatch(/^> And he sent away the multitude, and took ship, and came into the coasts of Magdala\. The Pharisees also with the Sadducees came/);
+        expect(lemma).toMatch(/And he left them, and departed\.$/);
+        expect(first).toMatch(/^\*\*Chrysostom\.\*\* As the Lord sent the multitudes away/);
+        expect(entries.filter((e) => e.id === 'catena-matt-15-39' || e.id === 'catena-matt-16-1-4')).toEqual([]);
+    });
+
+    it('leaves no lemma without commentary under it', () => {
+        const bare = entries.filter((e) => e.content.split('\n\n')[0].startsWith('>') && !e.content.split('\n\n').some((p) => p.startsWith('**')));
+        expect(bare.map((e) => e.id)).toEqual([]);
+    });
+});
