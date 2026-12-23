@@ -9,14 +9,25 @@
 
 let opening: Promise<void> = Promise.resolve();
 
-/** A reader is on its way to its first chapter. Call the returned function once it has settled, however that went. */
+/**
+ * A reader is on its way to its first chapter, or a page is about to open
+ * one. Call the returned function once that has settled, however it went.
+ */
 export function readerOpening(): () => void {
     let settled!: () => void;
     opening = new Promise((resolve) => { settled = resolve; });
     return settled;
 }
 
-/** Resolves once the reader that is opening has settled; at once when none is, as on the other pages. */
-export function readerOpened(): Promise<void> {
-    return opening;
+/**
+ * Resolves once the reader that is opening has settled; at once when none is,
+ * as on the other pages. A page that opens the reader hands over to it, so
+ * an opening announced during the wait is waited for as well.
+ */
+export async function readerOpened(): Promise<void> {
+    let waitedFor: Promise<void>;
+    do {
+        waitedFor = opening;
+        await waitedFor;
+    } while (waitedFor !== opening);
 }
