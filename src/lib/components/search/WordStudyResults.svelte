@@ -12,6 +12,7 @@
     import { readCatalog } from '$lib/translation-capabilities';
     import SearchStatus from './SearchStatus.svelte';
     import VerseResultCard from './VerseResultCard.svelte';
+    import type { LexiconMatch } from '@codex-scriptura/db';
 
     /**
      * Word Study mode: every occurrence of an English word, grouped by the
@@ -71,7 +72,7 @@
     let lemmaGroups = $state<LemmaGroup[]>([]);
     let groupedTotals = $state<{ hits: number; verses: number; shared: number } | null>(null);
     let expandedGroups = $state<Set<string>>(new Set());
-    let lexiconExtras = $state<LexiconEntry[]>([]);
+    let lexiconExtras = $state<LexiconMatch[]>([]);
     let expandedExtraId = $state<string | null>(null);
     let taggedGroupCount = $derived(lemmaGroups.filter((g) => g.strongsId !== null).length);
 
@@ -186,9 +187,13 @@
                 // lemma didn't already appear as a group above.
                 const covered = new Set(combined.groups.map((g) => g.strongsId));
                 const glossPattern = buildWordPattern(q, includeVariants);
-                const lexResults = await searchLexicon(q, glossPattern ? { gloss: glossPattern } : undefined);
+                const lexResults = (await searchLexicon(q, { gloss: glossPattern ?? undefined, otherSpellings: true }))
+                    .filter((e) => !covered.has(e.strongsNumber));
                 if (gen !== generation) return;
-                lexiconExtras = lexResults.filter((e) => !covered.has(e.strongsNumber)).slice(0, 8);
+                // Eight as typed, then eight that only a looser spelling matches
+                const asTyped = lexResults.filter((e) => !e.otherSpelling).slice(0, 8);
+                const listed = new Set(asTyped.map((e) => e.id));
+                lexiconExtras = [...asTyped, ...lexResults.filter((e) => e.otherSpelling && !listed.has(e.id)).slice(0, 8)];
                 return;
             }
             // No aligned translation selected: flat scan of the English text.
@@ -373,8 +378,10 @@
                 </div>
             {/each}
             {#if lexiconExtras.length > 0}
-                <h2 class="section-heading extras-heading">From the lexicon</h2>
-                {#each lexiconExtras as entry (entry.id)}
+                {#each lexiconExtras as entry, i (entry.id)}
+                    {#if i === 0 || entry.otherSpelling !== lexiconExtras[i - 1].otherSpelling}
+                        <h2 class="section-heading extras-heading">{entry.otherSpelling ? 'Similar spellings in the lexicon' : 'From the lexicon'}</h2>
+                    {/if}
                     <div class="lex-card" class:lex-selected={expandedExtraId === entry.id}>
                         <button
                             class="lex-toggle"
