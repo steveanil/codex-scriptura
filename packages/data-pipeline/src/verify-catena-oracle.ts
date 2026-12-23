@@ -543,8 +543,11 @@ export function verify(entries: RawCommentaryEntry[], oracleDir: string, review:
                 // The page is that of the entry the excerpt was read in, as its id and leaf are
                 const pageAt = (i: number) => pageOf(parts[i].entry);
                 const pairs = alignExcerpts(oe, ob.excerpts);
+                // An excerpt ours lacks has no place of its own: it is filed under the entry of the excerpt before it
+                let before = e;
                 for (const [last, j, merged = 0, absorbed = 0] of pairs) {
-                    if (last < 0) { findings.push({ id: `${e.id}#oracle${j + 1}`, page, kind: 'missing-excerpt', detail: `oracle has ${ob.excerpts[j].author}: ${ob.excerpts[j].text.slice(0, 90)}`, compared: `${ob.excerpts[j].author}: ${ob.excerpts[j].text}`, ...where(e) }); continue; }
+                    if (last < 0) { findings.push({ id: `${before.id}#oracle${j + 1}`, page: pageOf(before), kind: 'missing-excerpt', detail: `oracle has ${ob.excerpts[j].author}: ${ob.excerpts[j].text.slice(0, 90)}`, compared: `${ob.excerpts[j].author}: ${ob.excerpts[j].text}`, ...where(before) }); continue; }
+                    before = parts[last].entry;
                     if (j < 0) { findings.push({ id: idOf(last), page: pageAt(last), kind: 'extra-excerpt', detail: `ours has ${oe[last].author}: ${oe[last].text.slice(0, 90)}`, compared: `${oe[last].author}: ${oe[last].text}`, ...whereOf(last) }); continue; }
                     // Two of ours the transcription ran together are compared as one, under the first's number; and the
                     // paragraphs the transcription split off an excerpt are compared as part of it
