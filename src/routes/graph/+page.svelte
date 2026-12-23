@@ -245,7 +245,7 @@
 
     // ─── Ring sizing ──────────────────────────────────────
     // Book labels are drawn only when they would render at 8px or more. Below
-    // that (phones) the ring crops to nodes and section labels, the selected
+    // that (phones) the ring shows nodes and larger section labels, the selected
     // book is named in the middle, and a tap anywhere in the ring band picks
     // the nearest book, since most nodes are smaller than a fingertip there.
     let canvasW = $state(0);

@@ -281,8 +281,10 @@ export const RING_VIEW: ViewBox = { x: 0, y: 0, w: probeView.w, h: probeView.h }
 export const RING_CENTER = { x: CX, y: CY } as const;
 
 /**
- * Phone view: nodes and the moved-in section labels only. Book labels are
- * not drawn there, so the canvas can crop to the ring.
+ * Phone view: nodes and section labels. Book labels are not drawn there, and
+ * the section labels take their place at nearly twice the size, so the view
+ * is only 2 to 4% smaller than the full one: what a phone gains is section
+ * labels it can read, not a larger ring.
  */
 export const RING_VIEW_COMPACT: ViewBox = (() => {
     const v = fit([...probe.nodes.flatMap(circleBox), ...probe.sections.flatMap((s) => sectionLabelBox(s, true))]);
