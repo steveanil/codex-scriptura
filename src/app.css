@@ -218,8 +218,8 @@
     --color-border-control: #8d8b9c;
     --color-text-primary: #1a1825;
     --color-text-secondary: #5c5970;
-    /* #6e6b81 is the lightest grey that holds 4.5:1 on every light surface. */
-    --color-text-muted: #6e6b81;
+    /* Holds 4.5:1 on every light surface, and on the accent's 8% wash over the page. */
+    --color-text-muted: #6c697f;
     --color-accent: #6b5ce7;
     --color-accent-hover: #5a4bd4;
     --color-accent-subtle: rgba(107, 92, 231, 0.08);
