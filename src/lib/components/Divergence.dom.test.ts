@@ -64,3 +64,42 @@ describe('compare view hides withdrawn alignment (issue #562)', () => {
         await waitFor(() => expect(withKjvLead.container.querySelector('.dv-card-lex')?.textContent).toContain('H8064'));
     });
 });
+
+describe('compare view and a translation tagged per word type (issue #576)', () => {
+    // "the" and "and" carry a neighbour's number, as in eBible's DBY
+    const dby = verse('DBY', 'In the beginning God created the heavens and the earth', '[[0,2,"H430"],[3,6,"H776"],[7,16,"H7225"],[17,20,"H430"],[21,28,"H1254"],[29,32,"H776"],[33,40,"H8064"],[41,44,"H430"],[45,48,"H776"],[49,54,"H776"]]');
+    const available = [...translations, t('DBY', { strongs: true, aligned: true, strongsTagging: 'word-type' })];
+    const lex = () => document.querySelector('.dv-popover-lex');
+    const open = (start: number, end: number) => render(DivergencePopover, {
+        props: { target: { osisId: 'Gen.1.1', verse: 1, start, end, translation: 'DBY', x: 10, y: 10 }, panes: [pane('DBY', dby), pane('KJV', kjv)], translations: available, divergence, onClose: () => {} },
+    });
+
+    it('the popover credits a main word, and the main word of a phrase', async () => {
+        open(33, 40);
+        await waitFor(() => expect(lex()?.textContent).toContain('lemma-H8064'));
+        cleanup();
+        open(41, 54);
+        await waitFor(() => expect(lex()?.textContent).toContain('lemma-H776'));
+        expect(lexicon.getLexiconEntry.mock.calls.map((c) => c[0])).toEqual(['H8064', 'H776']);
+    });
+
+    it('the popover shows no original word for a small word', async () => {
+        open(41, 44);
+        await new Promise((r) => setTimeout(r, 20));
+        expect(lex()).toBeNull();
+        expect(lexicon.getLexiconEntry).not.toHaveBeenCalled();
+    });
+
+    it('the map passes over a small word to the main word beside it, and stays silent without one', async () => {
+        const map = (span: [number, number]) => render(DivergenceMap, { props: { panes: [pane('DBY', dby), pane('KJV', kjv)], translations: available, divergence: new Map([['Gen.1.1', { verseId: 'Gen.1.1', severity: 'high', spans: { DBY: [span], KJV: [[29, 39]] } }]]) as Map<string, Divergence>, onJump: () => {} } });
+        const credited = map([41, 54]);
+        await waitFor(() => expect(credited.container.querySelector('.dv-lex-strongs')?.textContent).toBe('H776'));
+        cleanup();
+        lexicon.getLexiconEntry.mockClear();
+        const silent = map([41, 48]);
+        await new Promise((r) => setTimeout(r, 20));
+        expect(silent.container.querySelector('.dv-card')).not.toBeNull();
+        expect(silent.container.querySelector('.dv-card-lex')).toBeNull();
+        expect(lexicon.getLexiconEntry).not.toHaveBeenCalled();
+    });
+});
