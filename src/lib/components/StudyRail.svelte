@@ -658,10 +658,15 @@
             min-width: 0;
             padding-left: var(--space-2);
         }
+        /* The row's height is the tabs' too, whatever the density asks for */
         .rail-tabs { border-left: 1px solid var(--color-border); }
+        .rail-tab { min-height: 0; }
         .rail-body { grid-column: 1 / -1; }
-        /* Beside a tab strip the header keeps its title whole, which says what the close button closes, and
-           its menu opens to the right, since the button is near the sheet's left edge */
+        /* The buttons touch the edge the sheet clips at, so their ring goes round the icon */
+        .rail-btn:focus-visible { box-shadow: none; }
+        .rail-btn:focus-visible svg { border-radius: var(--radius-xs); box-shadow: var(--focus-ring); }
+        /* Beside a tab strip the header has up to half the row, and gives it to its title, which says what the
+           close button closes. Its menu opens to the right, since the button is near the sheet's left edge. */
         .study-rail:has(> .rail-tabs) :is(.rail-kind, .rail-qualifier) { display: none; }
         .study-rail:has(> .rail-tabs) .rail-menu { right: auto; left: 0; }
     }
