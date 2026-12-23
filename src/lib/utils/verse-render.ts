@@ -150,6 +150,8 @@ export type RenderVerseOptions = {
     footnoteVerse?: number;
     /** Index of the footnote whose row is open under this verse, if any. */
     openFootnote?: number | null;
+    /** Pressing a person, place or event opens it, so its mark is a control. A lineage name always is. */
+    openNames?: boolean;
 };
 
 /** Move an offset that falls strictly inside one of `ranges` to that range's end. */
@@ -262,7 +264,8 @@ export function renderVerseHtml(
             const isLineage = entity.type === 'lineage';
             const isRailFocus = isLineage && entity.id === opts.lineageActiveId;
             const classes = `entity${isLineage ? ' lineage' : ''}${isRailFocus ? ' lineage-active' : ''}${inWj ? ' wj' : ''}`;
-            result += `<mark class="${classes}" data-entity-id="${escapeAttr(entity.id)}" data-entity-type="${escapeAttr(entity.type)}" data-entity-name="${escapeAttr(entity.name)}">${renderRange(matchStart, matchEnd, false)}</mark>`;
+            const control = isLineage || opts.openNames ? ' role="button" tabindex="-1"' : '';
+            result += `<mark class="${classes}"${control} data-entity-id="${escapeAttr(entity.id)}" data-entity-type="${escapeAttr(entity.type)}" data-entity-name="${escapeAttr(entity.name)}">${renderRange(matchStart, matchEnd, false)}</mark>`;
         } else {
             result += renderGap(matchStart, matchEnd);
         }

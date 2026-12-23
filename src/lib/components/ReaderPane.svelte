@@ -527,13 +527,14 @@
         usedVerse = Number(verse.dataset.verse);
         usedControl = { index: verseControls(verse).indexOf(control), kind: controlKind(control) };
         focusInsideVerse = !control.matches('.verse-num');
+        if (!focusInsideVerse) verse.classList.add('in-use');
         // It is the Tab stop while it has the focus. With none at all in here,
         // Chrome makes the scroller itself one.
         if (focusInsideVerse) control.tabIndex = 0;
     }
     function handleTextFocusOut(e: FocusEvent) {
         const control = e.target as HTMLElement;
-        if (control.matches('.verse-num')) return;
+        if (control.matches('.verse-num')) return verseOf(control)?.classList.remove('in-use');
         control.tabIndex = -1;
         focusInsideVerse = false;
     }
@@ -728,24 +729,22 @@
         });
     });
 
-    /**
-     * A name is a control only while pressing it opens something. Set on the
-     * element, not in the verse's HTML: turning the layer on would otherwise
-     * draw the text again and drop the word a double-click has selected.
-     */
-    function namesAsControls(open: boolean, _html: string) {
-        return (verse: HTMLElement) => {
-            for (const name of verse.querySelectorAll<HTMLElement>('mark.entity')) {
-                if (open || name.classList.contains('lineage')) {
-                    name.setAttribute('role', 'button');
-                    if (document.activeElement !== name) name.tabIndex = -1;
-                } else {
-                    name.removeAttribute('role');
-                    name.removeAttribute('tabindex');
-                }
+    // A name is a control only while pressing it opens something. The verse's
+    // HTML carries that as it stands when it is drawn, and turning the layer on
+    // or off changes the names on the page: drawing the text again would drop
+    // the word a double-click has selected.
+    $effect(() => {
+        const open = showEntities;
+        for (const name of scrollEl?.querySelectorAll<HTMLElement>('mark.entity:not(.lineage)') ?? []) {
+            if (open) {
+                name.setAttribute('role', 'button');
+                name.tabIndex = -1;
+            } else {
+                name.removeAttribute('role');
+                name.removeAttribute('tabindex');
             }
-        };
-    }
+        }
+    });
 
     // ─── Entity tabs ──────────────────────────────────────────
     function chapterVerseNumsFor(entity: SelectedEntity): number[] {
@@ -820,6 +819,7 @@
                 footnotes: showFootnotes ? parseVerseNotes(verse.notes) : undefined,
                 footnoteVerse: verse.verse,
                 openFootnote: openNote,
+                openNames: untrack(() => showEntities),
             },
             divergence?.get(verse.osisId)?.spans[translationId]
         );
@@ -964,8 +964,6 @@
                         {@const isQuotationOpen = quotationPopoverVerse === verse.verse}
                         <!-- Derived per verse, so a toggle redraws only the verses whose open note changed -->
                         {@const openNote = openFootnote?.osisId === verse.osisId ? openFootnote.index : null}
-                        {@const names = getEntitiesForVerse(verse)}
-                        {@const html = buildVerseHtml(verse, names, parseWjRanges(verse.wj), openNote)}
                         <!-- svelte-ignore a11y_click_events_have_key_events -->
                         <!-- svelte-ignore a11y_no_static_element_interactions -->
                         <span
@@ -976,7 +974,6 @@
                             data-osis={verse.osisId}
                             data-translation={translationId}
                             style={verseStyles[verse.verse] || ''}
-                            {@attach names.length > 0 && namesAsControls(showEntities, html)}
                             onmouseenter={onVerseHover ? () => onVerseHover(verse.osisId) : undefined}
                             onmouseleave={onVerseHover ? () => onVerseHover(null) : undefined}
                             ondblclick={handleWordDoubleClick}
@@ -1052,7 +1049,7 @@
                                  and the leading word joiner (U+2060) glues the badges to the
                                  verse's final word. No whitespace before them for the same
                                  reason. Click opens the row; there is no hover behaviour. -->
-                            {@html html}{#if showRefs && (refCount > 0 || quotationRefs.length > 0)}<span class="verse-badges">{'\u2060'}{#if refCount > 0}<span
+                            {@html buildVerseHtml(verse, getEntitiesForVerse(verse), parseWjRanges(verse.wj), openNote)}{#if showRefs && (refCount > 0 || quotationRefs.length > 0)}<span class="verse-badges">{'\u2060'}{#if refCount > 0}<span
                                     class="xref-indicator"
                                     class:xref-active={isExpanded}
                                     role="button"
@@ -1333,7 +1330,7 @@
        goes round the whole verse: an outline, which follows a verse over its
        lines and is still drawn in forced colours. Full accent and wider than a
        selected verse's, so a verse that is both shows both. */
-    .verse:has(> .verse-num:focus-visible) {
+    .verse:global(.in-use) {
         outline: 3px solid var(--color-accent);
         outline-offset: 2px;
     }
@@ -1345,7 +1342,7 @@
         box-shadow: var(--focus-ring);
     }
     @media (forced-colors: active) {
-        .verse:has(> .verse-num:focus-visible) {
+        .verse:global(.in-use) {
             outline-color: Highlight;
         }
         /* A <mark> gets a forced text colour of its own, meant for the
