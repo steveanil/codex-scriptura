@@ -10,7 +10,7 @@
 
 import { liveQuery, type EntityTable, type Observable, type Table } from 'dexie';
 import type { DatasetManifestEntry, DatasetPart, InstalledDataset, StrongsPosting, Translation, VerseRecord } from '@codex-scriptura/core';
-import { LEGACY_DATASET_VERSION, strongsIndexDatasetId } from '@codex-scriptura/core';
+import { BOOKS, LEGACY_DATASET_VERSION, strongsIndexDatasetId } from '@codex-scriptura/core';
 import { db } from './database.js';
 
 export type DatasetState = 'missing' | 'current' | 'stale' | 'legacy';
@@ -70,8 +70,14 @@ export type StreamInstallPlan<T> = {
      * datasets (staging those is #440).
      */
     keepUntilReplaced?: boolean;
-    /** Why these records may not replace an installed copy, or null. Asked with the whole replacement when `keepUntilReplaced` is set. */
-    refuse?: (records: T[]) => string | null;
+    /** For data that is never rightly empty: an install of no records is refused even when the manifest says zero. */
+    neverEmpty?: boolean;
+    /**
+     * Makes the check for one install. It is given each part's records in
+     * order, before any of them is written, and answers why they may not be
+     * installed, or null. One per install, so it can compare across parts.
+     */
+    refuse?: () => (records: T[]) => string | null;
 };
 
 const receiptFor = (entry: DatasetManifestEntry, recordCount: number, resourceId: string | undefined): InstalledDataset => ({
@@ -84,6 +90,41 @@ const receiptFor = (entry: DatasetManifestEntry, recordCount: number, resourceId
 });
 
 /**
+ * The parts of one install, each handed on only when it may be written
+ * (issue #441). A record the plan refuses, or a number of records that is
+ * not the manifest's, throws. The number is checked with the last part, so
+ * a dataset that came in one piece is refused before any of it is stored.
+ */
+async function* checkedParts<T>(
+    entry: DatasetManifestEntry,
+    plan: StreamInstallPlan<T>,
+    parts: AsyncIterable<DatasetPart<T>>,
+    outcome: string,
+): AsyncGenerator<DatasetPart<T>> {
+    const refuse = plan.refuse?.();
+    const fail = (reason: string) => { throw new Error(`${entry.id}: ${outcome}, because ${reason}`); };
+    const sizes: Array<{ part: string; records: number }> = [];
+    const checkTotal = () => {
+        const total = sizes.reduce((sum, { records }) => sum + records, 0);
+        if (total !== entry.recordCount) {
+            const each = sizes.length > 1 ? ` (${sizes.map(({ part, records }) => `${part}: ${records}`).join(', ')})` : '';
+            fail(`it holds ${total} records and the manifest says ${entry.recordCount}${each}`);
+        }
+        if (total === 0 && plan.neverEmpty) fail('it holds no records');
+    };
+    for await (const part of parts) {
+        const name = entry.files.length === part.count ? entry.files[part.index] : `part ${part.index + 1}`;
+        const reason = refuse?.(part.records);
+        if (reason) fail(`${name}: ${reason}`);
+        sizes.push({ part: name, records: part.records.length });
+        if (part.index + 1 === part.count) checkTotal();
+        yield part;
+    }
+    // Again for a source that yielded no part, or stopped before its last
+    checkTotal();
+}
+
+/**
  * Install a dataset part by part (issue #168): the previous copy and its
  * identity row go in the first transaction, each part lands in its own,
  * and the identity row is written last. The whole dataset is never in
@@ -94,6 +135,9 @@ const receiptFor = (entry: DatasetManifestEntry, recordCount: number, resourceId
  * An installed dataset whose plan says `keepUntilReplaced` is replaced
  * whole instead (see `replaceInstalled`): whatever goes wrong, the copy the
  * device holds stays as it was.
+ *
+ * Either way every part is checked before it is written (`checkedParts`), and
+ * one that is refused fails the install, so no receipt is written.
  *
  * Resolves to the receipt the device now holds for the dataset: the one just
  * written, or, when another tab replaced or removed the copy meanwhile,
@@ -115,7 +159,7 @@ export async function installDatasetStream<T>(
     });
 
     let recordCount = 0;
-    for await (const part of parts) {
+    for await (const part of checkedParts(entry, plan, parts, 'the install was refused')) {
         recordCount += await db.transaction('rw', plan.tables, () =>
             plan.insertPart(part.records, (fraction) => onProgress?.((part.index + fraction) / part.count)));
         onProgress?.((part.index + 1) / part.count);
@@ -150,15 +194,11 @@ async function replaceInstalled<T>(
     resourceId?: string,
 ): Promise<InstalledDataset | undefined> {
     const records: T[] = [];
-    for await (const part of parts) {
+    for await (const part of checkedParts(entry, plan, parts, 'the update was refused and the installed copy kept')) {
         for (const record of part.records) records.push(record);
         // Collecting is the first half of the bar, writing the second
         onProgress?.((part.index + 1) / part.count / 2);
     }
-    const reason = records.length !== entry.recordCount
-        ? `it holds ${records.length} records and the manifest says ${entry.recordCount}`
-        : plan.refuse?.(records);
-    if (reason) throw new Error(`${entry.id}: the update was refused and the installed copy kept, because ${reason}`);
 
     // Only Dexie calls are awaited in here; anything else would let the transaction commit early
     const row = await db.transaction('rw', [...plan.tables, db.datasets], async () => {
@@ -214,18 +254,39 @@ export function installWholeTable<T extends { id: string }>(
 
 const VERSE_BATCH = 5_000;
 
-/** Why these verses may not replace an installed translation, or null when every one can be read and found. */
-function refuseVerses(verses: VerseRecord[]): string | null {
+const KNOWN_BOOKS = new Set(BOOKS.map((b) => b.osisId));
+
+/**
+ * What is wrong with a verse record, or null when it can be read and found.
+ * No limit on chapters or verses: translations number them differently, and
+ * the pipeline checks that against each one's own reference.
+ */
+function verseProblem(v: VerseRecord, translationId: string): string | null {
     const text = (value: unknown) => typeof value === 'string' && value.length > 0;
-    const ids = new Set<string>();
-    for (const [i, v] of verses.entries()) {
-        if (!text(v.osisId) || !text(v.book) || !text(v.text) || !Number.isInteger(v.chapter) || !Number.isInteger(v.verse)) {
-            return `record ${i + 1} (${v.osisId || 'no reference'}) is not a complete verse`;
-        }
-        if (ids.has(v.id)) return `${v.osisId} is in it twice`;
-        ids.add(v.id);
-    }
+    if (!text(v.osisId) || !text(v.book) || !text(v.text) || !Number.isInteger(v.chapter) || !Number.isInteger(v.verse)) return 'is not a complete verse';
+    if (v.chapter < 1 || v.verse < 1) return 'has a chapter or verse number below 1';
+    if (!KNOWN_BOOKS.has(v.book)) return `is in the unknown book "${v.book}"`;
+    const reference = `${v.book}.${v.chapter}.${v.verse}`;
+    if (v.osisId !== reference) return `contradicts itself: its fields say ${reference}`;
+    if (v.translationId !== translationId || v.id !== `${translationId}.${reference}`) return `is filed as ${v.id} of ${v.translationId}`;
+    if (v.verseEnd !== undefined && (!Number.isInteger(v.verseEnd) || v.verseEnd < v.verse)) return `starts at verse ${v.verse} and ends at verse ${v.verseEnd}`;
     return null;
+}
+
+/** The check for one install of a translation: every verse can be read and found, and none is in it twice. Records are counted across parts. */
+function refuseVerses(translationId: string): (verses: VerseRecord[]) => string | null {
+    const ids = new Set<string>();
+    let n = 0;
+    return (verses) => {
+        for (const v of verses) {
+            n++;
+            const problem = verseProblem(v, translationId);
+            if (problem) return `record ${n} (${v.osisId || 'no reference'}) ${problem}`;
+            if (ids.has(v.id)) return `${v.osisId} is in it twice`;
+            ids.add(v.id);
+        }
+        return null;
+    };
 }
 
 /**
@@ -256,7 +317,8 @@ export function translationInstallPlan(translation: Translation): StreamInstallP
         insertPart: (records, report) => bulkPutBatched(db.verses, records, VERSE_BATCH, report),
         finish: (verseCount) => db.translations.put({ ...translation, verseCount }),
         keepUntilReplaced: true,
-        refuse: refuseVerses,
+        neverEmpty: true,
+        refuse: () => refuseVerses(translation.id),
     };
 }
 

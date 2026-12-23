@@ -255,7 +255,7 @@ interface InstalledDataset {
 }
 ```
 
-The manifest is written by `copy-to-static.ts`, hashing each logical dataset before splitting, and served next to the data. Identity is `id + version + contentHash`. Record count stays as a sanity check.
+The manifest is written by `copy-to-static.ts`, hashing each logical dataset before splitting, and served next to the data. Identity is `id + version + contentHash`. Record count stays as a sanity check; since #441 an install that does not match it is refused.
 
 **Migration.** One last data-driven bump, v30, adds the table and backfills a row per seeded dataset with `version: "legacy"` and `contentHash: null`. On the next boot every legacy row mismatches the manifest and is replaced once. After that there should be zero legacy rows.
 

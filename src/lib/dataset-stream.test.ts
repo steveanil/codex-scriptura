@@ -61,17 +61,35 @@ describe('manifestSource', () => {
         await expect(collect(manifestSource(entry, { fetchFn: f }))).rejects.toThrow(/not a record array/);
     });
 
-    it('spot-checks the shape of each part\'s first record', async () => {
+    it('checks the shape of each part\'s records', async () => {
         const f = fakeFetch({ 'cross-references-part1.json': [{ id: 'a', sourceVerse: 'x', targetVerse: 'y' }], 'cross-references-part2.json': [{ id: 'b' }] });
         const gen = manifestSource(entry, { fetchFn: f, shape: ['id', 'sourceVerse', 'targetVerse'] });
         await gen.next();
         await expect(gen.next()).rejects.toThrow(/lack the expected keys/);
     });
 
-    it('warns but completes when the total disagrees with the manifest count', async () => {
-        const f = fakeFetch({ 'cross-references-part1.json': [1], 'cross-references-part2.json': [3] });
-        await collect(manifestSource(entry, { fetchFn: f }));
-        expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('manifest says 3'));
+    it.each<[string, unknown]>([
+        ['lacks a key', { id: 'x500', sourceVerse: 'Gen.1.1' }],
+        ['has a key with nothing in it', { id: 'x500', sourceVerse: 'Gen.1.1', targetVerse: null }],
+        ['is null', null],
+        ['is not an object', 'Gen.1.1'],
+    ])('a part whose 500th record %s is refused, and the file and the record are named (issue #441)', async (_what, bad) => {
+        const records: unknown[] = Array.from({ length: 1000 }, (_, i) => ({ id: `x${i + 1}`, sourceVerse: 'Gen.1.1', targetVerse: 'Ps.1.1' }));
+        records[499] = bad;
+        const f = fakeFetch({ 'cross-references-part1.json': records, 'cross-references-part2.json': [] });
+        await expect(collect(manifestSource(entry, { fetchFn: f, shape: ['id', 'sourceVerse', 'targetVerse'] })))
+            .rejects.toThrow('cross-references: cross-references-part1.json records lack the expected keys (id, sourceVerse, targetVerse), first at record 500');
+    });
+
+    it("refuses another translation's file in a translation's place (issue #441)", async () => {
+        const kjv: DatasetManifestEntry = {
+            ...entry, id: 'translation:kjv', recordCount: 2, files: ['kjv-verses.json'], resourceId: 'kjv',
+            translation: { id: 'KJV', name: 'King James Version', abbreviation: 'KJV', language: 'en', license: 'Public domain', description: '' },
+        };
+        const verse = (translation: string, n: number) => ({ translation, osisId: `Gen.1.${n}`, book: 'Gen', chapter: 1, verse: n, text: 'words' });
+        const read = (verses: unknown[]) => collect(manifestSource(kjv, { fetchFn: fakeFetch({ 'kjv-verses.json': verses }), shape: ['osisId'] }));
+        await expect(read([verse('KJV', 1), verse('WEB', 2)])).rejects.toThrow('translation:kjv: kjv-verses.json holds verses of WEB, first at record 2');
+        expect(await read([verse('KJV', 1), verse('KJV', 2)])).toHaveLength(1);
     });
 
     it('yields nothing for an entry with no files', async () => {

@@ -296,7 +296,7 @@ describe('boot phases (issues #168, #244)', () => {
         gates['naves-topics.json'] = new Promise<void>((r) => { release = r; });
         try {
             await withFiles((f) => {
-                f['manifest.json'] = { ...manifest, datasets: manifest.datasets.map((d) => (d.id === 'naves-topics' ? bump(d, 'ca11') : d.id === 'book-matrix' ? bump(d, 'ca12') : d)) };
+                f['manifest.json'] = { ...manifest, datasets: manifest.datasets.map((d) => (d.id === 'naves-topics' ? bump(d, 'ca11') : d.id === 'book-matrix' ? { ...bump(d, 'ca12'), recordCount: 1 } : d)) };
                 f['naves-topics.json'] = [{ id: 'hope', name: 'Hope', refCount: 2, sections: [], seeAlso: [] }];
                 f['book-matrix.json'] = [{ from: 'Rev', to: 'Gen', count: 1 }];
             }, async () => {
