@@ -12,11 +12,14 @@ name: Golden tests
 # a release brings this file to main, neither exists (docs/release-process.md).
 #
 # Two jobs, so a publisher's changed file and a broken dataset do not look
-# alike. "Sources" is about the publishers, "Golden tests" about the code. When
-# a source cannot be fetched at its accepted checksum, a pull request or a merge
-# gets a warning and its golden tests show as skipped, neither failed nor
-# passed; the weekly run fails, because telling us is all it is for. Neither
-# job is a required check.
+# alike. "Sources" is about the publishers; what fails in "Golden tests" is most
+# likely the code. When a source cannot be fetched at its accepted checksum, a
+# pull request or a merge gets a warning and its golden tests show as skipped,
+# neither failed nor passed; the weekly run fails, because telling us is all it
+# is for. Neither job is a required check.
+#
+# It shares no cache with the deploy or the release job. The weekly run belongs
+# to main, so under their keys the next deploy could build from what it left.
 
 on:
   pull_request:
@@ -26,6 +29,8 @@ on:
       - 'packages/data-pipeline/**'
       - 'packages/db/**'
       - 'src/lib/search/topicRefs*'
+      - 'src/lib/utils/readerHref.ts'
+      - 'tests/fixtures/catena-aurea-sample.json'
       - '.github/workflows/golden.yml'
   # The same paths. Besides checking the merge, this leaves the accepted
   # sources in develop's cache, the one pull requests can read.
@@ -36,6 +41,8 @@ on:
       - 'packages/data-pipeline/**'
       - 'packages/db/**'
       - 'src/lib/search/topicRefs*'
+      - 'src/lib/utils/readerHref.ts'
+      - 'tests/fixtures/catena-aurea-sample.json'
       - '.github/workflows/golden.yml'
   schedule:
     # Mondays, half an hour after source-fetch.yml
@@ -44,6 +51,11 @@ on:
 
 permissions:
   contents: read
+
+# One run per ref. A newer push to a pull request replaces the run before it
+concurrency:
+  group: golden-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # The change being checked, or develop: a scheduled run starts on main, which
@@ -75,25 +87,12 @@ jobs:
           version: 9
           run_install: false
 
-      - name: Get pnpm store directory
-        shell: bash
-        run: |
-          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
-
-      - name: Setup pnpm cache
-        uses: actions/cache@v6
-        with:
-          path: ${{ env.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
-
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
 
-      # The same key as the release job and the deploy. Restored and saved in
-      # two steps, because a fetch that failed leaves the publisher's new file
-      # behind, and that must not be kept under the accepted one's key.
+      # Restored and saved in two steps, because a fetch that failed leaves the
+      # publisher's new file behind, and that must not be kept under the
+      # accepted one's key.
       - name: Restore raw data sources
         id: cache
         uses: actions/cache/restore@v6
@@ -101,7 +100,7 @@ jobs:
           path: |
             data/texts
             data/theographic
-          key: source-data-${{ hashFiles('packages/data-pipeline/src/fetch-*.ts', 'packages/data-pipeline/src/core/source-checksums.ts', 'packages/data-pipeline/catena-ocr.manifest.json') }}
+          key: golden-source-data-${{ hashFiles('packages/data-pipeline/src/fetch-*.ts', 'packages/data-pipeline/src/core/source-checksums.ts', 'packages/data-pipeline/catena-ocr.manifest.json') }}
 
       - name: Fetch what is missing and verify every checksum
         id: fetch
@@ -148,19 +147,6 @@ jobs:
           version: 9
           run_install: false
 
-      - name: Get pnpm store directory
-        shell: bash
-        run: |
-          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
-
-      - name: Setup pnpm cache
-        uses: actions/cache@v6
-        with:
-          path: ${{ env.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
-
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
 
@@ -171,7 +157,7 @@ jobs:
           path: |
             data/texts
             data/theographic
-          key: source-data-${{ hashFiles('packages/data-pipeline/src/fetch-*.ts', 'packages/data-pipeline/src/core/source-checksums.ts', 'packages/data-pipeline/catena-ocr.manifest.json') }}
+          key: golden-source-data-${{ hashFiles('packages/data-pipeline/src/fetch-*.ts', 'packages/data-pipeline/src/core/source-checksums.ts', 'packages/data-pipeline/catena-ocr.manifest.json') }}
 
       - name: Run data pipeline (import, copy to static)
         id: pipeline
@@ -186,6 +172,6 @@ jobs:
       - name: Say what a failure means
         if: ${{ failure() && steps.pipeline.outcome != 'skipped' }}
         run: |
-          text="Every source matched its accepted checksum, so this is about the code at $(git log -1 --format='%h, %s'): the pipeline failed on the accepted sources, or its output no longer holds what a golden test expects. Change an expectation only after checking it against the source text."
+          text="Every source with an accepted checksum matched it, so the cause is most likely the code at $(git log -1 --format='%h, %s'): the pipeline failed, or its output no longer holds what a golden test expects. The log of the failed step says which. Change an expectation only after checking it against the source text."
           echo "::error title=Golden tests::$text"
           echo "$text" >> "$GITHUB_STEP_SUMMARY"
