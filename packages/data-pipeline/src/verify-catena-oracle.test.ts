@@ -232,3 +232,26 @@ describe('a passage over a chapter end (issue #541)', () => {
         }
     });
 });
+
+describe('a passage whose range is wider than its printed lemma (issue #546)', () => {
+    it('is compared by the verses its lemma prints, as the transcription sets them', async () => {
+        const fs = await import('node:fs');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const { verify } = await import('./verify-catena-oracle.js');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catena-oracle-'));
+        fs.writeFileSync(path.join(dir, 'CAMatthew.htm'), `<span style="color:green">Gospel of Matthew, Chapter 5</span><p><span style="color:red">14. Ye are the light of the world</span><hr><p><span style="color:blue">Gloss</span>.: As the doctors by their good conversation.<p><span style="color:blue">Hilary</span>.: He instructs the Apostles to shine.<p><span style="color:red">17. Think not that I am come</span><hr><p><span style="color:blue">Gloss</span>.: Having now exhorted His hearers.`);
+        const entries = [
+            { id: 'catena-matt-5-14-16', startRef: 'Matt.5.14', endRef: 'Matt.5.16', lemmaRange: { startRef: 'Matt.5.14', endRef: 'Matt.5.14' }, content: '> Ye are the light of the world\n\n**Gloss.** As the doctors by their good conversation.\n\n**Hilary.** He instructs the Apostles to shine.', source: { item: 'scan', leafStart: 185, leafEnd: 188 } },
+            { id: 'catena-matt-5-17', startRef: 'Matt.5.17', endRef: 'Matt.5.17', content: '> Think not that I am come\n\n**Gloss.** Having now exhorted His hearers.', source: { item: 'scan', leafStart: 188, leafEnd: 189 } },
+        ];
+        const review = { 'catena-matt-5-14-16': { item: 'scan', excerptLeaves: [185, 188] }, 'catena-matt-5-17': { item: 'scan', excerptLeaves: [188] } };
+        try {
+            const { findings, summary } = verify(entries, dir, review);
+            expect(findings).toEqual([]);
+            expect(summary).toMatchObject({ excerptsCompared: 3, exact: 3 });
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});

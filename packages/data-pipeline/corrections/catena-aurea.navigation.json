@@ -1,0 +1,12 @@
+[
+  {
+    "item": "catenaaureacomme00thomuoft",
+    "leaf": 185,
+    "block": { "chapter": 5, "verseStart": 14, "verseEnd": 14 },
+    "lemma": "Ye are the light of the world. A city that is set on an hill cannot be hid.",
+    "covers": { "verseStart": 14, "verseEnd": 16 },
+    "reviewer": "Claude (AI model) reading the page images for the maintainer; not checked by a second reader",
+    "reviewed": "2026-12-21",
+    "note": "Issue #546. The lemma printed is verse 14 alone; the chain under it comments on verses 15 and 16, which have no lemma of their own. Leaves 185-188 (files catenaaureacomme00thomuoft_0186.jp2 to _0189.jp2), printed pages 162-165. Page 162 (running head 'CHAP. V.') prints one lemma, '14. Ye are the light of the world. A city that is set on an hill cannot be hid.', and the chain opens 'GLOSS. As the doctors by their good conversation are the salt'. Page 163 (running head 'VER. 14.') prints no lemma; the chain turns to verse 15 at 'PSEUDO-CHRYS. How Christ manifests His saints, suffering them not to be hid, He shews by another comparison, adding, Neither do men light a lamp to put it under a corn-measure, but on a stand.' Page 164 (running head 'CHAP. V.') prints no lemma; all of it is on verse 15, from 'signification? The putting the lamp under the corn-measure' to Hilary's 'to give light, He says, to all that are in the house.' Page 165 (running head 'VER. 17-19.') turns to verse 16 at 'HILARY; He instructs the Apostles to shine with such a light, that in the admiration of their work God may be praised, Let your light so shine before men, that they may see your good works.', ends the chain 'to those among whom we live.' and then prints the next lemma, '17. Think not that I am come to destroy the Law'. So the passage answers for 5:14-16 in navigation, and its lemma and chain stay exactly as printed."
+  }
+]

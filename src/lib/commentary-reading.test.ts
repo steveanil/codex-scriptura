@@ -192,7 +192,8 @@ describe('R6: Follow on, and Go there', () => {
 });
 
 describe('a selection that mixes covered and uncovered verses', () => {
-    // Gaps as Matthew 5:15-16 has (#546), a boundary verse, and nothing past 14; no real chapter's shape
+    // Gaps between passages, a boundary verse, and nothing past 14; no real chapter's shape (since #546 no chapter the
+    // Catena covers has a verse that no passage covers)
     const gaps = [P('g-1-3', 'Mark.2.1', 'Mark.2.3'), P('g-4', 'Mark.2.4'), P('g-6-8', 'Mark.2.6', 'Mark.2.8'), P('g-8-10', 'Mark.2.8', 'Mark.2.10'), P('g-13-14', 'Mark.2.13', 'Mark.2.14')];
     const mark = (verses: number[]) => reader(verses, 'Mark', 2);
     const in2 = (id: string | null, more: Partial<CommentaryPlace> = {}) => at(id, { book: 'Mark', chapter: 2, ...more });

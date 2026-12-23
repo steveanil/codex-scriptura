@@ -3,7 +3,7 @@ import type { RawCommentaryEntry } from '@codex-scriptura/core';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CATENA_SCANS, scanMapProblem, assignUniqueIds, readScanPages, scanSourceKey, inSample } from './import-catena-aurea.js';
+import { CATENA_SCANS, scanMapProblem, assignUniqueIds, readScanPages, scanSourceKey, inSample, navigationRangeProblems } from './import-catena-aurea.js';
 import { SOURCE_CHECKSUMS } from './core/source-checksums.js';
 import { RAPIDOCR_FORMAT } from './importers/rapidocr-json.js';
 
@@ -101,5 +101,23 @@ describe('a sample of chapters (issue #541)', () => {
         expect(inSample(plain, 'Matt', new Set(['Matt.16']))).toBe(true);
         expect(inSample(plain, 'Matt', new Set(['Matt.15']))).toBe(false);
         expect(inSample(plain, 'Matt', undefined)).toBe(true);
+    });
+});
+
+describe('navigation range records (issue #546)', () => {
+    const good = { item: 'catenaaureacomme00thomuoft', leaf: 185, block: { chapter: 5, verseStart: 14, verseEnd: 14 }, lemma: 'Ye are the light of the world.', covers: { verseStart: 14, verseEnd: 16 }, reviewer: 'Claude (AI model)', reviewed: '2026-12-21', note: 'Pages 162 to 165.' };
+
+    it('hold for the real file', async () => {
+        const { loadNavigationRanges } = await import('./importers/catena-corrections.js');
+        expect(navigationRangeProblems(loadNavigationRanges())).toEqual([]);
+    });
+
+    it('are refused, each named, for a missing reviewer, date or note, a scan no part is, or a chapter the part does not own', () => {
+        expect(navigationRangeProblems([good])).toEqual([]);
+        expect(navigationRangeProblems([{ ...good, reviewer: ' ', reviewed: '21 Dec 2026', note: '' }])).toEqual(['navigation range 1 (catenaaureacomme00thomuoft 5:14): no reviewer; reviewed is not a YYYY-MM-DD date; no note']);
+        expect(navigationRangeProblems([{ ...good, item: 'nowhere' }])).toEqual(['navigation range 1 (nowhere 5:14): item "nowhere" is not a scan part']);
+        // Matthew 11 belongs to the second Matthew part: applied here, the widened block would be dropped without a word
+        expect(navigationRangeProblems([{ ...good, block: { chapter: 11, verseStart: 1, verseEnd: 1 } }])).toEqual(['navigation range 1 (catenaaureacomme00thomuoft 11:1): chapter 11 is not one catenaaureacomme00thomuoft owns (Matt 1-10)']);
+        expect(navigationRangeProblems([{ ...good, leaf: -1 }])).toEqual(['navigation range 1 (catenaaureacomme00thomuoft 5:14): leaf -1 is not a leaf number']);
     });
 });

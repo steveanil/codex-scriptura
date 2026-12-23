@@ -151,3 +151,46 @@ export function applyJoins(blocks: CatenaBlock[], joins: BlockJoin[], item: stri
     }
     return out;
 }
+
+/**
+ * A passage whose chain comments on verses its lemma does not print
+ * (issue #546): the edition quotes Matthew 5:14 alone, and the chain under
+ * it goes on to 5:15 and 5:16 with no lemma of their own. The record, read
+ * from the page images, widens the block's range to the verses it answers
+ * for in navigation. The lemma and the chain are left exactly as printed,
+ * and the entry keeps the printed verses as its lemma range. It is refused
+ * unless it finds exactly the block it names with the lemma it quotes, and
+ * every verse it adds is one no other block covers.
+ */
+export type NavigationRange = { item: string; leaf: number; block: BlockRange; lemma: string; covers: { verseStart: number; verseEnd: number }; reviewer: string; reviewed: string; note: string };
+
+export const NAVIGATION_FILE = path.resolve(import.meta.dirname, '..', '..', 'corrections', 'catena-aurea.navigation.json');
+
+export function loadNavigationRanges(file: string = NAVIGATION_FILE): NavigationRange[] {
+    if (!fs.existsSync(file)) return [];
+    return JSON.parse(fs.readFileSync(file, 'utf-8')) as NavigationRange[];
+}
+
+/** Apply every navigation range for `item`, after joins. `verseCounts` are the chapter lengths of the part's Gospel. */
+export function applyNavigationRanges(blocks: CatenaBlock[], ranges: NavigationRange[], item: string, verseCounts: Record<number, number>): CatenaBlock[] {
+    for (const n of ranges) {
+        if (n.item !== item) continue;
+        const where = `${item} ${n.block.chapter}:${n.block.verseStart}-${n.block.verseEnd} to cover ${n.covers.verseStart}-${n.covers.verseEnd} (leaf ${n.leaf})`;
+        const found = blocks.filter((b) => b.endChapter === undefined && b.lemmaVerses === undefined && b.chapter === n.block.chapter && b.verseStart === n.block.verseStart && b.verseEnd === n.block.verseEnd);
+        if (found.length !== 1) throw new Error(`[catena] a navigation range names a block that was parsed ${found.length} times, not once: ${where}`);
+        const b = found[0];
+        if (b.source.leafStart !== n.leaf) throw new Error(`[catena] a navigation range names a block that begins on leaf ${b.source.leafStart}, not ${n.leaf}: ${where}`);
+        if (b.lemma !== n.lemma) throw new Error(`[catena] a navigation range quotes the lemma "${n.lemma}", but the block's lemma is "${b.lemma}": ${where}`);
+        const { verseStart: from, verseEnd: to } = n.covers;
+        if (!Number.isInteger(from) || !Number.isInteger(to) || from > b.verseStart || to < b.verseEnd || (from === b.verseStart && to === b.verseEnd)) throw new Error(`[catena] a navigation range widens the block's own verses: ${where}`);
+        if (from < 1 || to > (verseCounts[b.chapter] ?? 0)) throw new Error(`[catena] a navigation range runs outside chapter ${b.chapter}: ${where}`);
+        const added = Array.from({ length: to - from + 1 }, (_, i) => from + i).filter((v) => v < b.verseStart || v > b.verseEnd);
+        const covers = (o: CatenaBlock, v: number) => (o.chapter === b.chapter && v >= o.verseStart && (o.endChapter !== undefined || v <= o.verseEnd)) || (o.endChapter === b.chapter && v <= o.verseEnd);
+        const taken = added.filter((v) => blocks.some((o) => o !== b && covers(o, v)));
+        if (taken.length) throw new Error(`[catena] a navigation range adds verse(s) ${taken.join(', ')}, which another block covers: ${where}`);
+        b.lemmaVerses = [b.verseStart, b.verseEnd];
+        b.verseStart = from;
+        b.verseEnd = to;
+    }
+    return blocks;
+}
