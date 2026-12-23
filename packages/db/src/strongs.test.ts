@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeAll } from 'vitest';
 import { db } from './database';
-import { parseStrongsQuery, strongsSearch, parseAlignment, lemmaGroupSearch, getStrongsForVerse } from './strongs';
+import { parseStrongsQuery, strongsSearch, parseAlignment, renderingSpans, lemmaGroupSearch, getStrongsForVerse } from './strongs';
 
 /** Postings and their receipt for a fixture translation, built from the lemmas its verses carry, as the pipeline does. */
 async function installPostings(translationId: string) {
@@ -91,6 +91,51 @@ describe('parseAlignment', () => {
     it('returns empty for absent or malformed alignment', () => {
         expect(parseAlignment(undefined)).toEqual([]);
         expect(parseAlignment('not json')).toEqual([]);
+    });
+});
+
+describe('a translation tagged per word type (issue #576)', () => {
+    // As eBible's DBY has it: every "and" of a verse carries one number, here a neighbour's
+    const text = 'And God said, Let there be light on the earth. And God made the earth and the heavens.';
+    const numbers: Record<string, string> = { and: 'H430', god: 'H430', said: 'H559', let: 'H1961', there: 'H1961', be: 'H1961', light: 'H216', on: 'H430', the: 'H776', earth: 'H776', made: 'H6213', heavens: 'H8064' };
+    const align = JSON.stringify([...text.matchAll(/\w+/g)].map((m) => [m.index, m.index + m[0].length, numbers[m[0].toLowerCase()]]));
+    const ID = 'TYPED.Gen.1.3';
+    beforeAll(async () => {
+        await db.verses.bulkPut([
+            { id: ID, translationId: 'TYPED', book: 'Gen', chapter: 1, verse: 3, osisId: 'Gen.1.3', text, lemmas: [...new Set(Object.values(numbers))].join(' '), align },
+            // H853 is not translated, so no word renders it
+            { id: 'TYPED.Gen.1.4', translationId: 'TYPED', book: 'Gen', chapter: 1, verse: 4, osisId: 'Gen.1.4', text: 'took up the staff', lemmas: 'H853 H4294', align: '[[0,4,"H853"],[5,7,"H853"],[8,11,"H853"],[12,17,"H4294"]]' },
+        ]);
+        await installPostings('TYPED');
+    });
+
+    it("a Strong's number finds the verse, without a count, and marks only the main words", async () => {
+        const [god] = await strongsSearch('TYPED', 'H430', 'all', 'word-type');
+        expect([god.verse.osisId, god.hitCount, god.matches.map((m) => m.surface)]).toEqual(['Gen.1.3', null, ['god']]);
+        const [earth] = await strongsSearch('TYPED', 'H776', 'all', 'word-type');
+        expect(earth.matches.map((m) => m.surface)).toEqual(['earth']);
+        // Its numbers sit on small words alone: the verse is still found, with nothing marked
+        const [be] = await strongsSearch('TYPED', 'H1961', 'all', 'word-type');
+        expect([be.verse.osisId, be.hitCount, be.matches]).toEqual(['Gen.1.3', null, []]);
+        expect((await strongsSearch('TYPED', 'H853', 'all', 'word-type')).map((r) => [r.verse.osisId, r.matches])).toEqual([['Gen.1.4', []]]);
+    });
+
+    it('a translation tagged by verse is not counted either', async () => {
+        expect((await strongsSearch('TYPED', 'H430', 'all', 'verse')).map((r) => r.hitCount)).toEqual([null]);
+    });
+
+    it('a phrase is credited to its main word, not to the number on its article', async () => {
+        const groups = async (re: RegExp) => (await lemmaGroupSearch([ID], re, 'word-type')).groups.map((g) => [g.strongsId, g.hitCount]);
+        expect(await groups(/\band God\b/gi)).toEqual([['H430', 2]]);
+        expect(await groups(/\bthe heavens\b/gi)).toEqual([['H8064', 1]]);
+        expect(await groups(/\bearth\b/gi)).toEqual([['H776', 2]]);
+        expect(await groups(/\band\b/gi)).toEqual([[null, 3]]);
+    });
+
+    it('without a declared tagging, spans are returned as the verse has them', () => {
+        expect(renderingSpans({ text, align })).toEqual(parseAlignment(align));
+        expect(renderingSpans({ text, align }, 'word')).toEqual(parseAlignment(align));
+        expect(renderingSpans({ text, align: undefined }, 'word-type')).toEqual([]);
     });
 });
 

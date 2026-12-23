@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { fullTextStrongsNote, listIds, strongsSearchNote, wordStudyNote } from './capabilityNotes';
+import type { ConcordanceSearchResult, LemmaGroup, StrongsTagging } from '@codex-scriptura/core';
+import { fullTextStrongsNote, groupCountLabel, groupsByOriginal, listIds, strongsCountLine, strongsLimitNote, strongsSearchNote, wordStudyNote } from './capabilityNotes';
 
 const KJV = { id: 'KJV', strongs: true, aligned: true };
 const DBY = { id: 'DBY', strongs: true, aligned: true };
@@ -62,5 +63,53 @@ describe('Full Text Strong\'s note (issue #562)', () => {
         expect(fullTextStrongsNote([ASV, YLT], 'H430', [])).toBe(
             "Strong's numbers for ASV are withdrawn because they were found unreliable. YLT has no Strong's numbers. None of your installed translations has Strong's numbers. Download one that has them in Settings > Library to search by Strong's number.",
         );
+    });
+});
+
+describe('translations that answer with a limit (issue #576)', () => {
+    const TYPED = { ...DBY, strongsTagging: 'word-type' as StrongsTagging };
+    const VERSE = { ...WEB, strongsTagging: 'verse' as StrongsTagging };
+    const hits = (translationId: string, ...counts: (number | null)[]) => counts.map((hitCount, i) => ({ verse: { translationId, osisId: `Gen.1.${i + 1}` }, matches: [], hitCount }) as unknown as ConcordanceSearchResult);
+    const group = (results: ConcordanceSearchResult[]) => ({ strongsId: 'H430', entry: null, hitCount: results.reduce((s, r) => s + (r.hitCount ?? 0), 0), surfaces: [], results }) as LemmaGroup;
+
+    it("a Strong's number says verses are counted, that some are missing, and what is not marked", () => {
+        expect(strongsLimitNote([KJV, WEB, VERSE])).toBeNull();
+        expect(strongsLimitNote([KJV, TYPED])).toBe(
+            'DBY gives each English word one Strong\'s number per verse, so its matching verses are counted, not occurrences. Small words like "the" are not marked, and some verses are missing, for example where a word is written with a hyphen.',
+        );
+    });
+
+    it('counts occurrences only for a translation that can count them', () => {
+        const kjv = hits('KJV', 2, 1), typed = hits('DBY', null, null, null), web = hits('WEB', null);
+        expect(strongsCountLine(kjv, [KJV])).toBe('3 occurrences in 2 verses');
+        expect(strongsCountLine(hits('KJV', 1), [KJV])).toBe('1 occurrence in 1 verse');
+        expect(strongsCountLine(typed, [TYPED])).toBe('3 verses');
+        expect(strongsCountLine(web, [VERSE])).toBe('1 verse');
+        expect(strongsCountLine([...kjv, ...web, ...typed], [KJV, VERSE, TYPED])).toBe('KJV: 3 occurrences in 2 verses · WEB: 1 verse · DBY: 3 verses');
+        expect(strongsCountLine(kjv, [KJV, TYPED])).toBe('KJV: 3 occurrences in 2 verses · DBY: 0 verses');
+    });
+
+    it('a lemma group is counted the same way', () => {
+        const kjv = hits('KJV', 2, 1), typed = hits('DBY', 4, 1);
+        expect(groupCountLabel(group(kjv), [KJV])).toBe('3×');
+        expect(groupCountLabel(group(typed), [TYPED])).toBe('2 verses');
+        expect(groupCountLabel(group([...kjv, ...typed]), [KJV, TYPED])).toBe('KJV 3× · DBY 2 verses');
+        expect(groupCountLabel(group(typed), [KJV, TYPED])).toBe('DBY 2 verses');
+    });
+
+    it('groups main words and phrases, and leaves small words to a plain list with the reason', () => {
+        expect(['God', 'the earth', 'the', 'And', 'of the'].map((q) => groupsByOriginal(TYPED, q))).toEqual([true, true, false, false, false]);
+        expect(['God', 'the'].map((q) => [groupsByOriginal(KJV, q), groupsByOriginal(WEB, q)])).toEqual([[true, false], [true, false]]);
+        expect(wordStudyNote([TYPED], ['DBY'], ['KJV', 'DBY'], 'God')).toBe('DBY gives a word one number per verse, so its groups are counted in verses.');
+        expect(wordStudyNote([TYPED], [], ['KJV'], 'the')).toBe('The Strong\'s numbers in DBY can\'t show the original behind a small word like "the". This is a plain list.');
+        expect(wordStudyNote([TYPED], [], [], 'of the')).toBe('The Strong\'s numbers in DBY can\'t show the original behind small words like "of the". This is a plain list.');
+        expect(wordStudyNote([KJV, TYPED], ['KJV'], ['KJV'], 'the')).toBe('The Strong\'s numbers in DBY can\'t show the original behind a small word like "the". Groups and counts come from KJV only.');
+        expect(wordStudyNote([KJV, TYPED, WEB], ['KJV', 'DBY'], ['KJV', 'DBY'], 'God')).toBe("WEB isn't word-aligned. DBY gives a word one number per verse, so its groups are counted in verses. Groups and counts come from KJV and DBY only.");
+    });
+
+    it('does not send a reader elsewhere to group a small word', () => {
+        expect(wordStudyNote([WEB], [], ['KJV'], 'the')).toBe("WEB isn't word-aligned. This is a plain list.");
+        expect(wordStudyNote([WEB], [], ['KJV'], 'God')).toBe("WEB isn't word-aligned. This is a plain list. Add KJV to group occurrences by original word.");
+        expect(wordStudyNote([KJV], ['KJV'], ['KJV'], 'the')).toBeNull();
     });
 });

@@ -1,5 +1,6 @@
 /**
- * Golden word-study counts on the real KJV alignment (issue #517). The KJV
+ * Golden word-study counts on the real KJV alignment (issue #517), and what
+ * a Strong's search shows in every tagged translation (issue #576). The KJV
  * is the only translation with multi-number spans: the article G3588 rides
  * on most of them, and the rest are compounds like "twelve" (H8147 H6240).
  *
@@ -12,9 +13,10 @@ import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { VerseRecord } from '@codex-scriptura/core';
+import { countsOccurrences, strongsIndexDatasetId, type ConcordanceSearchResult, type VerseRecord } from '@codex-scriptura/core';
+import { DATASETS } from '../../data-pipeline/src/core/dataset-registry';
 import { db } from './database';
-import { lemmaGroupSearch } from './strongs';
+import { lemmaGroupSearch, strongsSearch } from './strongs';
 
 const filePath = path.resolve(import.meta.dirname, '../../../data/processed/kjv-verses.json');
 const available = fs.existsSync(filePath);
@@ -112,5 +114,89 @@ describe.runIf(available)('golden word study - a phrase with the article', () =>
         expect(r.groups.find(g => g.strongsId === 'G3588')?.hitCount).toBe(116);
         expect(r.groups.find(g => g.strongsId === 'G3056')?.hitCount).toBe(130);
         expect(r.sharedHits).toBe(116);
+    });
+});
+
+/**
+ * What a Strong's search shows for a foundational number, in every
+ * translation the registry ships as tagged (issue #576): a count of
+ * occurrences only where it can be trusted, and marks only on words that
+ * render the number.
+ */
+
+/**
+ * `occurs` is how often the number stands in the originals, counted on
+ * 2026-12-22 in the sources the WEB's numbers are derived from: morphhb for
+ * the OT (the written text, without the qere notes) and the Byzantine text
+ * for the NT. `renders` are the English words that mean it.
+ */
+const FOUNDATIONAL: { id: string; occurs: number; renders: RegExp }[] = [
+    { id: 'H430', occurs: 2598, renders: /\b(?:gods?|elohim)\b/ },
+    { id: 'H776', occurs: 2504, renders: /\b(?:earth|lands?|ground|country|countries)\b/ },
+    { id: 'H3068', occurs: 6521, renders: /\b(?:lord|jehovah|god)\b/ },
+    { id: 'H1121', occurs: 4931, renders: /\b(?:sons?|child|children|old|young)\b/ },
+    { id: 'H4428', occurs: 2522, renders: /\b(?:kings?|royal)\b/ },
+    { id: 'G2316', occurs: 1339, renders: /\bgods?\b/ },
+    { id: 'G5547', occurs: 563, renders: /\bchrist\b/ },
+    { id: 'G26', occurs: 116, renders: /\b(?:love|charity)\b/ },
+];
+/**
+ * Shown occurrences over the originals'. Measured 2026-12-22: KJV 0.99 to
+ * 1.02; DBY, were it counted, 1.10 (G5547) to 4.70 (H1121), with H430 at
+ * 2.55; the WEB, whose verses carry a number once, 0.74 to 0.93.
+ */
+const COUNT_RATIO = { min: 0.95, max: 1.05 };
+/** Share of the marked words that render the number. Lowest measured: KJV 96.2, DBY 96.1; with every DBY span marked, 20.0. */
+const MIN_RENDERING_SHARE = 0.9;
+
+const tagged = DATASETS.flatMap((d) => (d.translation?.strongs ? [{ meta: d.translation, file: path.join(path.dirname(filePath), d.file) }] : []));
+
+describe.each(tagged)("golden Strong's search - $meta.id", ({ meta, file }) => {
+    const here = fs.existsSync(file);
+    it.runIf(!!process.env.GOLDEN_REQUIRE_DATA)(`${path.basename(file)} was written by the pipeline`, () => expect(here, file).toBe(true));
+
+    describe.runIf(here)('foundational numbers', () => {
+        const found = new Map<string, ConcordanceSearchResult[]>();
+
+        beforeAll(async () => {
+            type Raw = { book: string; chapter: number; verse: number; osisId: string; text: string; lemmas?: string; align?: string };
+            const postings = new Map(FOUNDATIONAL.map(({ id }) => [id, [] as string[]]));
+            const records: VerseRecord[] = [];
+            for (const v of JSON.parse(fs.readFileSync(file, 'utf-8')) as Raw[]) {
+                const wanted = (v.lemmas ?? '').split(' ').filter((id) => postings.has(id));
+                if (wanted.length === 0) continue;
+                for (const id of wanted) postings.get(id)!.push(v.osisId);
+                records.push({ id: `${meta.id}.${v.osisId}`, translationId: meta.id, book: v.book, chapter: v.chapter, verse: v.verse, osisId: v.osisId, text: v.text, lemmas: v.lemmas, align: v.align });
+            }
+            await db.verses.bulkPut(records);
+            await db.strongsPostings.bulkPut([...postings].map(([strongsId, osisIds]) => ({ translationId: meta.id, strongsId, osisIds })));
+            await db.datasets.put({ id: strongsIndexDatasetId(meta.id), version: 'g', contentHash: 'g', installedAt: 0, recordCount: postings.size });
+            for (const { id } of FOUNDATIONAL) found.set(id, await strongsSearch(meta.id, id, 'all', meta.strongsTagging));
+        }, 60_000);
+
+        it('finds each of them', () => {
+            expect(FOUNDATIONAL.filter(({ id }) => found.get(id)!.length === 0).map(({ id }) => id)).toEqual([]);
+        });
+
+        if (countsOccurrences(meta.strongsTagging)) it('shows about as many occurrences as the originals have', () => {
+            const off = FOUNDATIONAL
+                .map(({ id, occurs }) => ({ id, occurs, shown: found.get(id)!.reduce((sum, r) => sum + (r.hitCount ?? 0), 0) }))
+                .filter(({ occurs, shown }) => shown / occurs < COUNT_RATIO.min || shown / occurs > COUNT_RATIO.max)
+                .map(({ id, occurs, shown }) => `${id}: ${shown} shown, ${occurs} in the original (${(shown / occurs).toFixed(2)})`);
+            expect(off).toEqual([]);
+        });
+        else it('shows no count of occurrences', () => {
+            expect(FOUNDATIONAL.filter(({ id }) => found.get(id)!.some((r) => r.hitCount !== null)).map(({ id }) => id)).toEqual([]);
+        });
+
+        if (meta.aligned) it('marks only words that render the number', () => {
+            const off = FOUNDATIONAL.flatMap(({ id, renders }) => {
+                const marks = found.get(id)!.flatMap((r) => r.matches);
+                const all = marks.reduce((sum, m) => sum + m.count, 0);
+                const right = marks.reduce((sum, m) => sum + (renders.test(m.surface) ? m.count : 0), 0);
+                return all > 0 && right / all >= MIN_RENDERING_SHARE ? [] : [`${id}: ${right} of ${all} marks`];
+            });
+            expect(off).toEqual([]);
+        });
     });
 });

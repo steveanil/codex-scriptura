@@ -39,8 +39,8 @@ export type LibraryItem = {
 export type LibraryFilter = 'all' | CorpusKind | 'installed';
 
 function taggingNote(t: Translation): string {
-    if (t.aligned) return "Strong's, word-aligned";
-    if (t.strongs) return "Strong's";
+    if (t.aligned) return t.strongsTagging === 'word-type' ? "Strong's by verse, word-aligned for main words only" : "Strong's, word-aligned";
+    if (t.strongs) return t.strongsTagging === 'verse' ? "Strong's by verse" : "Strong's";
     if (t.strongsWithdrawn) return "Strong's numbers withdrawn as unreliable";
     return '';
 }
