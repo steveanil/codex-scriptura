@@ -1154,6 +1154,7 @@
     }
     .xref-more-btn:hover {
         color: var(--color-text-primary);
+        text-decoration: underline;
         background: var(--color-accent-subtle);
     }
     .xref-graph-link {

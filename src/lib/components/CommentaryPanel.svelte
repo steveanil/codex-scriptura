@@ -661,7 +661,7 @@
     .row-head { display: flex; align-items: baseline; gap: var(--space-2); }
     .row-ref { font-family: var(--font-mono, monospace); font-size: 0.75rem; font-weight: 600; }
     /* Echoes the outline a selected verse has in the Bible text, and is not the current row's fill */
-    .row-mark { flex: none; padding: 0 4px; font-size: 0.6875rem; line-height: 1.4; white-space: nowrap; color: var(--color-accent); border: 1px solid var(--color-accent); border-radius: var(--radius-xs); }
+    .row-mark { flex: none; padding: 0 4px; font-size: 0.6875rem; line-height: 1.4; white-space: nowrap; color: var(--color-text-primary); border: 1px solid var(--color-accent); border-radius: var(--radius-xs); }
     .row-count { margin-left: auto; font-size: 0.75rem; color: var(--color-text-secondary); white-space: nowrap; }
     .row-lemma { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; font-size: 0.75rem; line-height: 1.5; color: var(--color-text-secondary); }
 

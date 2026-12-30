@@ -25,38 +25,49 @@ type Theme = 'light' | 'dark';
 type OnTheWash = {
     /** Selectors in the same file that colour text inside, beside the rule's own colour. */
     text?: string[];
+    /** Another wash of the same file that this one can lie on. */
+    onWash?: string;
     /** The rule colours an icon, not text. */
     icon?: boolean;
     /** The surfaces it really lies on, where the text does not hold on every one of them. */
     over?: string[];
 };
 
+const RED_LETTER = '.verse-flow :global(.wj)';
+
 /**
  * What the rule alone does not say. An empty entry: nothing is written on it.
- * Not measured here: marks with a colour of their own that can come to lie on
- * a wash (a verse number with a note, an open reference count, red letter,
- * the language badge, the "selected" tag in the commentary outline).
+ * Not measured here: a verse number with a note, an open reference count and
+ * a footnote letter under the pointer, which are written in the accent and
+ * can come to lie on a hovered or selected verse.
  */
 const ON_THE_WASH: Record<string, OnTheWash> = {
-    'lib/components/ReaderPane.svelte .verse:hover': { text: ['.verse-flow', '.verse-num'], over: ['--color-bg'] },
-    'lib/components/ReaderPane.svelte .verse.linked-hover': { text: ['.verse-flow', '.verse-num'], over: ['--color-bg'] },
-    'lib/components/ReaderPane.svelte .verse.selected': { text: ['.verse-flow', '.verse-num'], over: ['--color-bg'] },
-    'lib/components/ReaderPane.svelte .verse-flow :global(.dv)': { text: ['.verse-flow'] },
+    'lib/components/ReaderPane.svelte .verse:hover': { text: ['.verse-flow', '.verse-num', RED_LETTER], over: ['--color-bg'] },
+    'lib/components/ReaderPane.svelte .verse.linked-hover': { text: ['.verse-flow', '.verse-num', RED_LETTER], over: ['--color-bg'] },
+    'lib/components/ReaderPane.svelte .verse.selected': { text: ['.verse-flow', '.verse-num', RED_LETTER], over: ['--color-bg'] },
+    'lib/components/ReaderPane.svelte .verse-flow :global(.dv)': { text: ['.verse-flow', RED_LETTER], over: ['--color-bg'], onWash: '.verse.selected' },
     'lib/components/ReaderPane.svelte .xref-graph-link:hover': { icon: true, over: ['--color-bg'] },
     'lib/components/ReaderWorkspace.svelte .pane-divider:hover': {},
     'lib/components/ReaderWorkspace.svelte .divider-dragging .pane-divider': {},
     'lib/components/StudyRail.svelte .rail-resize-handle:hover': {},
     'lib/components/StudyRail.svelte .resizing .rail-resize-handle': {},
-    'lib/components/CommentaryPanel.svelte .outline-row.current': { text: ['.row-count', '.row-lemma'] },
+    'lib/components/CommentaryPanel.svelte .outline-row.current': { text: ['.row-count', '.row-lemma', '.row-mark'] },
     'lib/components/search/TopicsResults.svelte .topic-row:hover': { text: ['.topic-row-name', '.topic-row-count'], over: ['--color-bg'] },
     'lib/components/search/WordStudyResults.svelte .strongs-entry-card': {
-        text: ['.strongs-entry-card .lex-strongs', '.lex-lemma', '.lex-translit', '.lex-pron', '.lex-gloss'],
+        text: ['.strongs-entry-card .lex-strongs', '.lex-lemma', '.lex-translit', '.lex-pron', '.lex-gloss', '.lex-hebrew', '.lex-greek'],
         over: ['--color-bg'],
     },
     "lib/components/settings/LibrarySection.svelte .lib-tab[aria-selected='true']": { text: ['.count'], over: ['--color-bg-elevated'] },
     'routes/+layout.svelte .nav-item.active': { over: ['--color-bg-elevated'] },
     'routes/search/+page.svelte .save-btn:hover': { icon: true, over: ['--color-bg-elevated'] },
 };
+
+/**
+ * The one text that is short, where one wash lies on another, and what it does
+ * reach: no red holds 4.5:1 on divergence shading inside a hovered or selected
+ * verse of the dark theme before it is a pink (app.css, --color-red-letter-dark).
+ */
+const SHORT_ON_TWO: Record<Theme, Record<string, number>> = { light: {}, dark: { [RED_LETTER]: 3.5 } };
 
 // ─── The rules ────────────────────────────────────────────
 
@@ -97,9 +108,9 @@ const blocks = { dark: appCss.match(/:root\s*{([\s\S]*?)\n}/)![1], light: appCss
 // ─── Colours ──────────────────────────────────────────────
 
 /** A token's value in a theme; what the light theme does not redefine it takes from the dark. */
-function token(theme: Theme, name: string): string {
+function token(theme: Theme, name: string, fallback?: string): string {
     const find = (block: string) => block.match(new RegExp(`(?:^|\\s)${name}:\\s*([^;]+);`))?.[1].trim();
-    const value = find(blocks[theme]) ?? find(blocks.dark);
+    const value = find(blocks[theme]) ?? find(blocks.dark) ?? fallback;
     if (!value) throw new Error(`app.css has no ${name}`);
     const alias = value.match(/^var\((--[\w-]+)\)$/);
     return alias ? token(theme, alias[1]) : value;
@@ -127,10 +138,10 @@ const family = {
 const ofTheme = ([dark, light]: number[], theme: Theme) => (theme === 'dark' ? dark : light);
 
 function colour(value: string, theme: Theme, accent: Rgb): Rgb | null {
-    const name = value.match(/^var\((--[\w-]+)/)?.[1];
+    const [, name, fallback] = value.match(/^var\((--[\w-]+)(?:, (#\w+))?\)$/) ?? [];
     if (name === '--color-accent') return accent;
     if (name === '--color-accent-hover') return over(theme === 'dark' ? [255, 255, 255] : [0, 0, 0], ofTheme(family.hover, theme), accent);
-    return name ? hexToRgb(token(theme, name)) : hexToRgb(value);
+    return hexToRgb(name ? token(theme, name, fallback) : value);
 }
 
 // ─── The washes ───────────────────────────────────────────
@@ -160,12 +171,18 @@ function ownColour(r: Rule): string | undefined {
         .map((selector) => rules.find((o) => o.file === r.file && o.selector === selector && o.declarations.has('color')))
         .find((o) => o)?.declarations.get('color');
 }
-/** The colour of text inside: by the rule for it in that place, else by its own. */
-function colourOf(file: string, selector: string): string {
-    const own = selector.split(' ').pop()!;
-    const rule = [selector, own].map((name) => rules.find((r) => r.file === file && r.selector === name && r.declarations.has('color'))).find((r) => r);
-    if (!rule) throw new Error(`${file} gives ${selector} no colour`);
-    return rule.declarations.get('color')!;
+/** What a rule gives text inside: the rule for it in that place, else its own, and in the dark theme the dark one of either. */
+function given(file: string, selector: string, property: string, theme: Theme): string | undefined {
+    const names = [selector, selector.split(' ').pop()!];
+    const dark = theme === 'dark' ? names.map((name) => `:global([data-theme="dark"]) ${name}`) : [];
+    return [...dark, ...names]
+        .map((name) => rules.find((r) => r.file === file && r.selector === name && r.declarations.has(property)))
+        .find((r) => r)?.declarations.get(property);
+}
+/** A tint of its own behind text inside, such as a badge's. */
+function filmOf(file: string, selector: string, theme: Theme): { rgb: Rgb; alpha: number } | null {
+    const [r, g, b, alpha] = given(file, selector, 'background', theme)?.match(/^rgba\((.*)\)$/)?.[1].split(',').map(Number) ?? [];
+    return alpha === undefined ? null : { rgb: [r, g, b], alpha };
 }
 
 /** Every accent preset, as the theme renders it. */
@@ -203,19 +220,27 @@ describe('text on an accent wash (issue #479)', () => {
                 const wash = washOf(background(r), theme)!;
                 const on = ON_THE_WASH[keyOf(r)] ?? {};
                 const own = ownColour(r);
-                const inks = [
-                    ...(own ? [{ who: r.selector, value: own, need: on.icon ? AA_ICON : AA_TEXT }] : []),
-                    ...(on.text ?? []).map((who) => ({ who, value: colourOf(r.file, who), need: AA_TEXT })),
-                ];
+                const inside = (on.text ?? []).map((who) => {
+                    const value = given(r.file, who, 'color', theme);
+                    if (!value) throw new Error(`${r.file} gives ${who} no colour`);
+                    return { who, value, need: AA_TEXT, film: filmOf(r.file, who, theme) };
+                });
+                const inks = [...(own ? [{ who: r.selector, value: own, need: on.icon ? AA_ICON : AA_TEXT, film: null }] : []), ...inside];
+                const under = on.onWash && washOf(background(washes.find((w) => w.file === r.file && w.selector === on.onWash)!), theme)!;
                 const below = surfaces(theme).filter((s) => wash.mixedWith ? s.name === wash.mixedWith : !on.over || on.over.includes(s.name));
                 expect(below.length, keyOf(r)).toBeGreaterThan(0);
-                for (const { who, value, need } of inks) {
-                    let worst = { ratio: Infinity, where: '' };
+                for (const { who, value, need, film } of inks) {
+                    let worst = { ratio: Infinity, need, where: '' };
                     for (const accent of accents(theme)) for (const s of below) {
-                        const ratio = contrastRatio(hex(colour(value, theme, accent.rgb)!), hex(over(accent.rgb, wash.alpha, s.rgb)));
-                        if (ratio < worst.ratio) worst = { ratio, where: `${accent.name} on ${s.name}` };
+                        const beds = [{ where: s.name, rgb: s.rgb, need }];
+                        if (under) beds.push({ where: `${on.onWash} over ${s.name}`, rgb: over(accent.rgb, under.alpha, s.rgb), need: SHORT_ON_TWO[theme][who] ?? need });
+                        for (const bed of beds) {
+                            const washed = over(accent.rgb, wash.alpha, bed.rgb);
+                            const ratio = contrastRatio(hex(colour(value, theme, accent.rgb)!), hex(film ? over(film.rgb, film.alpha, washed) : washed));
+                            if (ratio - bed.need < worst.ratio - worst.need) worst = { ratio, need: bed.need, where: `${accent.name} on ${bed.where}` };
+                        }
                     }
-                    if (worst.ratio < need) low.push(`${r.file}:${r.line} ${r.selector}${who === r.selector ? '' : ` holds ${who}`}: ${worst.ratio.toFixed(2)}:1 (${worst.where})`);
+                    if (worst.ratio < worst.need) low.push(`${r.file}:${r.line} ${r.selector}${who === r.selector ? '' : ` holds ${who}`}: ${worst.ratio.toFixed(2)}:1 (${worst.where})`);
                 }
             }
             expect(low).toEqual([]);

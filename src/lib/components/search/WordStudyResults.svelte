@@ -501,15 +501,15 @@
     }
     .lex-hebrew {
         background: rgba(139, 92, 246, 0.12);
-        color: #7c3aed;
+        color: #6d28d9;
     }
     :global([data-theme="dark"]) .lex-hebrew {
         background: rgba(139, 92, 246, 0.2);
-        color: #a78bfa;
+        color: #ab90fa;
     }
     .lex-greek {
         background: rgba(14, 165, 233, 0.12);
-        color: #0284c7;
+        color: #0369a1;
     }
     :global([data-theme="dark"]) .lex-greek {
         background: rgba(14, 165, 233, 0.2);

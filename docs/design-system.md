@@ -34,6 +34,8 @@ Two governing habits:
   accent is tuned for text on a plain surface, and its own tint behind it
   takes that away. A selected state or a link on a wash also has a border,
   a weight, an underline or an icon, so nothing hangs on the text colour.
+  A mark whose colour means something else (red letter, the Hebrew and
+  Greek badges) keeps its hue, in a shade that holds there too.
   `src/lib/accent-wash.test.ts` finds every wash in the sources and fails
   when text on one is under 4.5:1 (an icon under 3:1) in either theme with
   any preset.
