@@ -60,6 +60,12 @@
        sit on the text ramp; every "the thing you just asked about" state
        (search hit, jump flash, lineage seed) shares one mark colour. */
     --color-verse-number: var(--color-text-muted);
+    /* The words of Jesus: this one in the dark theme, --color-red-letter in
+       the light. Holds 4.5:1 on the page and on each accent wash a verse gets:
+       hovered, selected, divergence shading. Shading inside a hovered or
+       selected verse is 3.6:1 at worst; the first red that holds there,
+       #f47d7d, is a pink only 2.2:1 from the text around it. */
+    --color-red-letter-dark: #f15c5c;
     --color-mark: #f5c542;
     --color-search-highlight: color-mix(in srgb, var(--color-mark) 30%, transparent);
     --color-success: #4ade80;
@@ -225,6 +231,9 @@
     --color-accent-subtle: rgba(107, 92, 231, 0.08);
     --color-on-accent: #ffffff;
     --color-verse-number: var(--color-text-muted);
+    /* Holds 4.5:1 on the page and on every accent wash a verse gets: hovered,
+       selected, divergence shading, and shading inside either. */
+    --color-red-letter: #b81e1e;
     --color-mark: #a8780a;
     /* Warning text holds 4.5:1 on every light surface, and on its own 18% tint over them. */
     --color-warning: #854d0e;

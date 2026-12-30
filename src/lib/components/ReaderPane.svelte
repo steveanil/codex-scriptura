@@ -1045,11 +1045,11 @@
 
     /* ─── Red Letter (Words of Jesus) ──────────────── */
     .verse-flow :global(.wj) {
-        color: var(--color-red-letter, #dc2626);
+        color: var(--color-red-letter);
     }
 
     :global([data-theme="dark"]) .verse-flow :global(.wj) {
-        color: var(--color-red-letter-dark, #ef4444);
+        color: var(--color-red-letter-dark);
     }
 
     .hide-verse-numbers .verse-num {
