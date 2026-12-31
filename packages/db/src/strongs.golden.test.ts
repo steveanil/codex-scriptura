@@ -162,6 +162,8 @@ const SMALL_WORDS: { id: string; marks: RegExp | null; share?: number; holds: st
     { id: 'H6213', marks: /^(?:do|does|did|done|doing|mak(?:e|es|ing)|made)$/, share: 0.8, holds: '"do" and "did" stay marked for asah, beside "done" and "made"' },
     { id: 'H8033', marks: null, holds: '"there" is a function word itself, so its neighbours ("left", "among", "place") are not marked for it' },
     { id: 'G1510', marks: null, holds: '"to be" is one too: "good" in "be of good courage" is not its rendering' },
+    { id: 'G2192', marks: null, holds: '"to have" is one too: every "have" of a verse carries it, the "have" of "I have overcome" as well' },
+    { id: 'G1519', marks: null, holds: '"into" is one too: "up" in "delivered up to prison" is not its rendering' },
 ];
 
 const tagged = DATASETS.flatMap((d) => (d.translation?.strongs ? [{ meta: d.translation, file: path.join(path.dirname(filePath), d.file) }] : []));

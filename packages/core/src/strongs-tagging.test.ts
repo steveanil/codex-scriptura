@@ -16,6 +16,8 @@ describe("what a Strong's tagging supports (issue #576)", () => {
         expect([rendersNumber('will', ['G2307']), rendersNumber('Will', ['G2307']), rendersNumber('will', ['H3068'])]).toEqual([true, true, false]);
         expect([rendersNumber('his own', ['G2398']), rendersNumber('own', ['G2398']), rendersNumber('the', ['G2307'])]).toEqual([false, true, false]);
         expect([rendersNumber('God', ['H430']), rendersNumber('the earth', ['H853', 'H776'])]).toEqual([true, true]);
+        // "I have overcome": the auxiliary carries the number of a real "have" beside it, too often to be shown for it
+        expect(rendersNumber('have', ['G2192'])).toBe(false);
     });
 
     it('has a number either with its small words or unmarked, and lists only small words', () => {
