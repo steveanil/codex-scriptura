@@ -273,8 +273,9 @@ export type TranslationMeta = Omit<Translation, 'verseCount'>;
 
 /**
  * One logical dataset as shipped by the pipeline. Identity is
- * `id + version + contentHash`; `recordCount` and `books` are sanity checks
- * only, never identity (#310).
+ * `id + version + contentHash`; `recordCount` and `books` are no part of it
+ * (#310), but an install that does not hold `recordCount` records is refused,
+ * and an installed copy whose receipt has another number is replaced.
  */
 export type DatasetManifestEntry = {
     /** Stable dataset identifier, e.g. "translation:kjv", "cross-references". */
@@ -318,7 +319,7 @@ export type InstalledDataset = {
     version: string;
     contentHash: string | null;
     installedAt: number;
-    /** Records written by the install; a sanity check, never identity. */
+    /** Records written by the install. No part of the identity, but a copy with another number than the manifest's is replaced. */
     recordCount: number;
     /**
      * The resource this dataset is part of (D2, issue #51). Written by every
