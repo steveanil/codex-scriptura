@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { countShown, extendTo, passageOf, selectionMessage, verseByKey, verseControls, verseName, verseOf, withRange } from './textKeys';
+import { extendTo, passageOf, selectionMessage, verseByKey, verseControls, verseName, verseOf, withRange } from './textKeys';
 
 const flow = document.createElement('div');
 flow.className = 'verse-flow';
@@ -42,27 +42,34 @@ describe('selecting a range', () => {
         expect(withRange(rows, [1, 10], 5, 3)).toEqual([1, 3, 4, 5, 10]);
     });
 
-    it('is one passage over a number the edition does not have, which is never in it alone', () => {
-        const gap = [19, 20, 22, 23].map((verse) => ({ verse }));
-        expect(withRange(gap, [], 20, 23)).toEqual([20, 21, 22, 23]);
-        expect(withRange(gap, [20], 22, 22)).toEqual([20, 21, 22]);
+    const gap = [19, 20, 22, 23].map((verse) => ({ verse }));
+
+    it('never has a number the edition leaves out', () => {
+        expect(withRange(gap, [], 20, 23)).toEqual([20, 22, 23]);
+        expect(withRange(gap, [20], 22, 22)).toEqual([20, 22]);
         expect(withRange(gap, [], 23, 21)).toEqual([22, 23]);
-        expect(withRange(gap, [19], 22, 22)).toEqual([19, 22]);
-        expect(passageOf(gap, (v) => v === 20)).toEqual([20]);
-        // Nothing of it stays when the range shrinks back
-        const e = extendTo(gap, 22, 20, 20, [20], null);
-        expect(e.selected).toEqual([20, 21, 22]);
-        expect(extendTo(gap, 20, 22, 22, e.selected, e).selected).toEqual([20]);
-        // Counted as they are seen
-        expect(countShown(gap, [20, 21, 22])).toBe(2);
-        expect(selectionMessage([2, 4, 6, 7, 8, 10], 'selected', 5)).toBe('5 verses selected');
+        expect(extendTo(gap, 22, 20, 20, [20], null).selected).toEqual([20, 22]);
+    });
+
+    it('is one passage over such a number when the verses on both sides of it are selected', () => {
+        expect(passageOf(gap, [20, 22])).toEqual([20, 21, 22]);
+        expect(passageOf(gap, [19, 20, 22, 23])).toEqual([19, 20, 21, 22, 23]);
+        expect(passageOf(gap, [20])).toEqual([20]);
+        expect(passageOf(gap, [19, 22])).toEqual([19, 22]);
+        expect(passageOf(gap, [])).toEqual([]);
+        // Not across two verses that are selected with one between them that is not
+        expect(passageOf(rows, [3, 5])).toEqual([3, 5]);
+        // A long one, and beside verses the edition joins
+        expect(passageOf([{ verse: 17, verseEnd: 18 }, { verse: 22 }], [17, 18, 22])).toEqual([17, 18, 19, 20, 21, 22]);
+        // A verse an update took off the page is still what the reader selected
+        expect(passageOf(gap, [20, 40])).toEqual([20, 40]);
     });
 
     it('takes a joined verse whole', () => {
         const joined = [{ verse: 14 }, { verse: 15, verseEnd: 16 }, { verse: 17 }];
         expect(withRange(joined, [], 15, 15)).toEqual([15, 16]);
         expect(withRange(joined, [], 14, 15)).toEqual([14, 15, 16]);
-        expect(countShown(joined, [15, 16])).toBe(2);
+        expect(passageOf(joined, [14, 15, 16])).toEqual([14, 15, 16]);
         const e = extendTo(joined, 17, 15, 15, [15, 16], null);
         expect(e.selected).toEqual([15, 16, 17]);
         expect(extendTo(joined, 15, 17, 17, e.selected, e).selected).toEqual([15, 16]);
@@ -106,7 +113,12 @@ describe('saying it', () => {
         [[3, 5], 'Verses 3 and 5 selected'],
         [[3, 5, 6, 7, 9], 'Verses 3, 5 to 7 and 9 selected'],
         [[1, 3, 5, 7], '4 verses selected'],
-    ])('%j is "%s"', (selected, words) => expect(selectionMessage(selected)).toBe(words));
+    ])('%j is "%s"', (selected, words) => expect(selectionMessage(selected, selected)).toBe(words));
+
+    it('says the passage and counts the verses there are', () => {
+        expect(selectionMessage([20, 22], [20, 21, 22])).toBe('Verses 20 to 22 selected');
+        expect(selectionMessage([2, 4, 6, 8, 10], [2, 4, 6, 7, 8, 10])).toBe('5 verses selected');
+    });
 
     it('names a verse, and verses the edition joins', () => {
         expect(verseName({ verse: 3 })).toBe('Verse 3');
@@ -116,7 +128,7 @@ describe('saying it', () => {
     it('names what a verse carries, and what was done to a selection', () => {
         expect(verseName({ verse: 3 }, { highlighted: true, note: true })).toBe('Verse 3, highlighted, has a note');
         expect(verseName({ verse: 3 }, { note: true })).toBe('Verse 3, has a note');
-        expect(selectionMessage([3], 'highlighted')).toBe('Verse 3 highlighted');
-        expect(selectionMessage([3, 4, 5], 'highlighted')).toBe('Verses 3 to 5 highlighted');
+        expect(selectionMessage([3], [3], 'highlighted')).toBe('Verse 3 highlighted');
+        expect(selectionMessage([3, 4, 5], [3, 4, 5], 'highlighted')).toBe('Verses 3 to 5 highlighted');
     });
 });

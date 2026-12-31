@@ -10,7 +10,7 @@
     import { isVerseInAnnotation } from '$lib/utils/verse-render';
     import { formatVersesForCopy } from '$lib/utils/copy-verses';
     import { plural } from '$lib/utils/format';
-    import { countShown, selectionMessage } from '$lib/reader/textKeys';
+    import { passageOf, selectionMessage } from '$lib/reader/textKeys';
     import { announce } from '$lib/stores/announcer.svelte';
     import { ui } from '$lib/stores/ui.svelte';
     import { toast } from '$lib/stores/toast.svelte';
@@ -51,7 +51,8 @@
     const chapter = $derived(pane.chapter);
     const translationId = $derived(pane.translation);
     const allBookAnnotations = $derived(pane.allBookAnnotations);
-    const count = $derived(countShown(pane.verses, pane.selectedVerses));
+    const count = $derived(pane.selectedVerses.length);
+    const passage = $derived(passageOf(pane.verses, pane.selectedVerses));
 
     /**
      * Write something for the verses selected now. The selection goes when the
@@ -75,7 +76,7 @@
     async function copySelection() {
         const copied = count;
         const selected = pane.verses.filter((v) => pane.selectedVerses.includes(v.verse));
-        const text = formatVersesForCopy(bookName, chapter, translationId, selected, pane.selectedVerses);
+        const text = formatVersesForCopy(bookName, chapter, translationId, selected, passage);
         try {
             await navigator.clipboard.writeText(text);
             toast.show(copied === 1 ? 'Copied 1 verse' : `Copied ${copied} verses`);
@@ -99,17 +100,18 @@
             book: bookId,
             chapter,
             verses: pane.selectedVerses,
+            rows: pane.verses,
             color: colorValue,
             translation: translationId,
             visible: $state.snapshot(paneAnnotations),
         });
-        const given = { passage: `${bookName} ${chapter}`, translation: translationId, count };
+        const given = { chapter: `${bookName} ${chapter}`, translation: translationId, passage };
         await writeForSelection(async (verses) => {
             for (const r of records) await onSaveAnnotation(r);
             // Where it is, once that is no longer what the pane shows
-            const elsewhere = given.translation !== translationId ? `of ${given.passage} in ${given.translation} `
-                : given.passage !== `${bookName} ${chapter}` ? `of ${given.passage} ` : '';
-            announce(selectionMessage(verses, `${elsewhere}highlighted`, given.count));
+            const elsewhere = given.translation !== translationId ? `of ${given.chapter} in ${given.translation} `
+                : given.chapter !== `${bookName} ${chapter}` ? `of ${given.chapter} ` : '';
+            announce(selectionMessage(verses, given.passage, `${elsewhere}highlighted`));
         }, 'The highlight could not be saved');
     }
 
@@ -150,7 +152,7 @@
         const slug = themeSlug(label);
         if (!slug) return;
 
-        const tags = themeTagsForSelection({ book: bookId, chapter, verses: pane.selectedVerses, label, slug, existing: allBookAnnotations });
+        const tags = themeTagsForSelection({ book: bookId, chapter, verses: passage, label, slug, existing: allBookAnnotations });
         await writeForSelection(async () => {
             for (const t of tags) await onSaveAnnotation(t);
             toast.show(tags.length > 0 ? `Tagged with "${label}"` : `Already tagged with "${label}"`);

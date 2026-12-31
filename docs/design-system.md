@@ -236,8 +236,10 @@ callouts and badges it holds; one Tab goes in and one goes out
   edition leaves out between two selected verses belongs to it (Matthew 17:20
   and 22 in the BSB are 17:20-22), and verses an edition joins count as all
   of them, so what is said, copied, highlighted, tagged and noted is the same
-  passage. Such a number alone is never selected. The scratch pad quotes
-  verse by verse.
+  passage. The number itself is never selected: whatever reads the selection
+  (the count, the eraser, Edit note, the commentary) sees only verses that are
+  on screen, and `passageOf` in `textKeys.ts` adds the number where a passage
+  is written or named. The scratch pad quotes verse by verse.
 - **A toast goes by itself**, after four seconds, or eight with an action
   such as Undo, but not while the focus or the pointer is on it; its time
   starts again when they leave. Three stay until they are used or dismissed:

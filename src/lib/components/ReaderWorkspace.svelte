@@ -26,6 +26,7 @@
     import type { Translation, Annotation } from '@codex-scriptura/core';
     import { withAlpha } from '$lib/utils/color';
     import { formatOsisLabel } from '$lib/utils/verse-render';
+    import { passageOf } from '$lib/reader/textKeys';
     import { preferences } from '$lib/stores/preferences.svelte';
     import { ui } from '$lib/stores/ui.svelte';
     import { navHistory, type NavEntry } from '$lib/stores/navHistory.svelte';
@@ -575,7 +576,7 @@
         const promoted = !!anchors && anchors.length > 0;
         const notes = promoted
             ? notesForAnchors({ anchors, text, tags })
-            : notesForSelection({ book: pane.book, chapter: pane.chapter, verses, text, tags });
+            : notesForSelection({ book: pane.book, chapter: pane.chapter, verses: passageOf(pane.verses, verses), text, tags });
         if (notes.length === 0) return;
 
         const write = async () => {
@@ -1089,7 +1090,7 @@
         bind:isOpen={ui.annotationSidebarOpen}
         book={annotationPane.book}
         chapter={annotationPane.chapter}
-        selectedVerses={annotationPane.selectedVerses}
+        selectedVerses={passageOf(annotationPane.verses, annotationPane.selectedVerses)}
         bookAnnotations={annotationPane.allBookAnnotations}
         swatches={highlightColors}
         translationId={annotationPane.translation}

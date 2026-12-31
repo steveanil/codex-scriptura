@@ -46,32 +46,30 @@ export function verseByKey(root: ParentNode, from: Element, key: string): HTMLEl
 // ─── Selecting a range ────────────────────────────────────────
 
 /** The verses on screen. */
-type Rows = readonly Pick<VerseRecord, 'verse' | 'verseEnd'>[];
+export type Rows = readonly Pick<VerseRecord, 'verse' | 'verseEnd'>[];
 
 /**
- * The verse numbers of the rows chosen. Two that follow each other on screen
- * are one passage, so a number the edition leaves out between them belongs to
- * it: Matthew 17:20 and 22 are 17:20-22 in the BSB. By itself such a number is
- * never in a selection, where nobody could see it.
+ * The selection with the verses on screen from `a` to `b` added, in order. A
+ * number the edition leaves out is not one of them (Matthew 17:21 in the
+ * BSB): nobody has seen it, so nothing that reads the selection may act on it.
  */
-export function passageOf(rows: Rows, chosen: (verse: number) => boolean): number[] {
-    const numbers: number[] = [];
-    let before: Rows[number] | undefined;
-    for (const row of rows) {
-        if (chosen(row.verse)) numbers.push(...numbersOf({ verse: before ? (before.verseEnd ?? before.verse) + 1 : row.verse, verseEnd: row.verseEnd ?? row.verse }));
-        before = chosen(row.verse) ? row : undefined;
-    }
-    return numbers;
-}
-
-/** The selection with the verses on screen from `a` to `b` added, in order. */
 export function withRange(rows: Rows, selected: readonly number[], a: number, b: number): number[] {
-    return passageOf(rows, (v) => selected.includes(v) || (v >= Math.min(a, b) && v <= Math.max(a, b)));
+    const between = rows.filter(({ verse }) => verse >= Math.min(a, b) && verse <= Math.max(a, b));
+    return [...new Set([...selected, ...between.flatMap(numbersOf)])].sort((x, y) => x - y);
 }
 
-/** How many of the selected verses there are to see. */
-export function countShown(rows: Rows, selected: readonly number[]): number {
-    return rows.filter((r) => selected.includes(r.verse)).flatMap(numbersOf).length;
+/**
+ * What to write or say for a selection: its verses, and the numbers left out
+ * between two that follow each other on screen, because those two are one
+ * passage. Matthew 17:20 and 22 are 17:20-22 in the BSB.
+ */
+export function passageOf(rows: Rows, selected: readonly number[]): number[] {
+    const leftOut = rows.flatMap((row, i) => {
+        const next = rows[i + 1];
+        if (!next || !selected.includes(row.verse) || !selected.includes(next.verse)) return [];
+        return numbersOf({ verse: (row.verseEnd ?? row.verse) + 1, verseEnd: next.verse - 1 });
+    });
+    return [...selected, ...leftOut].sort((x, y) => x - y);
 }
 
 /** A range growing and shrinking with Shift and the arrows: what was selected before it, and where it starts. */
@@ -104,9 +102,9 @@ export function verseName(verse: Pick<VerseRecord, 'verse' | 'verseEnd'>, marks:
     return `${name}${marks.highlighted ? ', highlighted' : ''}${marks.note ? ', has a note' : ''}`;
 }
 
-/** What a screen reader is told about the verses selected, or `done` to them. More than three runs are counted, not listed. */
-export function selectionMessage(selected: readonly number[], done = 'selected', count = selected.length): string {
+/** What a screen reader is told about the verses selected, or `done` to them; `passage` is their passageOf. More than three runs are counted, not listed. */
+export function selectionMessage(selected: readonly number[], passage: readonly number[], done = 'selected'): string {
     if (selected.length === 0) return 'Selection cleared';
-    if (getContiguousGroups([...selected]).length > 3) return `${count} verses ${done}`;
-    return `${selected.length === 1 ? 'Verse' : 'Verses'} ${runs(selected)} ${done}`;
+    if (getContiguousGroups([...passage]).length > 3) return `${selected.length} verses ${done}`;
+    return `${selected.length === 1 ? 'Verse' : 'Verses'} ${runs(passage)} ${done}`;
 }

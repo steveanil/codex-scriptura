@@ -44,10 +44,12 @@ vi.mock('$lib/stores/translationLibrary.svelte', () => {
 });
 
 import ReaderWorkspace from './ReaderWorkspace.svelte';
+import { toCommentaryEntry } from '@codex-scriptura/core';
 import { db, setKv } from '@codex-scriptura/db';
 import type { PaneState } from '$lib/stores/splitPanes.svelte';
 import { navHistory } from '$lib/stores/navHistory.svelte';
 import { announcer } from '$lib/stores/announcer.svelte';
+import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
 import { scratchPad } from '$lib/stores/scratchPad.svelte';
 import { toast } from '$lib/stores/toast.svelte';
 import { ui } from '$lib/stores/ui.svelte';
@@ -119,7 +121,7 @@ afterEach(async () => {
     cleanup();
     scratchPad.close();
     await scratchPad.clear();
-    await Promise.all([db.annotations.clear(), db.verses.clear(), db.kv.clear()]);
+    await Promise.all([db.annotations, db.verses, db.kv, db.commentaryEntries, db.datasets, db.resources].map((t) => t.clear()));
     vi.restoreAllMocks();
 });
 
@@ -398,6 +400,69 @@ describe('verses on both sides of one the translation leaves out (Matthew 17:21 
         await range['Shift+Down']();
         await select(1, 20, 22);
         expect(root(1).querySelector('.selection-toolbar')).toBeNull();
+    });
+
+    const highlight = async (name: string, ...verses: number[]) => {
+        const before = said().length;
+        await select(1, ...verses);
+        await fireEvent.click(button(1, `Highlight ${name}`));
+        await waitFor(() => expect(said()).toHaveLength(before + 1));
+    };
+    const colours = async () => (await db.annotations.toArray()).map((a) => `${a.verseStart.slice(8)}-${a.verseEnd.slice(8)} ${a.color!.includes('34, 197, 94') ? 'green' : a.color}`).sort();
+
+    it('highlighted one by one and then recoloured together: nothing is stored on 21, and erasing both leaves nothing', async () => {
+        await highlight('Yellow', 20);
+        await highlight('Yellow', 22);
+        await highlight('Green', 20, 22);
+        expect(await colours()).toEqual(['20-20 green', '22-22 green']);
+        for (const n of [20, 22]) {
+            await select(1, n);
+            await fireEvent.click(button(1, 'Remove highlight'));
+            await waitFor(() => expect(selected(1)).toEqual([]));
+        }
+        await waitFor(async () => expect(await colours()).toEqual([]));
+    });
+
+    it('with one of them highlighted already, the other gets a highlight of its own', async () => {
+        await highlight('Yellow', 20);
+        await highlight('Green', 20, 22);
+        expect(await colours()).toEqual(['20-20 green', '22-22 green']);
+    });
+
+    it('what lies on 21 alone is not theirs to edit or erase', async () => {
+        const on21 = { book: 'Matt', verseStart: 'Matt.17.21', verseEnd: 'Matt.17.21', data: '', tags: [], created: 1, modified: 1, synced: false };
+        // The one on 23 shows when this pane has them
+        await db.annotations.bulkPut([
+            { ...on21, id: 'n', type: 'note', data: 'From the KJV' }, { ...on21, id: 'h', type: 'highlight', color: '#facc15' },
+            { ...on21, id: 'm', type: 'note', verseStart: 'Matt.17.23', verseEnd: 'Matt.17.23' },
+        ]);
+        await waitFor(() => expect(number(23).classList).toContain('has-note'));
+        await select(1, 20, 22);
+        expect(button(1, 'Edit note')).toBeUndefined();
+        await fireEvent.click(button(1, 'Remove highlight'));
+        await settle();
+        expect(await stored()).toEqual(['highlight Matt.17.21 Matt.17.21', 'note Matt.17.21 Matt.17.21', 'note Matt.17.23 Matt.17.23']);
+    });
+
+    it('the commentary goes where the verse chosen last is, as it does in a translation that has 21', async () => {
+        const passages = [['a', 19, 21], ['b', 22, 23]].map(([id, from, to]) => toCommentaryEntry({ id: `${id}`, startRef: `Matt.17.${from}`, endRef: `Matt.17.${to}`, content: '> Words.\n\n**Bede.** More.' }, 'catena'));
+        await db.commentaryEntries.bulkPut(passages);
+        await db.resources.put({ id: 'catena', type: 'commentary', title: 'Catena', provenance: [], license: { spdx: 'public-domain', name: 'Public domain' } } as never);
+        await db.datasets.put({ id: 'commentary:catena', version: '1', contentHash: 'a', installedAt: 1, recordCount: 2, resourceId: 'catena' });
+        datasetStatus.watch();
+        const shown = async (pane: number) => {
+            await fireEvent.click(root(pane).querySelector('.rail-toggle-btn')!);
+            await fireEvent.click([...root(pane).querySelectorAll('.rail-empty-item')].find((b) => /Commentary/.test(b.textContent!))!);
+            const went: (string | null)[] = [];
+            for (const n of [20, 22]) {
+                await select(pane, n);
+                await settle();
+                await waitFor(() => expect(root(pane).querySelector('.commentary-panel .entry')).not.toBeNull());
+                went.push(root(pane).querySelector('.commentary-panel .entry')!.getAttribute('data-entry'));
+            }
+            return went;
+        };
+        expect([await shown(0), await shown(1)]).toEqual([['a', 'b'], ['a', 'b']]);
     });
 });
 

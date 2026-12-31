@@ -29,7 +29,7 @@
     import ReaderEmptyState from '$lib/components/ReaderEmptyState.svelte';
     import SelectionToolbar from '$lib/components/SelectionToolbar.svelte';
     import { announce } from '$lib/stores/announcer.svelte';
-    import { countShown, extendTo, passageOf, selectionMessage, verseByKey, verseControls, verseName, verseOf, withRange, type Extension } from '$lib/reader/textKeys';
+    import { extendTo, passageOf, selectionMessage, verseByKey, verseControls, verseName, verseOf, withRange, type Extension } from '$lib/reader/textKeys';
 
     type SelectedEntity =
         | { type: 'person'; data: Person }
@@ -495,7 +495,8 @@
         } else {
             // Counted before the selection changes, so the panel sees both in one update
             if (event && event.detail >= 2 && event.detail % 2 === 0) selectionReverts++;
-            if (pane.selectedVerses.includes(v)) pane.selectedVerses = passageOf(verses, (n) => n !== v && pane.selectedVerses.includes(n));
+            const numbers = withRange(verses, [], v, v);
+            if (pane.selectedVerses.includes(v)) pane.selectedVerses = pane.selectedVerses.filter(num => !numbers.includes(num));
             else pane.selectedVerses = withRange(verses, pane.selectedVerses, v, v);
         }
         lastSelectedVerse = v;
@@ -519,7 +520,7 @@
         if (loading || keyHeld || now === said) return;
         const timer = setTimeout(() => {
             said = now;
-            announce(selectionMessage(pane.selectedVerses, 'selected', countShown(verses, pane.selectedVerses)));
+            announce(selectionMessage(pane.selectedVerses, passageOf(verses, pane.selectedVerses)));
         }, 400);
         return () => clearTimeout(timer);
     });
