@@ -572,11 +572,15 @@
     // would also end the drag, or the text selection, that starts there.
     function handleTextMouseDown(e: MouseEvent) {
         const control = (e.target as Element).closest('.verse-num, mark');
-        const stop = control?.getAttribute('tabindex');
-        if (!control || stop == null) return;
+        if (!control?.hasAttribute('tabindex')) return;
         control.removeAttribute('tabindex');
-        // Unless the click came first and gave it a new one
-        setTimeout(() => { if (!control.hasAttribute('tabindex')) control.setAttribute('tabindex', stop); });
+        setTimeout(() => {
+            // The click may have come first: it can have given it a new one, or made a name no control at all
+            if (control.hasAttribute('tabindex') || !control.hasAttribute('role')) return;
+            // What is true by now, not what it was: a second press can have followed
+            const isStop = !focusInsideVerse && control === verseElement(stopVerse)?.querySelector('.verse-num');
+            control.setAttribute('tabindex', isStop ? '0' : '-1');
+        });
     }
     function handleTextFocusOut(e: FocusEvent) {
         const control = e.target as HTMLElement;

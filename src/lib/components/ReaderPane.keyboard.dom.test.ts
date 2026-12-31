@@ -236,6 +236,26 @@ describe('a press on a number or a name', () => {
         expect(stops()).toEqual([number(1)]);
     });
 
+    it('twice, the second time before the first has given it back, still leaves the text its Tab stop', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const el = number(3);
+        for (let i = 0; i < 2; i++) {
+            await fireEvent.pointerDown(el);
+            await fireEvent.mouseDown(el);
+            await fireEvent.click(el, { detail: i + 1 });
+        }
+        await vi.advanceTimersByTimeAsync(50);
+        expect(stops()).toEqual([number(3)]);
+    });
+
+    it('leaves nothing on a name whose click has closed the tab that made it a control', async () => {
+        const name = document.querySelector<HTMLElement>('.verse[data-verse="2"] mark')!;
+        await fireEvent.mouseDown(name);
+        name.removeAttribute('role');
+        await new Promise((r) => setTimeout(r));
+        expect(name.hasAttribute('tabindex')).toBe(false);
+    });
+
     it('does not turn away a focus that a screen reader puts there afterwards', async () => {
         await click(3);
         number(4).focus();
