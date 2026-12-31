@@ -22,7 +22,8 @@ export interface LexiconSearchOptions {
      * Also list, after every other match, the entries that are the query in
      * another spelling (see lexicon-spelling.ts), each marked `otherSpelling`.
      * An English word that a gloss holds gets none; a gloss that only names
-     * the word itself does not make it English ("Chesed, an Israelite"). An
+     * the word itself does not make it English ("Chesed, an Israelite"), and
+     * then does not keep the word of that transliteration out either. An
      * entry already listed because a longer word starts with the query is
      * listed here again when the whole word is the query respelled: "ki" is
      * kiy, and fifty other entries start with those letters.
@@ -107,6 +108,8 @@ export async function searchLexicon(query: string, opts: LexiconSearchOptions = 
     // An English word should not also offer mustard for "sin" (sinapi). A
     // lemma match stays: a few glosses cite a Greek or Hebrew word
     // ("with G2192 (ἔχω)"), and typing that word must still find its entry.
-    return [...strongs, ...glosses, ...(glosses.length > 0 ? [] : translits.flat()), ...lemmas.flat(),
+    // Where the glosses only name the word ("Ohel, an Israelite") it is not
+    // English, and ohel, a tent, stays beside the name.
+    return [...strongs, ...glosses, ...(english ? [] : translits.flat()), ...lemmas.flat(),
         ...(english ? [] : [...respelled.whole, ...respelled.part])];
 }

@@ -31,6 +31,8 @@ beforeAll(async () => {
         entry('H2617', 'חֵסֵד', 'checed', 'kindness'),
         entry('H2618', 'חֶסֶד', 'Checed', 'Chesed, an Israelite'),
         entry('H3590', 'כִּידוֹד', 'kiydowd', 'a flame'),
+        entry('H168', 'אוֹהֶל', 'ohel', 'a tent (as clearly conspicuous from a distance)'),
+        entry('H169', 'אוֹהֶל', 'Ohel', 'Ohel, an Israelite'),
         // Exact-match fixtures: the longer name sorts first in table order
         entry('C1', 'בֵּית אֵל', "Beyth-'El", 'Bethel'),
         entry('C2', 'בַּיִת', 'bayith', 'house'),
@@ -172,6 +174,13 @@ describe('searchLexicon', () => {
             expect(await marked('chesed')).toEqual(['H2618', 'H2617 respelled']);
             // A match in any other gloss makes it English
             expect(await marked('chesed', /\b(?:chesed|linen)\b/gi)).toEqual(['G4616', 'H2618']);
+        });
+
+        it('a name spelled like a word does not hide the word', async () => {
+            expect(await marked('ohel')).toEqual(['H169', 'H168']);
+            // Beside a gloss that is English it stays out, as mustard does for "sin"
+            expect(await marked('ohel', /\b(?:ohel|linen)\b/gi)).toEqual(['G4616', 'H169']);
+            expect(ids(await searchLexicon('ohel'))).toEqual(['H169']);
         });
 
         it('gives none unless they are asked for', async () => {

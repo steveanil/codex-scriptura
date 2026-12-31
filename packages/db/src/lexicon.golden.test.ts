@@ -6,8 +6,8 @@
  * tests do. With GOLDEN_REQUIRE_DATA set, a missing lexicon fails instead.
  *
  * The words of issue #565 at the end were chosen, with the entry each one
- * should list, before the looser comparison was written; the two marked
- * lines were added after it.
+ * should list, before the looser comparison was written; the marked lines
+ * were added after it.
  */
 
 import 'fake-indexeddb/auto';
@@ -134,6 +134,8 @@ describe.runIf(available)('golden lexicon lookups', () => {
             'Latin letters': [
                 ['nephesh', 'H5315'], ['kohen', 'H3548'], ['shabbat', 'H7676'], ['mishpat', 'H4941'], ['agape', 'G26'], ['pneuma', 'G4151'],
                 ['charis', 'G5485'], ['Iesous', 'G2424'], ['huios', 'G5207'], ['koinonia', 'G2842'],
+                // Added later: a son, a tent and a new moon, each also the name of somebody
+                ['ben', 'H1121'], ['ohel', 'H168'], ['chodesh', 'H2320'],
             ],
         };
         const RESPELLED = {
