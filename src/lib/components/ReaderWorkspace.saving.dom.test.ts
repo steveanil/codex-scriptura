@@ -20,7 +20,11 @@ vi.mock('@codex-scriptura/db', async (importOriginal) => {
         if (waiting) await new Promise<void>((go, no) => waiting.push({ go, fail: () => no(new Error('disk full')) }));
         return write(...args);
     };
-    return { ...real, saveAnnotation: held(real.saveAnnotation), deleteAnnotation: held(real.deleteAnnotation) };
+    return {
+        ...real,
+        saveAnnotation: held(real.saveAnnotation), saveAnnotations: held(real.saveAnnotations),
+        deleteAnnotation: held(real.deleteAnnotation), deleteAnnotations: held(real.deleteAnnotations),
+    };
 });
 
 const goto = vi.hoisted(() => vi.fn());
@@ -200,8 +204,8 @@ describe.each(CASES)('%s on verse 19 in pane %i while the write is slow', (actio
         await letThrough('fail');
         await waitFor(async () => expect(await stored()).toEqual(action === 'remove' ? ['highlight Matt.17.19 Matt.17.19'] : before));
         expect(said()).toEqual([]);
-        const alert = () => [document.querySelector('.note-editor [role="alert"]')?.textContent];
-        await waitFor(() => expect(action === 'note' ? alert() : toasts()).toEqual([expect.stringMatching(/could not be/)]));
+        const alert = () => [...document.querySelectorAll('.note-editor [role="alert"]')].map((a) => a.textContent);
+        await waitFor(() => expect([...alert(), ...toasts()]).toEqual([expect.stringMatching(/could not be/)]));
         expect(said()).toEqual([]);
         expect(selected(pane)).toEqual([19]);
         if (action === 'note') expect(document.querySelector<HTMLTextAreaElement>('.note-editor textarea')!.value).toBe('My words');
@@ -212,7 +216,7 @@ describe.each(CASES)('%s on verse 19 in pane %i while the write is slow', (actio
         await start(pane, action);
         await goOnTo(pane, 22);
         await letThrough('fail');
-        if (action !== 'note') await waitFor(() => expect(toasts()).toHaveLength(1));
+        await waitFor(() => expect(toasts()).toEqual([expect.stringMatching(/could not be/)]));
         expect(selected(pane)).toEqual([22]);
     });
 });
@@ -246,6 +250,29 @@ describe('while the write is slow', () => {
         await fireEvent.input(field(), { target: { value: 'The next note' } });
         await letThrough();
         expect(field().value).toBe('The next note');
+    });
+
+    it('nor are its tags, when neither note has any words yet', async () => {
+        const tag = async (name: string) => {
+            const input = document.querySelector<HTMLInputElement>('.note-editor input[aria-label="Add tag"]')!;
+            await fireEvent.input(input, { target: { value: name } });
+            await fireEvent.keyDown(input, { key: 'Enter' });
+        };
+        const tags = () => [...document.querySelectorAll('.note-editor .tag-pill')].map((t) => t.textContent!.replace('×', '').trim());
+        await boot(1);
+        await select(0, 19);
+        await fireEvent.click(button(0, 'Note'));
+        await waitFor(() => expect(document.querySelector('.note-editor')).not.toBeNull());
+        await tag('faith');
+        writes.waiting = [];
+        await fireEvent.click(named(document.querySelector('.note-editor')!, 'Save Note'));
+        await waitFor(() => expect(writes.waiting).toHaveLength(1));
+        // Straight to 22, so that the editor stays
+        await select(0, 22, 19);
+        await tag('prayer');
+        await letThrough();
+        expect(tags()).toEqual(['prayer']);
+        await waitFor(async () => expect((await db.annotations.toArray()).map((a) => a.tags)).toEqual([['faith']]));
     });
 
     it('a highlight in two parts is written whole though its pane is closed after the first', async () => {
@@ -324,23 +351,23 @@ describe('verses on both sides of one the translation leaves out (Matthew 17:21 
         'two clicks': () => select(1, 20, 22),
     };
 
-    it.each(Object.keys(range))('by %s: the toolbar, the message, the copy, the highlight, the tag and the note are all of 20 and 22', async (how) => {
+    // One passage: 20 and 22 follow each other on that page
+    it.each(Object.keys(range))('by %s: the toolbar, the message, the copy, the highlight, the tag and the note are all of 20 to 22', async (how) => {
         let copied = '';
         vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: async (t: string) => { copied = t; } } });
         await range[how]();
-        await waitFor(() => expect(announcer.items.map((i) => i.text)).toEqual(['Verses 20 and 22 selected']));
+        await waitFor(() => expect(announcer.items.map((i) => i.text)).toEqual(['Verses 20 to 22 selected']));
+        // Counted as they are on screen
         expect(root(1).querySelector('.selection-count')!.textContent).toBe('2 verses selected');
         await fireEvent.click(button(1, 'Copy'));
-        await settle();
+        await waitFor(() => expect(toasts()).toEqual(['Copied 2 verses']));
         vi.unstubAllGlobals();
-        expect(copied).toBe('BSB words of verse 20.\nMatthew 17:20 (BSB)\n\nBSB words of verse 22.\nMatthew 17:22 (BSB)');
-        expect(toasts()).toEqual(['Copied 2 verses']);
+        expect(copied).toBe('BSB words of verse 20. BSB words of verse 22.\nMatthew 17:20-22 (BSB)');
         await fireEvent.click(button(1, 'Highlight Yellow'));
-        await waitFor(() => expect(said()).toEqual(['Verses 20 and 22 highlighted']));
-        await waitFor(async () => expect(await stored()).toEqual(['highlight Matt.17.20 Matt.17.20', 'highlight Matt.17.22 Matt.17.22']));
+        await waitFor(() => expect(said()).toEqual(['Verses 20 to 22 highlighted']));
         await range[how]();
         await fireEvent.click(button(1, 'Note'));
-        await waitFor(() => expect(document.querySelector('.note-editor .selection-indicator')?.textContent).toMatch(/Matt 17:20, 22/));
+        await waitFor(() => expect(document.querySelector('.note-editor .selection-indicator')?.textContent).toMatch(/Matt 17:20-22$/));
         await fireEvent.input(document.querySelector('.note-editor textarea')!, { target: { value: 'My words' } });
         await fireEvent.click(named(document.querySelector('.note-editor')!, 'Save Note'));
         await waitFor(() => expect(selected(1)).toEqual([]));
@@ -349,8 +376,22 @@ describe('verses on both sides of one the translation leaves out (Matthew 17:21 
         await waitFor(() => expect(root(1).querySelector('.theme-input')).not.toBeNull());
         await fireEvent.input(root(1).querySelector('.theme-input')!, { target: { value: 'Faith' } });
         await fireEvent.keyDown(root(1).querySelector('.theme-input')!, { key: 'Enter' });
-        await settle();
-        await waitFor(async () => expect(await stored()).toEqual(['highlight', 'note', 'theme'].flatMap((t) => [`${t} Matt.17.20 Matt.17.20`, `${t} Matt.17.22 Matt.17.22`])));
+        await waitFor(async () => expect(await stored()).toEqual(['highlight', 'note', 'theme'].map((t) => `${t} Matt.17.20 Matt.17.22`)));
+        // Beside it the KJV, which has verse 21: the note is on all three, the highlight stays in the BSB
+        const marked = (pane: number) => [...root(pane).querySelectorAll<HTMLElement>('.verse:has(.verse-num.has-note)')].map((v) => Number(v.dataset.verse));
+        await waitFor(() => expect([marked(0), marked(1)]).toEqual([[20, 21, 22], [20, 22]]));
+        expect([20, 21, 22].map((n) => verse(0, n).getAttribute('style'))).toEqual(['', '', '']);
+    });
+
+    it('parts where a verse on screen is left out, and a single verse beside the gap is that verse', async () => {
+        await select(1, 19);
+        await fireEvent.click(verse(1, 23), { shiftKey: true, detail: 1 });
+        await select(1, 20);
+        await waitFor(() => expect(announcer.items.at(-1)?.text).toBe('Verses 19 and 22 to 23 selected'));
+        await select(1, 19, 23);
+        await waitFor(() => expect(announcer.items.at(-1)?.text).toBe('Verse 22 selected'));
+        await fireEvent.click(button(1, 'Highlight Yellow'));
+        await waitFor(async () => expect(await stored()).toEqual(['highlight Matt.17.22 Matt.17.22']));
     });
 
     it('nothing is left selected once both are deselected', async () => {
@@ -389,5 +430,110 @@ describe('verses the edition joins (Matthew 18:2 and 3 here)', () => {
         await select(1, 2);
         await select(1, 2);
         expect(root(1).querySelector('.selection-toolbar')).toBeNull();
+    });
+});
+
+describe('a write that the database refuses', () => {
+    /** Have the store refuse its nth put or delete of an annotation from now on, once. */
+    function refuse(op: 'put' | 'delete', nth: number) {
+        const real = IDBObjectStore.prototype[op] as (...args: unknown[]) => IDBRequest;
+        let n = 0;
+        vi.spyOn(IDBObjectStore.prototype, op).mockImplementation(function (this: IDBObjectStore, ...args: unknown[]) {
+            if (this.name === 'annotations' && ++n === nth) throw new DOMException('no room', 'QuotaExceededError');
+            return real.apply(this, args);
+        } as never);
+    }
+    const editor = () => document.querySelector<HTMLElement>('.note-editor');
+    const field = () => document.querySelector<HTMLTextAreaElement>('.note-editor textarea');
+    const save = () => fireEvent.click(named(editor()!, 'Save Note'));
+    const parts = [19, 21, 23].map((v) => `note Matt.17.${v} Matt.17.${v}`);
+    const notes = async () => (await db.annotations.toArray()).map((a) => a.data);
+    beforeEach(async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        ui.notePrefill = { text: '', anchors: [], request: 0 };
+        await boot(1);
+    });
+
+    it.each(['the toolbar', 'the scratch pad'].flatMap((from) => [1, 2, 3].map((nth) => [from, nth] as const)))('a note in three parts from %s, number %i refused: none is stored, and Save again stores each once', async (from, nth) => {
+        if (from === 'the toolbar') {
+            await select(0, 19, 21, 23);
+            await fireEvent.click(button(0, 'Note'));
+            await waitFor(() => expect(field()).not.toBeNull());
+            await fireEvent.input(field()!, { target: { value: 'My words' } });
+        } else {
+            ui.requestNotePrefill('My words', [19, 21, 23].map((v) => `Matt.17.${v}`));
+            await waitFor(() => expect(field()?.value).toBe('My words'));
+        }
+        refuse('put', nth);
+        await save();
+        await waitFor(() => expect(editor()!.querySelector('[role="alert"]')?.textContent).toMatch(/could not be saved/));
+        vi.mocked(IDBObjectStore.prototype.put).mockRestore();
+        expect(await stored()).toEqual([]);
+        expect(field()!.value).toBe('My words');
+        expect(toasts()).toEqual([]);
+        await save();
+        await waitFor(() => expect(toasts()).toEqual(['Note saved']));
+        expect(await stored()).toEqual(parts);
+    });
+
+    const leave: Record<string, () => Promise<unknown>> = {
+        'the drawer is closed': async () => fireEvent.click(document.querySelector('.sidebar-overlay')!),
+        'the drawer is closed and opened again': async () => {
+            await fireEvent.click(document.querySelector('.sidebar-overlay')!);
+            await fireEvent.click(button(0, 'Note'));
+        },
+        'other verses are selected': () => goOnTo(0, 22),
+        'the drawer is closed and other verses are selected': async () => {
+            await fireEvent.click(document.querySelector('.sidebar-overlay')!);
+            await goOnTo(0, 22);
+        },
+        'the other tab is opened': async () => fireEvent.click(named(document.querySelector('.sidebar-tabs')!, 'All Annotations')),
+        'the reader is left': async () => cleanup(),
+    };
+    it.each(Object.keys(leave))('a note whose write fails after %s: it says so, keeps the text, and is stored once on its own verse', async (what) => {
+        await start(0, 'note');
+        await leave[what]();
+        await letThrough('fail');
+        await waitFor(() => expect(toast.items.map((t) => [t.message, t.action?.label])).toEqual([['The note on Matt 17:19 could not be saved', 'Try again']]));
+        expect(await stored()).toEqual([]);
+        // The text is in one place, so it cannot be saved twice
+        expect(field()?.value ?? '').toBe('');
+        writes.waiting = [];
+        const again = toast.act(toast.items[0].id);
+        await waitFor(() => expect(writes.waiting).toHaveLength(1));
+        await letThrough('fail');
+        await again;
+        expect(toasts()).toEqual(['The note on Matt 17:19 could not be saved']);
+        await toast.act(toast.items[0].id);
+        expect(await stored()).toEqual(['note Matt.17.19 Matt.17.19']);
+        expect(await notes()).toEqual(['My words']);
+        expect(toasts()).toEqual(['Note saved']);
+        if (what.includes('other verses')) expect(selected(0)).toEqual([22]);
+    });
+
+    it('a note from the scratch pad whose write fails behind a closed drawer keeps its text too', async () => {
+        ui.requestNotePrefill('My words', ['Matt.17.19', 'Matt.17.23']);
+        await waitFor(() => expect(field()?.value).toBe('My words'));
+        writes.waiting = [];
+        await save();
+        await waitFor(() => expect(writes.waiting).toHaveLength(1));
+        await fireEvent.click(document.querySelector('.sidebar-overlay')!);
+        await letThrough('fail');
+        await waitFor(() => expect(toasts()).toEqual(['The note on Matt 17:19, Matt 17:23 could not be saved']));
+        await toast.act(toast.items[0].id);
+        expect(await stored()).toEqual([parts[0], parts[2]]);
+    });
+
+    it.each([1, 2])('two highlights taken off, delete %i refused: both are still there, and it says so', async (nth) => {
+        await select(0, 19, 23);
+        await fireEvent.click(button(0, 'Highlight Yellow'));
+        await waitFor(() => expect(verse(0, 23).getAttribute('style')).toContain('background'));
+        const both = await stored();
+        await select(0, 19, 23);
+        refuse('delete', nth);
+        await fireEvent.click(button(0, 'Remove highlight'));
+        await waitFor(() => expect(toasts()).toEqual(['The highlight could not be removed']));
+        expect(await stored()).toEqual(both);
+        expect(selected(0)).toEqual([19, 23]);
     });
 });

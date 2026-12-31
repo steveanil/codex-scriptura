@@ -25,6 +25,11 @@ describe('formatVersesForCopy', () => {
         expect(out).toBe('a b\nPs 23:1-2 (KJV)\n\nd\nPs 23:4 (KJV)');
     });
 
+    it('a passage over a number the edition leaves out is cited as one', () => {
+        const verses = [{ verse: 20, text: 'a' }, { verse: 22, text: 'b' }];
+        expect(formatVersesForCopy('Matthew', 17, 'BSB', verses, [20, 21, 22])).toBe('a b\nMatthew 17:20-22 (BSB)');
+    });
+
     it('a verse the edition joins is cited whole, and the next one goes on from its end', () => {
         const out = formatVersesForCopy('Neh', 7, 'WEB', [
             { verse: 15, verseEnd: 16, text: 'ab' },

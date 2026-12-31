@@ -225,15 +225,23 @@ callouts and badges it holds; one Tab goes in and one goes out
   highlighted", or its toast) in place of "Selection cleared".
 - **An action is for the verses selected when it is given.** Their selection
   ends there and then, not when the write is done, so whatever the reader
-  selects or opens meanwhile is left alone. A message that comes after the
-  chapter was left names the chapter, and after another translation was
-  chosen, the translation. A write that fails says so and gives
-  the selection back. The note editor is the exception: its selection stays
-  until the note is written, because the draft goes with it.
-- **Only a verse on screen can be selected.** A range leaves out a number the
-  edition does not have (Matthew 17:21 in the BSB), and takes verses an
-  edition joins as all of them, so what is said, copied, highlighted, tagged
-  and noted is the same passage.
+  selects or opens meanwhile is left alone. A highlight names its verses, and
+  also the chapter or the translation once the pane shows another; the toasts
+  of a tag, a note and a highlight taken off name none. A write that fails
+  says so, and the selection comes back unless the reader has moved on. The
+  note editor is the exception: its selection stays until the note is
+  written, because the draft goes with it. If the editor is gone when the
+  write fails, a toast has the text and offers to try again.
+- **Verses that follow each other on screen are one passage.** A number the
+  edition leaves out between two selected verses belongs to it (Matthew 17:20
+  and 22 in the BSB are 17:20-22), and verses an edition joins count as all
+  of them, so what is said, copied, highlighted, tagged and noted is the same
+  passage. Such a number alone is never selected. The scratch pad quotes
+  verse by verse.
+- **A message that holds something stays.** A toast with an action, such as
+  Undo, has the only copy of what was deleted: it stays until it is used or
+  dismissed, and an action that fails is offered again. Any other toast goes
+  after four seconds, but not while the focus or the pointer is on it.
 - **Escape** closes one thing at a time: a menu, dialog or picker, the theme
   field, the row open under the verse, and last the selection.
 

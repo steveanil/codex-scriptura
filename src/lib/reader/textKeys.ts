@@ -49,13 +49,29 @@ export function verseByKey(root: ParentNode, from: Element, key: string): HTMLEl
 type Rows = readonly Pick<VerseRecord, 'verse' | 'verseEnd'>[];
 
 /**
- * The selection with the verses on screen from `a` to `b` added, in order. A
- * number the edition leaves out is not one of them (Matthew 17:21 in the
- * BSB): nobody has seen it selected, so nothing may be saved on it.
+ * The verse numbers of the rows chosen. Two that follow each other on screen
+ * are one passage, so a number the edition leaves out between them belongs to
+ * it: Matthew 17:20 and 22 are 17:20-22 in the BSB. By itself such a number is
+ * never in a selection, where nobody could see it.
  */
+export function passageOf(rows: Rows, chosen: (verse: number) => boolean): number[] {
+    const numbers: number[] = [];
+    let before: Rows[number] | undefined;
+    for (const row of rows) {
+        if (chosen(row.verse)) numbers.push(...numbersOf({ verse: before ? (before.verseEnd ?? before.verse) + 1 : row.verse, verseEnd: row.verseEnd ?? row.verse }));
+        before = chosen(row.verse) ? row : undefined;
+    }
+    return numbers;
+}
+
+/** The selection with the verses on screen from `a` to `b` added, in order. */
 export function withRange(rows: Rows, selected: readonly number[], a: number, b: number): number[] {
-    const between = rows.filter(({ verse }) => verse >= Math.min(a, b) && verse <= Math.max(a, b));
-    return [...new Set([...selected, ...between.flatMap(numbersOf)])].sort((x, y) => x - y);
+    return passageOf(rows, (v) => selected.includes(v) || (v >= Math.min(a, b) && v <= Math.max(a, b)));
+}
+
+/** How many of the selected verses there are to see. */
+export function countShown(rows: Rows, selected: readonly number[]): number {
+    return rows.filter((r) => selected.includes(r.verse)).flatMap(numbersOf).length;
 }
 
 /** A range growing and shrinking with Shift and the arrows: what was selected before it, and where it starts. */
@@ -89,8 +105,8 @@ export function verseName(verse: Pick<VerseRecord, 'verse' | 'verseEnd'>, marks:
 }
 
 /** What a screen reader is told about the verses selected, or `done` to them. More than three runs are counted, not listed. */
-export function selectionMessage(selected: readonly number[], done = 'selected'): string {
+export function selectionMessage(selected: readonly number[], done = 'selected', count = selected.length): string {
     if (selected.length === 0) return 'Selection cleared';
-    if (getContiguousGroups([...selected]).length > 3) return `${selected.length} verses ${done}`;
+    if (getContiguousGroups([...selected]).length > 3) return `${count} verses ${done}`;
     return `${selected.length === 1 ? 'Verse' : 'Verses'} ${runs(selected)} ${done}`;
 }

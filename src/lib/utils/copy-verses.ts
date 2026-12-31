@@ -9,11 +9,12 @@ export function formatVersesForCopy(
     bookName: string,
     chapter: number,
     translationId: string,
-    verses: { verse: number; verseEnd?: number; text: string }[]
+    verses: { verse: number; verseEnd?: number; text: string }[],
+    /** The passage they are, in order: one across a number the edition leaves out has that number in it. */
+    numbers: readonly number[] = verses.flatMap(numbersOf).sort((a, b) => a - b)
 ): string {
     const byNum = new Map(verses.map((v) => [v.verse, v.text.trim()]));
-    const nums = verses.flatMap(numbersOf).sort((a, b) => a - b);
-    return getContiguousGroups(nums)
+    return getContiguousGroups([...numbers])
         .map((group) => {
             const text = group.flatMap((v) => byNum.get(v) ?? []).join(' ');
             const first = group[0];

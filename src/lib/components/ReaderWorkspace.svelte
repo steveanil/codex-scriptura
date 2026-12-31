@@ -17,14 +17,15 @@
     import ChapterPills from '$lib/components/ChapterPills.svelte';
     import TranslationSelect from '$lib/components/TranslationSelect.svelte';
     import { chapterStripMode } from '$lib/utils/chapterStrip';
-    import { saveAnnotation } from '@codex-scriptura/db';
+    import { saveAnnotation, saveAnnotations } from '@codex-scriptura/db';
     import { toast } from '$lib/stores/toast.svelte';
     import { translationLibrary, requestPaneTranslation } from '$lib/stores/translationLibrary.svelte';
     import { resolveActiveTranslation, DEFAULT_TRANSLATION } from '$lib/utils/activeTranslation';
     import { pickSplitTranslation } from '$lib/utils/translationSelection';
-    import { bookDisplayName } from '@codex-scriptura/core';
+    import { bookDisplayName, parseOsisId } from '@codex-scriptura/core';
     import type { Translation, Annotation } from '@codex-scriptura/core';
     import { withAlpha } from '$lib/utils/color';
+    import { formatOsisLabel } from '$lib/utils/verse-render';
     import { preferences } from '$lib/stores/preferences.svelte';
     import { ui } from '$lib/stores/ui.svelte';
     import { navHistory, type NavEntry } from '$lib/stores/navHistory.svelte';
@@ -563,26 +564,35 @@
 
     // ─── Annotation sidebar callbacks ─────────────────────────
 
-    async function saveNote(text: string, tags: string[], anchors?: string[]) {
-        // Scratch pad promotion: explicit OSIS anchors, possibly outside
-        // the current chapter. Same one-note-per-contiguous-run rule.
-        if (anchors && anchors.length > 0) {
-            for (const ann of notesForAnchors({ anchors, text, tags })) await saveAnnotation(ann);
-            toast.show('Note saved');
-            return;
-        }
-
+    /** `shown`: the editor it was written in still has it in front of the reader, and says itself what went wrong. */
+    async function saveNote(text: string, tags: string[], anchors: string[] | undefined, shown: () => boolean) {
         // The pane whose toolbar opened the sidebar (issue #180) - captured
         // once so an await can't rebind the note mid-save.
         const pane = annotationPane;
         const verses = pane.selectedVerses;
-        if (verses.length === 0) return;
+        // Scratch pad promotion: explicit OSIS anchors, possibly outside
+        // the current chapter. Same one-note-per-contiguous-run rule.
+        const promoted = !!anchors && anchors.length > 0;
+        const notes = promoted
+            ? notesForAnchors({ anchors, text, tags })
+            : notesForSelection({ book: pane.book, chapter: pane.chapter, verses, text, tags });
+        if (notes.length === 0) return;
 
-        const notes = notesForSelection({ book: pane.book, chapter: pane.chapter, verses, text, tags });
-        for (const ann of notes) await saveAnnotation(ann);
-        // Only now, because the draft goes with the selection. Verses selected since are for the next note.
-        if (pane.selectedVerses === verses) pane.selectedVerses = [];
-        toast.show('Note saved');
+        const write = async () => {
+            await saveAnnotations(notes);
+            // Only now, because the draft goes with the selection. Verses selected since are for the next note.
+            if (!promoted && pane.selectedVerses === verses) pane.selectedVerses = [];
+            toast.show('Note saved');
+        };
+        try {
+            await write();
+        } catch (err) {
+            if (shown()) throw err;
+            console.error('[annotations] Could not save the note:', err);
+            const on = notes.map((n) => formatOsisLabel(n.verseStart) + (n.verseEnd === n.verseStart ? '' : `-${parseOsisId(n.verseEnd)?.verse}`));
+            // The toast has the text from here on, not the drawer
+            toast.show(`The note on ${on.join(', ')} could not be saved`, { action: { label: 'Try again', run: write } });
+        }
     }
 
     async function handleDeleteAnnotation(id: string) {

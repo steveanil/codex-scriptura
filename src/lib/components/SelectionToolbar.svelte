@@ -10,7 +10,7 @@
     import { isVerseInAnnotation } from '$lib/utils/verse-render';
     import { formatVersesForCopy } from '$lib/utils/copy-verses';
     import { plural } from '$lib/utils/format';
-    import { selectionMessage } from '$lib/reader/textKeys';
+    import { countShown, selectionMessage } from '$lib/reader/textKeys';
     import { announce } from '$lib/stores/announcer.svelte';
     import { ui } from '$lib/stores/ui.svelte';
     import { toast } from '$lib/stores/toast.svelte';
@@ -51,6 +51,7 @@
     const chapter = $derived(pane.chapter);
     const translationId = $derived(pane.translation);
     const allBookAnnotations = $derived(pane.allBookAnnotations);
+    const count = $derived(countShown(pane.verses, pane.selectedVerses));
 
     /**
      * Write something for the verses selected now. The selection goes when the
@@ -72,12 +73,12 @@
     }
 
     async function copySelection() {
-        const count = pane.selectedVerses.length;
+        const copied = count;
         const selected = pane.verses.filter((v) => pane.selectedVerses.includes(v.verse));
-        const text = formatVersesForCopy(bookName, chapter, translationId, selected);
+        const text = formatVersesForCopy(bookName, chapter, translationId, selected, pane.selectedVerses);
         try {
             await navigator.clipboard.writeText(text);
-            toast.show(count === 1 ? 'Copied 1 verse' : `Copied ${count} verses`);
+            toast.show(copied === 1 ? 'Copied 1 verse' : `Copied ${copied} verses`);
         } catch {
             toast.show('Copy failed - clipboard not available');
         }
@@ -102,13 +103,13 @@
             translation: translationId,
             visible: $state.snapshot(paneAnnotations),
         });
-        const given = { passage: `${bookName} ${chapter}`, translation: translationId };
+        const given = { passage: `${bookName} ${chapter}`, translation: translationId, count };
         await writeForSelection(async (verses) => {
             for (const r of records) await onSaveAnnotation(r);
             // Where it is, once that is no longer what the pane shows
             const elsewhere = given.translation !== translationId ? `of ${given.passage} in ${given.translation} `
                 : given.passage !== `${bookName} ${chapter}` ? `of ${given.passage} ` : '';
-            announce(selectionMessage(verses, `${elsewhere}highlighted`));
+            announce(selectionMessage(verses, `${elsewhere}highlighted`, given.count));
         }, 'The highlight could not be saved');
     }
 
@@ -271,13 +272,13 @@
             class="selection-toolbar"
             class:with-edit={selectionNotes.length > 0}
             role="toolbar"
-            aria-label="Actions for {plural(pane.selectedVerses.length, 'selected verse')}"
+            aria-label="Actions for {plural(count, 'selected verse')}"
             bind:this={toolbar}
             onkeydown={handleToolbarKeys}
             onfocusin={(e) => setStop(e.target as HTMLElement)}
         >
             <div class="toolbar-group">
-                <span class="selection-count">{plural(pane.selectedVerses.length, 'verse')} selected</span>
+                <span class="selection-count">{plural(count, 'verse')} selected</span>
 
                 <div class="toolbar-divider"></div>
 

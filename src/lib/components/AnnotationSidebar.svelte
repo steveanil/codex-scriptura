@@ -34,8 +34,11 @@
         swatches: HighlightSwatch[];
         /** The bound pane's translation: verse numbers for the range pickers. */
         translationId: string;
-        /** anchors: explicit OSIS ids (scratch pad promotion); absent = anchor to the pane selection. */
-        onSaveNote: (text: string, tags: string[], anchors?: string[]) => Promise<void>;
+        /**
+         * anchors: explicit OSIS ids (scratch pad promotion); absent = anchor to the pane selection.
+         * shown: whether the draft is still in front of the reader. If not, a failure is the host's to say, and the text its to keep.
+         */
+        onSaveNote: (text: string, tags: string[], anchors: string[] | undefined, shown: () => boolean) => Promise<void>;
         /** Writes an edited record (from the edit module) in place. */
         onUpdateAnnotation: (ann: Annotation) => Promise<void>;
         onDeleteAnnotation: (id: string) => Promise<void>;
@@ -49,6 +52,8 @@
     // Explicit OSIS anchors from a scratch pad promotion; while set, the
     // editor targets these instead of the pane's verse selection.
     let prefillAnchors = $state<string[] | null>(null);
+    /** The editor on screen: none, or another one, once the drawer was closed. */
+    let editor = $state<ReturnType<typeof NoteEditor>>();
     let consumedPrefillRequest = 0;
 
     // ── Editing an existing card (one at a time) ──────────
@@ -137,10 +142,11 @@
     async function submitNote(): Promise<string | null> {
         const err = noteContentError(noteText, tags);
         if (err) return err;
-        const text = noteText;
-        await onSaveNote(text, $state.snapshot(tags), prefillAnchors ?? undefined);
+        const text = noteText, tagged = tags, asked = editor;
+        const untouched = () => noteText === text && tags === tagged;
+        await onSaveNote(text, $state.snapshot(tags), prefillAnchors ?? undefined, () => editor === asked && untouched());
         // Another selection has begun a draft of its own meanwhile
-        if (noteText !== text) return null;
+        if (!untouched()) return null;
         noteText = '';
         tags = [];
         prefillAnchors = null;
@@ -194,7 +200,7 @@
 
             <!-- New note (only on chapter tab when verses selected) -->
             {#if activeTab === 'chapter' && (prefillAnchors || selectedVerses.length > 0)}
-                <NoteEditor bind:text={noteText} bind:tags submitLabel="Save Note" onSubmit={submitNote}>
+                <NoteEditor bind:this={editor} bind:text={noteText} bind:tags submitLabel="Save Note" onSubmit={submitNote}>
                     {#snippet header()}
                         {#if prefillAnchors}
                             New note on <strong>{prefillAnchors.map((a: string) => formatOsisLabel(a)).join(', ')}</strong> - from the scratch pad
