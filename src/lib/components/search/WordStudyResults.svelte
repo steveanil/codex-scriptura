@@ -80,10 +80,12 @@
         const coming = unindexed.filter((id) => state(id) === 'loading');
         const missing = unindexed.filter((id) => state(id) === 'failed' || state(id) === 'absent');
         return [
-            coming.length > 0 && `The Strong's index for ${coming.join(', ')} is still installing - search again in a moment.`,
+            coming.length > 0 && `The Strong's index for ${coming.join(', ')} is still installing and has not been searched yet.`,
             missing.length > 0 && `The Strong's index for ${missing.join(', ')} is not on this device, so it was not searched.`,
         ].filter(Boolean).join(' ');
     });
+    // A number that no translation was searched for: the notes say why, and that is not "none"
+    let unsearched = $derived(parseStrongsQuery(query) !== null && answering.length === 0 && !!(strongsNote || indexNote));
     let flatCount = $derived(strongsCountLine(results, answering, short));
     function countIn(result: ConcordanceSearchResult): number {
         const t = answering.find((a) => a.id === result.verse.translationId);
@@ -183,12 +185,14 @@
                 ? (await readCatalog()).filter((t) => t.strongs).map((t) => t.id)
                 : [];
             if (gen !== generation) return;
-            strongsNote = strongsSearchNote(selected, chosen, fellBack, downloadable);
-            targets = chosen;
-            answering = byId(chosen);
-            strongsNote = [strongsNote, strongsLimitNote(answering)].filter(Boolean).join(' ') || null;
             // Postings arrive after their translation's verses; until then that translation cannot answer
             unindexed = chosen.filter((tid) => !datasetStatus.isInstalled(strongsIndexDatasetId(tid)));
+            targets = chosen.filter((tid) => !unindexed.includes(tid));
+            answering = byId(targets);
+            strongsNote = [
+                strongsSearchNote(selected, targets, fellBack, downloadable, unindexed.length > 0),
+                strongsLimitNote(answering),
+            ].filter(Boolean).join(' ') || null;
             const entry = (await getLexiconEntry(strongsId)) ?? null;
             const perTranslation = await Promise.all(answering.map((t) => strongsSearch(t.id, strongsId, testament, t.strongsTagging)));
             const reach = await Promise.all(tagged.map(async (id) => ({ id, ...(await strongsReach(id, [strongsId])).get(strongsId) })));
@@ -449,9 +453,11 @@
             {/if}
         {/if}
     {:else if results.length === 0}
-        <SearchStatus>
-            <p>No {parseStrongsQuery(query) ? 'tagged occurrences' : 'occurrences'} of "{query}"</p>
-        </SearchStatus>
+        {#if !unsearched}
+            <SearchStatus>
+                <p>No {parseStrongsQuery(query) ? 'tagged occurrences' : 'occurrences'} of "{query}"</p>
+            </SearchStatus>
+        {/if}
     {:else}
         {#each results.slice(0, flatVisible) as result (result.verse.id)}
             <VerseResultCard verse={result.verse} html={resultHtml(result)} hitCount={countIn(result)} showTranslation={targets.length > 1} />
