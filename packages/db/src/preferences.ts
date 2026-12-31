@@ -1,5 +1,5 @@
 import { THEMES, COLUMN_WIDTHS, DENSITIES, STARTUP_MODES, type UserPreferences } from '@codex-scriptura/core';
-import { db } from './database.js';
+import { db, writeAndEnd } from './database.js';
 
 // ─── Default Preferences ──────────────────────────────────
 
@@ -98,7 +98,7 @@ export async function getSettings(): Promise<UserPreferences> {
 
 /** Save user preferences. */
 export async function saveSettings(prefs: UserPreferences): Promise<void> {
-    await db.settings.put(prefs);
+    await writeAndEnd(() => db.settings.put(prefs));
 }
 
 // ─── v0.3.0 Preferences API ───────────────────────────────
@@ -120,10 +120,10 @@ export async function getKv<T>(id: string): Promise<T | undefined> {
 
 /** Write an app-state value to the kv table. Values must be structured-cloneable (no reactive proxies - snapshot first). */
 export async function setKv(id: string, value: unknown): Promise<void> {
-    await db.kv.put({ id, value });
+    await writeAndEnd(() => db.kv.put({ id, value }));
 }
 
 /** Delete an app-state value from the kv table. */
 export async function deleteKv(id: string): Promise<void> {
-    await db.kv.delete(id);
+    await writeAndEnd(() => db.kv.delete(id));
 }

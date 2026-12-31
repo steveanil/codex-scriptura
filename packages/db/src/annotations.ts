@@ -1,6 +1,6 @@
 import { liveQuery, type Observable } from 'dexie';
 import type { Annotation, AnnotationType } from '@codex-scriptura/core';
-import { db } from './database.js';
+import { db, writeAndEnd } from './database.js';
 
 // ─── Annotation Helpers ───────────────────────────────────
 
@@ -29,12 +29,12 @@ export function observeAnnotationsForBook(book: string): Observable<Annotation[]
 /** Save or update an annotation. */
 export async function saveAnnotation(annotation: Annotation): Promise<void> {
     annotation.modified = Date.now();
-    await db.annotations.put(annotation);
+    await writeAndEnd(() => db.annotations.put(annotation));
 }
 
 /** Delete an annotation. */
 export async function deleteAnnotation(id: string): Promise<void> {
-    await db.annotations.delete(id);
+    await writeAndEnd(() => db.annotations.delete(id));
 }
 
 // ─── Clearing by type (issue #277) ────────────────────────
