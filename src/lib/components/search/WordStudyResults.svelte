@@ -177,9 +177,13 @@
             strongsNote = [strongsNote, strongsLimitNote(answering)].filter(Boolean).join(' ') || null;
             // Postings arrive after their translation's verses; until then that translation cannot answer
             const waiting = chosen.filter((tid) => !datasetStatus.isInstalled(strongsIndexDatasetId(tid)));
-            if (waiting.length > 0) {
-                strongsNote = [strongsNote, `The Strong's index for ${waiting.join(', ')} is still installing - search again in a moment.`].filter(Boolean).join(' ');
-            }
+            const coming = waiting.filter((tid) => datasetStatus.state(strongsIndexDatasetId(tid)) === 'loading');
+            const missing = waiting.filter((tid) => !coming.includes(tid));
+            strongsNote = [
+                strongsNote,
+                coming.length > 0 && `The Strong's index for ${coming.join(', ')} is still installing - search again in a moment.`,
+                missing.length > 0 && `The Strong's index for ${missing.join(', ')} is not on this device, so it was not searched.`,
+            ].filter(Boolean).join(' ') || null;
             const entry = (await getLexiconEntry(strongsId)) ?? null;
             const perTranslation = await Promise.all(answering.map((t) => strongsSearch(t.id, strongsId, testament, t.strongsTagging)));
             const reach = await Promise.all(tagged.map(async (id) => ({ id, ...(await strongsReach(id, [strongsId])).get(strongsId) })));
