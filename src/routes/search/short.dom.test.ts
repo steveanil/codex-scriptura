@@ -98,14 +98,13 @@ describe('a tagged translation whose index is not on the device (issue #628)', (
         expect(text('.strongs-note')[0]).not.toContain('still installing');
     });
 
-    it('is said to be installing while it is', async () => {
+    it('is said to be installing while it is, and no longer once that failed', async () => {
         datasetStatus.begin(LATE, 'LATE index');
         open('H430', 'LATE');
         await waitFor(() => expect(text('.strongs-note')[0]).toContain("The Strong's index for LATE is still installing - search again in a moment."));
         expect(text('.strongs-note')[0]).not.toContain('not on this device');
         datasetStatus.fail(LATE, 'no connection');
-        cleanup();
-        open('H430', 'LATE');
         await waitFor(() => expect(text('.strongs-note')[0]).toContain('is not on this device'));
+        expect(text('.strongs-note')[0]).not.toContain('still installing');
     });
 });

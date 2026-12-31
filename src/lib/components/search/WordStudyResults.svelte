@@ -73,6 +73,17 @@
     let fuller = $state.raw<{ label: string; href: string } | null>(null);
     // In a word study, the numbers whose concordance falls as short
     let shortNumbers = $state.raw<ReadonlySet<string>>(new Set());
+    // The translations searched whose index is not here, and whether it is on its way: that can change while the note is read
+    let unindexed = $state.raw<string[]>([]);
+    let indexNote = $derived.by(() => {
+        const state = (id: string) => datasetStatus.state(strongsIndexDatasetId(id));
+        const coming = unindexed.filter((id) => state(id) === 'loading');
+        const missing = unindexed.filter((id) => state(id) === 'failed' || state(id) === 'absent');
+        return [
+            coming.length > 0 && `The Strong's index for ${coming.join(', ')} is still installing - search again in a moment.`,
+            missing.length > 0 && `The Strong's index for ${missing.join(', ')} is not on this device, so it was not searched.`,
+        ].filter(Boolean).join(' ');
+    });
     let flatCount = $derived(strongsCountLine(results, answering, short));
     function countIn(result: ConcordanceSearchResult): number {
         const t = answering.find((a) => a.id === result.verse.translationId);
@@ -117,6 +128,7 @@
         answering = [];
         short = [];
         fuller = null;
+        unindexed = [];
         shortNumbers = new Set();
         groupedMode = false;
         lemmaGroups = [];
@@ -176,14 +188,7 @@
             answering = byId(chosen);
             strongsNote = [strongsNote, strongsLimitNote(answering)].filter(Boolean).join(' ') || null;
             // Postings arrive after their translation's verses; until then that translation cannot answer
-            const waiting = chosen.filter((tid) => !datasetStatus.isInstalled(strongsIndexDatasetId(tid)));
-            const coming = waiting.filter((tid) => datasetStatus.state(strongsIndexDatasetId(tid)) === 'loading');
-            const missing = waiting.filter((tid) => !coming.includes(tid));
-            strongsNote = [
-                strongsNote,
-                coming.length > 0 && `The Strong's index for ${coming.join(', ')} is still installing - search again in a moment.`,
-                missing.length > 0 && `The Strong's index for ${missing.join(', ')} is not on this device, so it was not searched.`,
-            ].filter(Boolean).join(' ') || null;
+            unindexed = chosen.filter((tid) => !datasetStatus.isInstalled(strongsIndexDatasetId(tid)));
             const entry = (await getLexiconEntry(strongsId)) ?? null;
             const perTranslation = await Promise.all(answering.map((t) => strongsSearch(t.id, strongsId, testament, t.strongsTagging)));
             const reach = await Promise.all(tagged.map(async (id) => ({ id, ...(await strongsReach(id, [strongsId])).get(strongsId) })));
@@ -372,8 +377,8 @@
             <p class="lex-gloss">{strongsEntry.gloss}</p>
         </div>
     {/if}
-    {#if strongsNote}
-        <p class="strongs-note">{strongsNote}{#if fuller}&nbsp;<a href={fuller.href}>{fuller.label}</a>{/if}</p>
+    {#if strongsNote || indexNote}
+        <p class="strongs-note">{[strongsNote, indexNote].filter(Boolean).join(' ')}{#if fuller}&nbsp;<a href={fuller.href}>{fuller.label}</a>{/if}</p>
     {/if}
     {#if groupedMode}
         {#if lemmaGroups.length === 0 && lexiconExtras.length === 0}
