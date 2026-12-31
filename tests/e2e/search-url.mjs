@@ -169,7 +169,8 @@ try {
     await page.click('[aria-label="Testament"] [role="radio"]:text-is("NT")');
     await page.check('.variant-toggle input');
     await page.waitForFunction(() => location.search.includes('variants=1'), null, { timeout: 30000 });
-    // The groups re-render when the filtered search lands; click after that
+    // The two filters send a search each, the testament 400 ms after its click, and each redraws the groups; click after both
+    await searchesSent();
     await page.waitForFunction(
         (before) => { const t = document.querySelector('.search-meta')?.textContent; return !!t && t !== before && !t.includes('Searching'); },
         unfiltered,
