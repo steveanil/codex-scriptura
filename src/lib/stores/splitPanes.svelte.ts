@@ -3,6 +3,7 @@ import { StudyRailState } from './studyRail.svelte';
 import { BookAnnotations } from './bookAnnotations.svelte';
 import { LatestOnly } from '$lib/utils/latestOnly';
 import { chapterFallbackOrder } from '$lib/utils/chapterAvailability';
+import type { EntityRead } from '$lib/reader/chapterEntities';
 import type { PassageTarget } from '$lib/reader/navigation';
 import {
     getChapter,
@@ -58,6 +59,8 @@ export class PaneState {
     availableChapters = $state<number[]>([]);
     availableBooks = $state<string[]>([]);
     enrichment = $state<{ persons: Person[]; places: Place[]; events: BibleEvent[] } | null>(null);
+    /** How the newest read for `enrichment` went. After a failure `enrichment` may still hold what an earlier read found. */
+    enrichmentRead = $state<EntityRead>('reading');
 
     // Pane UI state
     selectedVerses = $state<number[]>([]);
@@ -298,16 +301,24 @@ export class PaneState {
         const verses = this.verses;
         if (verses.length === 0) return;
         const read = ++this.#enrichmentReads;
+        this.enrichmentRead = 'reading';
+        const settle = (how: EntityRead) => {
+            if (isCurrent() && this.verses === verses && read === this.#enrichmentReads) this.enrichmentRead = how;
+        };
         const isWanted = () => isCurrent() && this.verses === verses && read > this.#enrichmentShown;
         const osisIds = verses.map((v) => v.osisId);
         const ent = await getEntitiesForChapter(osisIds).catch((err) => {
             if (!isWanted()) throw err;
             console.warn('[reader] Reading the chapter\'s people, places and events failed; reading them again:', err);
-            return getEntitiesForChapter(osisIds);
+            return getEntitiesForChapter(osisIds).catch((again) => {
+                settle('failed');
+                throw again;
+            });
         });
         if (!isWanted()) return;
         this.#enrichmentShown = read;
         this.enrichment = ent;
+        settle('done');
     }
 
     /**

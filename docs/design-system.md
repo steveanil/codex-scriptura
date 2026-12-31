@@ -284,10 +284,12 @@ the column.
   edge to edge with its close button in reach, and the covered text leaves
   the tab order until the rail closes.
 - **Empty state**: the rail open with no tabs lists what it can show and
-  how to get there: Who's here (a button, disabled when the chapter has no
-  entities), commentary (a button), word lookup (double-click any word),
-  lineage (tap a Table of Nations name), annotations (a button). This is
-  where discoverability for the invisible entry points lives.
+  how to get there: Who's here (a button with the chapter's count, disabled
+  when none are recorded; while they are still being installed or read, or
+  could not be, it says that and stays usable), commentary (a button), word
+  lookup (double-click any word), lineage (tap a Table of Nations name),
+  annotations (a button). This is where discoverability for the invisible
+  entry points lives.
 - **Resource tabs**: a passage-contextual resource type gets one
   host-owned tab kind (commentary, dictionary entry, citations); which
   commentary or dictionary fills it is a selection inside the tab, the

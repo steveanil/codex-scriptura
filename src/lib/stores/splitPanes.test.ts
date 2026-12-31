@@ -1178,6 +1178,30 @@ describe('PaneState loading gate and enrichment', () => {
         expect(pane.enrichment).toEqual(whole);
     });
 
+    it('how the newest read went is what counts, however late an earlier one fails', async () => {
+        perChapter();
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        db.getEntitiesForChapter.mockRejectedValueOnce(new Error('aborted'));
+        let failAgain!: (err: Error) => void;
+        db.getEntitiesForChapter.mockImplementationOnce(() => new Promise((_, reject) => { failAgain = reject; }));
+        const pane = await makePane({ book: 'Gen', chapter: 1 });
+        await vi.waitFor(() => expect(failAgain).toBeDefined());
+        expect(pane.enrichmentRead).toBe('reading');
+        await pane.refreshEnrichment();
+        expect(pane.enrichmentRead).toBe('done');
+        failAgain(new Error('aborted'));
+        await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
+        expect(pane.enrichmentRead).toBe('done');
+
+        db.getEntitiesForChapter.mockRejectedValueOnce(new Error('disk')).mockRejectedValueOnce(new Error('disk'));
+        await expect(pane.refreshEnrichment()).rejects.toThrow('disk');
+        expect(pane.enrichmentRead).toBe('failed');
+        // The next chapter starts afresh
+        await pane.navigateToChapter(2);
+        await vi.waitFor(() => expect(pane.enrichmentRead).toBe('done'));
+        warn.mockRestore();
+    });
+
     it('an empty chapter shows none of the previous chapter\'s people', async () => {
         perChapter();
         const pane = await makePane({ book: 'Gen', chapter: 1 });
