@@ -272,6 +272,8 @@
     );
     const view = $derived(compact ? RING_VIEW_COMPACT : RING_VIEW);
     const sectionFont = $derived(compact ? SECTION_FONT_COMPACT : SECTION_FONT);
+    // Drawn at a quarter of its size on a small phone, the outline would fall under 3:1 there
+    const linkedOutline = $derived(compact ? 2.5 : 1.5);
     const ringBand = (() => {
         const { x, y } = RING_CENTER;
         const circle = (r: number) => `M ${x - r} ${y} a ${r} ${r} 0 1 0 ${2 * r} 0 a ${r} ${r} 0 1 0 ${-2 * r} 0 Z`;
@@ -459,7 +461,7 @@
                         opacity={dim ? 0.14 : 1}
                         fill-opacity={isWeaklyLinked(n.id) ? 0.4 : 1}
                         stroke={n.id === selectedBook ? 'var(--color-text-primary)' : connected && selectedBook ? 'color-mix(in srgb, var(--color-text-primary) 55%, transparent)' : 'transparent'}
-                        stroke-width={n.id === selectedBook ? 3 : connected && selectedBook ? 1.5 : 0}
+                        stroke-width={n.id === selectedBook ? 3 : connected && selectedBook ? linkedOutline : 0}
                         role="button"
                         tabindex="0"
                         aria-label="Focus {n.name}"

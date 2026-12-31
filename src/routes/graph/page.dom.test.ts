@@ -171,6 +171,17 @@ describe('graph page selection', () => {
         for (const name of ['Obadiah', 'Jude']) expect([opacity(name), fill(name)], name).toEqual([1, 1]);
     });
 
+    it('draws the outline of a linked book wider on a phone, where the ring is a quarter of its size', async () => {
+        const wide = num(book(await selectGenesis(), 'Obadiah'), 'stroke-width');
+        cleanup();
+        const sizes = (['clientWidth', 'clientHeight'] as const).map((side) => vi.spyOn(HTMLElement.prototype, side, 'get').mockReturnValue(300));
+        const container = await selectGenesis();
+        expect(container.querySelector('.ring-caption')).not.toBeNull();
+        // Painted at 320 px on the light page 1.5 is 2.4:1 at worst and 2.5 is 3.7:1; a control needs 3:1
+        expect([wide, num(book(container, 'Obadiah'), 'stroke-width')]).toEqual([1.5, 2.5]);
+        for (const s of sizes) s.mockRestore();
+    });
+
     it('lists the books the ring draws strong, both of a tie at the cut included', async () => {
         const container = await selectGenesis();
         const listed = [...container.querySelectorAll('.side-panel .row-name')].map((e) => e.textContent!.trim());
