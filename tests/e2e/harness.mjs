@@ -447,8 +447,10 @@ export function makeChecker({ plan } = {}) {
     });
     return {
         check(name, ok, detail = '') {
-            results.push({ name, ok });
-            console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  [' + detail + ']' : ''}`);
+            // Only true: a forgotten await hands over a promise, which counts as true elsewhere
+            const passed = ok === true;
+            results.push({ name, ok: passed });
+            console.log(`${passed ? 'PASS' : 'FAIL'}  ${name}${detail ? '  [' + detail + ']' : ''}`);
         },
         notMeasured(what, why, checks = 1) {
             unmeasured.push({ what, why, checks });

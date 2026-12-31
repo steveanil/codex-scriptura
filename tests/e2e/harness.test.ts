@@ -28,6 +28,12 @@ describe('the browser suites\' checker', () => {
         expect(r.out).toContain('FAIL  two  [why]');
     });
 
+    it('fails a check that was handed a promise, as a forgotten await does', () => {
+        const r = suite(`const { check, finish } = makeChecker({ plan: 1 }); check('one', Promise.resolve(false)); finish();`);
+        expect(r.code).toBe(1);
+        expect(r.out).toContain('FAIL  one');
+    });
+
     it('fails a suite that skipped a part, whatever passed', () => {
         const r = suite(`const { check, finish } = makeChecker({ plan: 50 }); for (let i = 0; i < 8; i++) check('c' + i, true); finish();`);
         expect(r.code).toBe(1);
