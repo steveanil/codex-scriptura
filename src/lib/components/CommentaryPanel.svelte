@@ -112,11 +112,18 @@
         getCommentaryForChapter(book, ch, c.resource.id).then(
             (rows) => {
                 if (!newest) return;
-                // The same passage again, with other words above the line being read: that line stays where it is
+                // The same passage again, with other words above the line being read: that line stays where it is.
+                // Its paragraph is found by its text, since one may have come or gone above, or by its place if it changed itself
                 const el = scroller, shown = view;
                 const top = el && loaded?.key === key && entry && !outlineShown ? topBlock(el) : null;
+                const words = top ? blocksOf(el!)[top.block].textContent : null;
                 loaded = { key, rows };
-                if (top) tick().then(() => { if (view === shown) toBlock(el!, top); });
+                if (top) tick().then(() => {
+                    if (view !== shown) return;
+                    const blocks = blocksOf(el!);
+                    const moved = blocks[top.block]?.textContent === words ? -1 : blocks.findIndex((b) => b.textContent === words);
+                    toBlock(el!, moved < 0 ? top : { ...top, block: moved });
+                });
             },
             (err) => { if (newest) loaded = { key, error: String(err) }; },
         );

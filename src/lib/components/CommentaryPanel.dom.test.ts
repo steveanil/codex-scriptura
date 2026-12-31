@@ -867,19 +867,31 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         });
     });
 
-    it('an update that makes a paragraph above longer leaves the line being read where it is', async () => {
-        const text = (third: string) => `> In him was life.\n\n${Array.from({ length: 12 }, (_, i) => `**Fixture Father.** Paragraph ${i}${i === 2 ? third : ''}.`).join('\n\n')}`;
+    describe('the line being read stays where it is when an update', () => {
+        const paragraphs = Array.from({ length: 12 }, (_, i) => `**Fixture Father.** Paragraph ${i}.`);
+        const text = (list: string[]) => `> In him was life.\n\n${list.join('\n\n')}`;
+        const LONG = '**Fixture Father.** Paragraph 2, now longer.', ADDED = '**Fixture Father.** An added one.';
         // jsdom lays nothing out: a paragraph is 100px tall, a long one 300px, under a lemma of 100px
-        vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-            const view = this.closest('.passage-scroll');
-            const all = view ? [...view.querySelectorAll('.entry .commentary > p')] : [];
-            const tall = (p: Element) => (p.textContent!.includes('longer') ? 300 : 100);
-            const i = all.indexOf(this);
-            const top = i < 0 ? 0 : 100 + all.slice(0, i).reduce((sum, p) => sum + tall(p), 0) - view!.scrollTop;
-            return { top, bottom: top + (i < 0 ? 100 : tall(this)) } as DOMRect;
+        beforeEach(() => {
+            vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+                const view = this.closest('.passage-scroll');
+                const all = view ? [...view.querySelectorAll('.entry .commentary > p')] : [];
+                const tall = (p: Element) => (p.textContent!.includes('longer') ? 300 : 100);
+                const i = all.indexOf(this);
+                const top = i < 0 ? 0 : 100 + all.slice(0, i).reduce((sum, p) => sum + tall(p), 0) - view!.scrollTop;
+                return { top, bottom: top + (i < 0 ? 100 : tall(this)) } as DOMRect;
+            });
         });
-        try {
-            await addEntry('catena-john-1-4', 'John.1.4', 'John.1.4', text(''));
+        afterEach(() => vi.restoreAllMocks());
+
+        // Paragraph 7 is read, 20px of it scrolled past
+        it.each<[string, string[], number]>([
+            ['makes a paragraph above longer', paragraphs.with(2, LONG), 1020],
+            ['adds a paragraph above', paragraphs.toSpliced(2, 0, ADDED), 920],
+            ['takes a paragraph above away', paragraphs.toSpliced(2, 1), 720],
+            ['corrects the paragraph itself', paragraphs.with(7, '**Fixture Father.** Paragraph 7, corrected.'), 820],
+        ])('%s', async (_what, next, at) => {
+            await addEntry('catena-john-1-4', 'John.1.4', 'John.1.4', text(paragraphs));
             await receipt(DATASET);
             const { container } = mount({ selectedVerses: [4] });
             await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
@@ -887,13 +899,11 @@ describe('CommentaryPanel (issues #366, #537)', () => {
             scroller.scrollTop = 820;
             await fireEvent.scroll(scroller);
 
-            await addEntry('catena-john-1-4', 'John.1.4', 'John.1.4', text(', now longer'));
+            await addEntry('catena-john-1-4', 'John.1.4', 'John.1.4', text(next));
             await db.datasets.update(DATASET, { version: 'v2' });
-            await vi.waitFor(() => expect(q(container, '.entry').textContent).toContain('now longer'));
-            await vi.waitFor(() => expect(scroller.scrollTop).toBe(1020));
-        } finally {
-            vi.restoreAllMocks();
-        }
+            await vi.waitFor(() => expect([...container.querySelectorAll('.entry .commentary > p')].map((p) => p.textContent!.trim())).toEqual(next.map((p) => p.replaceAll('**', ''))));
+            await vi.waitFor(() => expect(scroller.scrollTop).toBe(at));
+        });
     });
 
     it('says plainly when the commentary list cannot be read, instead of loading for ever', async () => {
