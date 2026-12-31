@@ -46,7 +46,7 @@ vi.mock('$lib/stores/translationLibrary.svelte', () => {
 import ReaderWorkspace from './ReaderWorkspace.svelte';
 import { toCommentaryEntry } from '@codex-scriptura/core';
 import { db, setKv } from '@codex-scriptura/db';
-import type { PaneState } from '$lib/stores/splitPanes.svelte';
+import { PaneState } from '$lib/stores/splitPanes.svelte';
 import { navHistory } from '$lib/stores/navHistory.svelte';
 import { announcer } from '$lib/stores/announcer.svelte';
 import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
@@ -464,6 +464,23 @@ describe('verses on both sides of one the translation leaves out (Matthew 17:21 
         };
         expect([await shown(0), await shown(1)]).toEqual([['a', 'b'], ['a', 'b']]);
     });
+});
+
+it('a note being written over a verse the translation leaves out stays when an update of the text brings that verse', async () => {
+    const load = vi.spyOn(PaneState.prototype, 'load');
+    await boot(2);
+    const pane = load.mock.contexts.find((p) => (p as PaneState).translation === 'BSB') as PaneState;
+    load.mockRestore();
+    const field = () => document.querySelector<HTMLTextAreaElement>('.note-editor textarea');
+    await select(1, 20, 22);
+    await fireEvent.click(button(1, 'Note'));
+    await waitFor(() => expect(field()).not.toBeNull());
+    await fireEvent.input(field()!, { target: { value: 'A long draft' } });
+    await db.verses.put(record('BSB', 17, 21));
+    await pane.refreshText();
+    await waitFor(() => expect(verse(1, 21)).not.toBeNull());
+    await settle();
+    expect(field()?.value).toBe('A long draft');
 });
 
 describe('verses the edition joins (Matthew 18:2 and 3 here)', () => {

@@ -16,6 +16,7 @@
         book,
         chapter,
         selectedVerses,
+        passage,
         bookAnnotations,
         swatches,
         translationId,
@@ -28,6 +29,8 @@
         book: string;
         chapter: number;
         selectedVerses: number[];
+        /** The selection as the note will name it. */
+        passage: number[];
         /** All annotations for the current book */
         bookAnnotations: Annotation[];
         /** Highlight presets, as the verse toolbar shows them. */
@@ -211,7 +214,7 @@
                         {#if prefillAnchors}
                             New note on <strong>{prefillAnchors.map((a: string) => formatOsisLabel(a)).join(', ')}</strong> - from the scratch pad
                         {:else}
-                            New note on <strong>{book} {chapter}:{getContiguousGroups(selectedVerses).map((g) => (g.length > 1 ? `${g[0]}-${g[g.length - 1]}` : g[0])).join(', ')}</strong>
+                            New note on <strong>{book} {chapter}:{getContiguousGroups(passage).map((g) => (g.length > 1 ? `${g[0]}-${g[g.length - 1]}` : g[0])).join(', ')}</strong>
                         {/if}
                     {/snippet}
                 </NoteEditor>

@@ -1089,7 +1089,8 @@
         bind:isOpen={ui.annotationSidebarOpen}
         book={annotationPane.book}
         chapter={annotationPane.chapter}
-        selectedVerses={passageOf(annotationPane.verses, annotationPane.selectedVerses)}
+        selectedVerses={annotationPane.selectedVerses}
+        passage={passageOf(annotationPane.verses, annotationPane.selectedVerses)}
         bookAnnotations={annotationPane.allBookAnnotations}
         swatches={highlightColors}
         translationId={annotationPane.translation}
