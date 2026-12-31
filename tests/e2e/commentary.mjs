@@ -181,7 +181,7 @@ check('the excerpt under the gate exception is marked as possibly incomplete, wi
 check('it links both scanned pages the excerpt runs over', JSON.stringify(await deferred.locator('.page-link').evaluateAll((els) => els.map((a) => a.href.split('/page/')[1]))) === '["n176","n177"]');
 
 // ── Persistence ──
-requested.length = 0;
+const downloads = requested.splice(0).length;
 await page.reload();
 await page.waitForSelector('.verse[data-verse="1"]', { timeout: 60000 });
 // Boot works through every dataset once the chapter is up; a download would be asked for by then
@@ -189,7 +189,7 @@ await page.waitForSelector('.seed-progress-strip', { state: 'detached', timeout:
 await letTimersRun(page, 2000);
 state = await stored();
 check('the receipt and rows survive a reload', state.receipt?.version === entry.version && state.rows === entry.recordCount);
-check('a reload does not download the commentary again', requested.length === 0, requested.join(' '));
+check('a reload does not download the commentary again', downloads > 0 && requested.length === 0, `${downloads} requests to install it, then ${requested.join(' ') || 'none'}`);
 
 // ── Reading with the network off ──
 await openCommentary();
