@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
     parseOpenBibleRecord,
     parseOpenBibleJsonl,
     runEnrichPlaces,
+    PINNED_PLACES,
     normalizePlaceName,
     haversineKm,
     enrichPlacesData,
@@ -80,19 +81,40 @@ describe('parseOpenBibleJsonl', () => {
         expect(() => parseOpenBibleJsonl(`${record('Bethel')}\n<html>\n${record('Ai')}`)).toThrow(/line 2 is not a JSON record/);
     });
 
-    it('a cut-off file leaves the places as they were', () => {
+    const whole = Array.from({ length: PINNED_PLACES }, (_, i) => record(i === 0 ? 'Bethel' : `Place ${i}`));
+
+    /** Import `file` over one place: the error it stops with, and whether that place was left alone. */
+    function importInto(file: string) {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-places-test-'));
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
         try {
             const paths = { placesJson: path.join(dir, 'places.json'), openBibleJsonl: path.join(dir, 'ancient.jsonl'), metadataDir: path.join(dir, '_metadata') };
-            const before = JSON.stringify([place({})]);
+            const before = JSON.stringify([place({ name: 'Bethel' })]);
             fs.writeFileSync(paths.placesJson, before);
-            fs.writeFileSync(paths.openBibleJsonl, `${record('Bethel')}\n${record('Ai').slice(0, 40)}`);
-            expect(() => runEnrichPlaces(paths)).toThrow(/line 2/);
-            expect(fs.readFileSync(paths.placesJson, 'utf-8')).toBe(before);
-            expect(fs.existsSync(paths.metadataDir)).toBe(false);
+            fs.writeFileSync(paths.openBibleJsonl, file);
+            let error = '';
+            try { runEnrichPlaces(paths); } catch (e) { error = (e as Error).message; }
+            return { error, untouched: fs.readFileSync(paths.placesJson, 'utf-8') === before && !fs.existsSync(paths.metadataDir) };
         } finally {
+            log.mockRestore();
             fs.rmSync(dir, { recursive: true, force: true });
         }
+    }
+
+    it.each([
+        ['cut off in a line', `${record('Bethel')}\n${record('Ai').slice(0, 40)}`, /line 2 is not a JSON record/],
+        ['cut off at the end of a line', whole.slice(0, -1).join('\n'), /gives 1308 places with coordinates and the pinned file has 1309/],
+        ['empty', '', /gives 0 places/],
+        ['an error answered as JSON', '{"message":"Too many requests"}\n', /gives 0 places/],
+    ])('a file that is %s stops the import and leaves the places as they were', (_, file, reason) => {
+        const { error, untouched } = importInto(file);
+        expect(error).toMatch(reason);
+        expect(error).toMatch(/fetch:openbible --force/);
+        expect(untouched).toBe(true);
+    });
+
+    it('a whole file is imported', () => {
+        expect(importInto(whole.join('\n'))).toEqual({ error: '', untouched: false });
     });
 });
 

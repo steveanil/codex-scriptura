@@ -18,6 +18,7 @@ const outputDir = path.join(dataDir, 'texts', 'openbible');
 
 // Pinned 2026-07-03 for reproducible fetches.
 // Bump: gh api repos/openbibleinfo/Bible-Geocoding-Data/commits --jq '.[0].sha'
+// and PINNED_PLACES in importers/enrich-places.ts
 const GEOCODING_COMMIT = '7eb18a5ee62f27b9b93bd6689ea272d76dd23b8f';
 
 /** Pass --force to re-download files that are already present. */
