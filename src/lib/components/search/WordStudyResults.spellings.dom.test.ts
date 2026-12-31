@@ -5,6 +5,7 @@ import type { LemmaGroup, Translation, VerseRecord } from '@codex-scriptura/core
 import type { LexiconMatch, LexiconSearchOptions } from '@codex-scriptura/db';
 
 const db = vi.hoisted(() => ({
+    strongsReach: vi.fn(async () => new Map()),
     searchLexicon: vi.fn(async (_q: string, _opts?: LexiconSearchOptions) => [] as LexiconMatch[]),
     getTranslations: vi.fn(async () => [] as unknown[]),
 }));
@@ -14,7 +15,7 @@ const engine = vi.hoisted(() => ({
 }));
 vi.mock('@codex-scriptura/db', async (importOriginal) => ({ ...(await importOriginal<object>()), ...db }));
 vi.mock('$lib/search/concordance', () => engine);
-vi.mock('$lib/stores/datasetStatus.svelte', () => ({ datasetStatus: { installed: new Set<string>(), isInstalled: () => true } }));
+vi.mock('$lib/stores/datasetStatus.svelte', () => ({ datasetStatus: { installed: new Set<string>(), isInstalled: () => true, copyOf: () => 'v1' } }));
 
 import WordStudyResults from './WordStudyResults.svelte';
 
@@ -74,5 +75,18 @@ describe('Word Study keeps entries that are only a similar spelling apart (issue
             'From the lexicon', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'H7', 'H8',
             'Similar spellings in the lexicon', 'H11', 'H101', 'H102', 'H103', 'H104', 'H105', 'H106', 'H107',
         ]));
+    });
+
+    it('a list that arrives after the next search has begun does not replace it', async () => {
+        let answer = (_: LexiconMatch[]) => {};
+        db.searchLexicon.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+        const { container, rerender } = show('navi');
+        await waitFor(() => expect(db.searchLexicon).toHaveBeenCalledTimes(1));
+        db.searchLexicon.mockResolvedValueOnce([found('H430', true)]);
+        await rerender({ query: 'elohim', seq: 2 });
+        await waitFor(() => expect(listed(container)).toEqual(['Similar spellings in the lexicon', 'H430']));
+        answer([found('H5121'), found('H5030', true)]);
+        await new Promise((r) => setTimeout(r, 20));
+        expect(listed(container)).toEqual(['Similar spellings in the lexicon', 'H430']);
     });
 });
