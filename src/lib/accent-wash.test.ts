@@ -34,17 +34,16 @@ type OnTheWash = {
 };
 
 const RED_LETTER = '.verse-flow :global(.wj)';
+/** Everything in a tinted verse: its words, its number, and the marks that stand out in it (a note, an open reference count, a footnote letter under the pointer). */
+const IN_A_VERSE = ['.verse-flow', '.verse-num', RED_LETTER, '.verse-num.has-note', '.xref-indicator.xref-active', '.xref-indicator:hover', '.verse-flow :global(.fn-call:hover)'];
 
 /**
  * What the rule alone does not say. An empty entry: nothing is written on it.
- * Not measured here: a verse number with a note, an open reference count and
- * a footnote letter under the pointer, which are written in the accent and
- * can come to lie on a hovered or selected verse.
  */
 const ON_THE_WASH: Record<string, OnTheWash> = {
-    'lib/components/ReaderPane.svelte .verse:hover': { text: ['.verse-flow', '.verse-num', RED_LETTER], over: ['--color-bg'] },
-    'lib/components/ReaderPane.svelte .verse.linked-hover': { text: ['.verse-flow', '.verse-num', RED_LETTER], over: ['--color-bg'] },
-    'lib/components/ReaderPane.svelte .verse.selected': { text: ['.verse-flow', '.verse-num', RED_LETTER], over: ['--color-bg'] },
+    'lib/components/ReaderPane.svelte .verse:hover': { text: IN_A_VERSE, over: ['--color-bg'] },
+    'lib/components/ReaderPane.svelte .verse.linked-hover': { text: IN_A_VERSE, over: ['--color-bg'] },
+    'lib/components/ReaderPane.svelte .verse.selected': { text: IN_A_VERSE, over: ['--color-bg'] },
     'lib/components/ReaderPane.svelte .verse-flow :global(.dv)': { text: ['.verse-flow', RED_LETTER], over: ['--color-bg'], onWash: '.verse.selected' },
     'lib/components/ReaderPane.svelte .xref-graph-link:hover': { icon: true, over: ['--color-bg'] },
     'lib/components/ReaderWorkspace.svelte .pane-divider:hover': {},
@@ -221,8 +220,10 @@ describe('text on an accent wash (issue #479)', () => {
                 const on = ON_THE_WASH[keyOf(r)] ?? {};
                 const own = ownColour(r);
                 const inside = (on.text ?? []).map((who) => {
-                    const value = given(r.file, who, 'color', theme);
-                    if (!value) throw new Error(`${r.file} gives ${who} no colour`);
+                    const ink = given(r.file, who, 'color', theme);
+                    if (!ink) throw new Error(`${r.file} gives ${who} no colour`);
+                    // A property that the wash sets for what is on it
+                    const value = r.declarations.get(ink.match(/^var\((--[\w-]+)\)$/)?.[1] ?? '') ?? ink;
                     return { who, value, need: AA_TEXT, film: filmOf(r.file, who, theme) };
                 });
                 const inks = [...(own ? [{ who: r.selector, value: own, need: on.icon ? AA_ICON : AA_TEXT, film: null }] : []), ...inside];

@@ -1017,17 +1017,23 @@
         border-radius: var(--radius-xs);
         padding: 1px 2px;
         cursor: pointer;
+        /* What the verse's own marks are written in when they stand out: the
+           accent, but not on a tint of itself */
+        --mark-ink: var(--color-accent);
     }
     .verse:hover {
         background: var(--color-accent-subtle);
+        --mark-ink: var(--color-text-primary);
     }
     /* Cross-pane hover link: the sibling pane's hovered verse, echoed
        here so the eye can match verses across differently-wrapped panes */
     .verse.linked-hover {
         background: var(--color-accent-subtle);
+        --mark-ink: var(--color-text-primary);
     }
     .verse.selected {
         background: var(--color-accent-subtle) !important;
+        --mark-ink: var(--color-text-primary);
         outline: 2px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
         outline-offset: 1px;
         border-radius: var(--radius-xs);
@@ -1085,11 +1091,11 @@
         margin-left: 0.25em;
     }
     .verse-flow :global(.fn-call:hover) {
-        color: var(--color-accent);
+        color: var(--mark-ink);
     }
 
     .verse-num.has-note {
-        color: var(--color-accent);
+        color: var(--mark-ink);
         text-decoration: underline;
         text-decoration-thickness: 2px;
         text-underline-offset: 2px;
@@ -1196,7 +1202,7 @@
     .xref-indicator:hover,
     .xref-indicator.xref-active {
         opacity: 1;
-        color: var(--color-accent);
+        color: var(--mark-ink);
     }
     .xref-indicator:focus-visible,
     .quotation-badge:focus-visible {
