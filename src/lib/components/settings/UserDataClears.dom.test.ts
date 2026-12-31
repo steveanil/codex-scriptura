@@ -113,4 +113,31 @@ describe('UserDataClears', () => {
         expect(onChange).toHaveBeenCalledTimes(2);
         await vi.waitFor(() => expect(hints(container)[0]).toBe(`${n(3)} highlights.`));
     });
+
+    it.each([1, 2])('an Undo whose record %i cannot be written brings none back, says so, and waits to be tried again', async (nth) => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const onChange = vi.fn();
+        const { container, getByRole } = render(UserDataClears, { onChange });
+        await vi.waitFor(() => expect(trigger(container, 'note').disabled).toBe(false));
+        await fireEvent.click(trigger(container, 'note'));
+        await vi.waitFor(() => getByRole('button', { name: `Delete ${n(2)} notes` }));
+        await fireEvent.click(getByRole('button', { name: `Delete ${n(2)} notes` }));
+        await vi.waitFor(() => expect(toast.items).toHaveLength(1));
+
+        const put = IDBObjectStore.prototype.put;
+        let count = 0;
+        const refusing = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+            if (this.name === 'annotations' && ++count === nth) throw new DOMException('no room', 'QuotaExceededError');
+            return put.apply(this, args);
+        });
+        await toast.act(toast.items[0].id);
+        refusing.mockRestore();
+        const notes = async () => (await db.annotations.where('type').equals('note').toArray()).map((a) => a.id);
+        expect(await notes()).toEqual([]);
+        expect(toast.items.map((t) => [t.message, t.action?.label])).toEqual([[`${n(2)} notes deleted, and Undo failed`, 'Try again']]);
+        cleanup();
+        await toast.act(toast.items[0].id);
+        expect(await notes()).toEqual(['n1', 'n2']);
+        vi.restoreAllMocks();
+    });
 });

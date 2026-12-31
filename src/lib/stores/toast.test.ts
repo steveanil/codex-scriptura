@@ -15,12 +15,44 @@ describe('ToastState', () => {
         expect(t.items).toHaveLength(0);
     });
 
-    it('keeps an actionable toast up longer', () => {
+    it('keeps a toast with an action until it is used or dismissed: an Undo holds the only copy of what was deleted', () => {
         const t = new ToastState();
-        t.show('Note deleted', { action: { label: 'Undo', run: () => {} } });
-        vi.advanceTimersByTime(4000);
+        const id = t.show('Note deleted', { action: { label: 'Undo', run: () => {} } });
+        for (const m of ['1', '2', '3', '4']) t.show(m);
+        expect(t.items.map((x) => x.message)).toEqual(['Note deleted', '2', '3', '4']);
+        vi.advanceTimersByTime(24 * 3600 * 1000);
+        expect(t.items.map((x) => x.message)).toEqual(['Note deleted']);
+        t.dismiss(id);
+        expect(t.items).toEqual([]);
+    });
+
+    it('an action that fails says so and can be tried again, as often as it takes', async () => {
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const t = new ToastState();
+        const run = vi.fn(async () => {}).mockRejectedValueOnce(new Error('disk full')).mockRejectedValueOnce(new Error('disk full'));
+        await t.act(t.show('2 notes deleted', { action: { label: 'Undo', run } }));
+        const shown = () => t.items.map((x) => [x.message, x.action?.label]);
+        expect(shown()).toEqual([['2 notes deleted, and Undo failed', 'Try again']]);
+        vi.advanceTimersByTime(24 * 3600 * 1000);
+        await t.act(t.items[0].id);
+        expect(shown()).toEqual([['2 notes deleted, and Undo failed', 'Try again']]);
+        await t.act(t.items[0].id);
+        expect(shown()).toEqual([]);
+        expect(run).toHaveBeenCalledTimes(3);
+        logged.mockRestore();
+    });
+
+    it('does not take away the toast a reader is on, by time or by newer ones, and gives it its time again afterwards', () => {
+        const t = new ToastState();
+        const id = t.show('Copied');
+        t.hold(id);
+        for (const m of ['1', '2', '3']) t.show(m);
+        vi.advanceTimersByTime(60_000);
+        expect(t.items.map((x) => x.message)).toEqual(['Copied']);
+        t.release(id);
+        vi.advanceTimersByTime(3999);
         expect(t.items).toHaveLength(1);
-        vi.advanceTimersByTime(4000);
+        vi.advanceTimersByTime(1);
         expect(t.items).toHaveLength(0);
     });
 

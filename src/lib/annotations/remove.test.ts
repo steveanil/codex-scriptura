@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Annotation } from '@codex-scriptura/core';
 
 const db = vi.hoisted(() => ({
-    saveAnnotation: vi.fn(async () => {}),
-    deleteAnnotation: vi.fn(async () => {}),
+    restoreAnnotations: vi.fn(async () => {}),
+    deleteAnnotations: vi.fn(async () => {}),
 }));
 vi.mock('@codex-scriptura/db', () => db);
 
@@ -16,25 +16,25 @@ function ann(id: string, type: Annotation['type']): Annotation {
 
 afterEach(() => {
     for (const t of toast.items) toast.dismiss(t.id);
-    db.saveAnnotation.mockClear();
-    db.deleteAnnotation.mockClear();
+    db.restoreAnnotations.mockClear();
+    db.deleteAnnotations.mockClear();
 });
 
 describe('deleteWithUndo', () => {
-    it('deletes every id and offers an Undo that re-saves the known records', async () => {
+    it('deletes every id and offers an Undo that puts the known records back', async () => {
         const known = [ann('a', 'highlight'), ann('b', 'highlight'), ann('c', 'note')];
         await deleteWithUndo(['a', 'b'], known);
-        expect(db.deleteAnnotation.mock.calls).toEqual([['a'], ['b']]);
+        expect(db.deleteAnnotations.mock.calls).toEqual([[['a', 'b']]]);
         expect(toast.items.map((t) => t.message)).toEqual(['2 highlights deleted']);
 
         await toast.act(toast.items[0].id);
-        expect(db.saveAnnotation.mock.calls).toEqual([[known[0]], [known[1]]]);
+        expect(db.restoreAnnotations.mock.calls).toEqual([[[known[0], known[1]]]]);
         expect(toast.items.map((t) => t.message)).toEqual(['2 highlights restored']);
     });
 
     it('Undo says what is back once it is saved, and then lets the caller take the focus', async () => {
         const order: string[] = [];
-        db.saveAnnotation.mockImplementation(async () => { order.push('saved'); });
+        db.restoreAnnotations.mockImplementation(async () => { order.push('saved'); });
         await deleteWithUndo(['a'], [ann('a', 'highlight')], () => order.push('undone'));
         expect(order).toEqual([]);
         await toast.act(toast.items[0].id);
@@ -42,16 +42,14 @@ describe('deleteWithUndo', () => {
         expect(toast.items.map((t) => t.message)).toEqual(['Highlight restored']);
     });
 
-    it('Undo that fails says so and can be tried again: these are the only copies left', async () => {
+    it('an Undo that fails leaves the focus alone until a later try has worked', async () => {
         vi.spyOn(console, 'error').mockImplementationOnce(() => {});
         const undone = vi.fn();
         await deleteWithUndo(['a'], [ann('a', 'note')], undone);
-        db.saveAnnotation.mockRejectedValueOnce(new Error('disk full'));
+        db.restoreAnnotations.mockRejectedValueOnce(new Error('disk full'));
         await toast.act(toast.items[0].id);
-        expect(toast.items.map((t) => [t.message, t.action?.label])).toEqual([['Note could not be restored', 'Try again']]);
         expect(undone).not.toHaveBeenCalled();
         await toast.act(toast.items[0].id);
-        expect(toast.items.map((t) => t.message)).toEqual(['Note restored']);
         expect(undone).toHaveBeenCalledOnce();
     });
 
@@ -62,7 +60,7 @@ describe('deleteWithUndo', () => {
 
     it('deletes ids the pane does not know without a toast', async () => {
         await deleteWithUndo(['x'], [ann('a', 'note')]);
-        expect(db.deleteAnnotation).toHaveBeenCalledWith('x');
+        expect(db.deleteAnnotations).toHaveBeenCalledWith(['x']);
         expect(toast.items).toEqual([]);
     });
 });
