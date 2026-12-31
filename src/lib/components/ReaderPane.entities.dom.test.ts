@@ -131,6 +131,38 @@ describe('what the rail says of a chapter\'s people, places and events', () => {
         await waitFor(() => expect(pane.rail.active?.badge).toBe(3));
     });
 
+    it('while the same chapter is read again: what was right stays, and nothing moves', async () => {
+        await installTranslationDataset(
+            { ...entry('translation:web', 1), resourceId: 'web' } as DatasetManifestEntry,
+            { id: 'WEB', name: 'WEB', abbreviation: 'WEB', language: 'en', license: 'PD', description: '', verseCount: 1 },
+            [{ id: 'WEB.Gen.1.1', translationId: 'WEB', book: 'Gen', chapter: 1, verse: 1, osisId: 'Gen.1.1', text: 'Chapter 1' }],
+        );
+        await landAll();
+        const { pane, rail, button } = await open(1);
+        await waitFor(() => expect(button().disabled).toBe(false));
+        await fireEvent.click(button());
+        await waitFor(() => expect(pane.rail.active?.badge).toBe(3));
+        const panel = () => [...rail.querySelector('.panel')!.children].map((c) => c.className.split(' ')[0]);
+        const before = panel();
+        const again: Record<string, () => Promise<unknown>> = {
+            'another translation': () => pane.switchTranslation('WEB'),
+            'a reference to the chapter it is in': () => pane.goTo({ book: 'Gen', chapter: 1, verse: 1 }),
+            'an update that replaced the text': async () => { void pane.refreshText(); },
+        };
+        for (const [name, act] of Object.entries(again)) {
+            reads.held = [];
+            await act();
+            await waitFor(() => expect(reads.held, name).toHaveLength(1));
+            await new Promise((r) => setTimeout(r, 20));
+            expect([pane.rail.active?.badge, panel()], name).toEqual([3, before]);
+            const [go] = reads.held!;
+            reads.held = null;
+            go();
+            await new Promise((r) => setTimeout(r, 20));
+            expect([pane.rail.active?.badge, panel()], name).toEqual([3, before]);
+        }
+    });
+
     it('after both tries to read them failed: that, and the tab reads them again on request', async () => {
         await landAll();
         const reads = failReads();

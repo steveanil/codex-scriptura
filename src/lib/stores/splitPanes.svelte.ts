@@ -296,12 +296,13 @@ export class PaneState {
      * a later one's result. A read that fails is made once more, since nothing
      * else asks before the next move.
      */
-    async refreshEnrichment(): Promise<void> {
+    async refreshEnrichment({ landed = false } = {}): Promise<void> {
         const isCurrent = this.#chapterLoad.current();
         const verses = this.verses;
         if (verses.length === 0) return;
         const read = ++this.#enrichmentReads;
-        this.enrichmentRead = 'reading';
+        // What is shown for this chapter stands while it is read again, unless one of the datasets has only now landed
+        if (landed || !this.enrichment || this.enrichmentRead !== 'done') this.enrichmentRead = 'reading';
         const settle = (how: EntityRead) => {
             if (isCurrent() && this.verses === verses && read === this.#enrichmentReads) this.enrichmentRead = how;
         };

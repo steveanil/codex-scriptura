@@ -209,8 +209,8 @@
         preferences.update({ studyRailWidth: w });
     }
 
-    function readEntitiesAgain(): Promise<void> {
-        return pane.refreshEnrichment().catch((err) => {
+    function readEntitiesAgain(landed = false): Promise<void> {
+        return pane.refreshEnrichment({ landed }).catch((err) => {
             console.warn('[reader] Could not load the chapter\'s people, places and events:', err);
         });
     }
@@ -221,7 +221,7 @@
     $effect(() => {
         const key = ENTITY_DATASETS.map((id) => datasetStatus.isInstalled(id)).join();
         if (entitiesInstalledKey !== undefined && key !== entitiesInstalledKey) {
-            untrack(() => { void readEntitiesAgain(); });
+            untrack(() => { void readEntitiesAgain(true); });
         }
         entitiesInstalledKey = key;
     });
