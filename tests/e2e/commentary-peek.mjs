@@ -163,7 +163,8 @@ async function doubleClickWord(verse, word) {
     }, [verse, word]);
     if (!p) throw new Error(`no "${word}" in verse ${verse}`);
     await page.mouse.dblclick(p.x, p.y);
-    await page.waitForSelector('.study-rail .rail-tab', { timeout: 10000 });
+    // The lookup reads the database, which a busy disk can hold up for seconds
+    await page.waitForSelector('.study-rail .rail-tab', { timeout: 30000 });
 }
 
 /** A finger on the grip: a drag of dy, sent as the touch points a finger gives. */

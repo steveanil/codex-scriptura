@@ -28,6 +28,15 @@ async function padIs(open) {
 /** Wait for the pad's text to hold `words`, or to be empty when there are none. */
 const padHolds = (words) => page.waitForFunction((words) => { const v = document.querySelector('#scratch-pad-text')?.value; return words ? v?.includes(words) : v === ''; }, words, { timeout: 5000 }).catch(() => {});
 
+/** The pad's saved copy holds `text`. */
+const padSaved = (text) => waitForAsync(page, `new Promise((resolve) => {
+    const req = indexedDB.open('codex-scriptura');
+    req.onsuccess = () => {
+        const get = req.result.transaction('kv').objectStore('kv').get('scratchPad');
+        get.onsuccess = () => { resolve(!!get.result?.value?.content.includes(${JSON.stringify(text)})); req.result.close(); };
+    };
+})`, { what: `the pad to be saved with "${text}"` });
+
 await openReader(page);
 
 // ── Open via header button; clean slate from previous runs ──
@@ -51,6 +60,8 @@ check('Ctrl+Shift+P reopens the pad', await page.locator('.scratch-pad.open').co
 
 // ── Typed content survives chapter navigation ──
 await padText().fill('my scratch thought');
+// Saved before the verse is sent, or the save of this text would carry the verse along
+await padSaved('my scratch thought');
 await page.click('#next-chapter');
 await page.waitForSelector('.verse[data-verse="1"]', { timeout: 30000 });
 check('pad stays open across navigation', await page.locator('.scratch-pad.open').count() === 1);
@@ -67,13 +78,7 @@ check('typed text still present', afterSend.includes('my scratch thought'));
 await page.click('.selection-toolbar .action-btn:last-child'); // Clear selection
 
 // ── Persistence across reload, once the pad has been saved ──
-await waitForAsync(page, `new Promise((resolve) => {
-    const req = indexedDB.open('codex-scriptura');
-    req.onsuccess = () => {
-        const get = req.result.transaction('kv').objectStore('kv').get('scratchPad');
-        get.onsuccess = () => { resolve(!!get.result?.value?.content.includes('> - Gen 2:1 (')); req.result.close(); };
-    };
-})`, { what: 'the pad to be saved with the quoted verse' });
+await padSaved('> - Gen 2:1 (');
 await page.reload();
 await page.waitForSelector('.verse[data-verse="1"]', { timeout: 60000 });
 check('pad closed after reload (open state is session-only)', await page.locator('.scratch-pad.open').count() === 0);
