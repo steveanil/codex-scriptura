@@ -648,6 +648,14 @@ describe('a lemma the edition runs over a chapter end (issue #541)', () => {
         expect(applyJoins(parse().blocks, [join], 'scan', verseCounts, parse().report.chapterHeadsInLemma)).toHaveLength(2);
     });
 
+    it('is refused when either block has no lemma, which would quote one part and claim both (issue #595)', () => {
+        for (const [at, lemma] of [[2, ''], [2, ' '], [1, ' ']] as const) {
+            const blocks = parse().blocks;
+            blocks[at].lemma = lemma;
+            expect(() => applyJoins(blocks, [join], 'scan', verseCounts, heads), `block ${at}, lemma "${lemma}"`).toThrow(/with a lemma/);
+        }
+    });
+
     it('is refused when the chain carries a verse marker, which would not say its chapter', () => {
         const marked = parse().blocks;
         marked[2].excerpts[1].verse = 2;

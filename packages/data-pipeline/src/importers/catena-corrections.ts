@@ -164,9 +164,10 @@ export function applyJoins(blocks: CatenaBlock[], joins: BlockJoin[], item: stri
         const at = out.flatMap((b, i) => (is(b, j.first) ? [i] : []));
         if (at.length !== 1) throw new Error(`[catena] a join names a first block that was parsed ${at.length} times, not once: ${where}`);
         const a = out[at[0]], b = out[at[0] + 1];
-        if (!a.lemma || allExcerpts(a).length || a.continuations.length) throw new Error(`[catena] a join takes a first block with a lemma and no chain of its own: ${where}`);
+        if (!a.lemma.trim() || allExcerpts(a).length || a.continuations.length) throw new Error(`[catena] a join takes a first block with a lemma and no chain of its own: ${where}`);
         if (a.verseEnd !== verseCounts[a.chapter]) throw new Error(`[catena] a join takes a first block that ends the chapter (verse ${verseCounts[a.chapter]}): ${where}`);
         if (!is(b, j.second)) throw new Error(`[catena] a join takes as its second block the next one in reading order, which is ${b ? `${b.chapter}:${b.verseStart}-${b.verseEnd}` : 'none'}: ${where}`);
+        if (!b.lemma.trim()) throw new Error(`[catena] a join takes a second block with a lemma of its own: ${where}`);
         if (b.chapter !== a.chapter + 1 || b.verseStart !== 1) throw new Error(`[catena] a join takes a second block that begins at verse 1 of the next chapter: ${where}`);
         if (a.source.leafStart !== j.leaf || b.source.leafStart !== j.leaf) throw new Error(`[catena] a join takes two blocks that both begin on leaf ${j.leaf}, not ${a.source.leafStart} and ${b.source.leafStart}: ${where}`);
         if (!heads.some((h) => h.chapter === j.first.chapter && h.verse === j.first.verseStart && h.leaf === j.leaf)) throw new Error(`[catena] a join where the parser met no chapter head inside the lemma at ${j.first.chapter}:${j.first.verseStart} on leaf ${j.leaf}: ${where}`);
