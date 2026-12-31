@@ -76,14 +76,15 @@ function runs(selected: readonly number[]): string {
     return parts.length < 2 ? parts.join() : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
-/** The name of a verse's number: "Verse 3", or "Verses 15 to 16" where the edition joins them. */
-export function verseName(verse: Pick<VerseRecord, 'verse' | 'verseEnd'>): string {
-    return verse.verseEnd ? `Verses ${verse.verse} to ${verse.verseEnd}` : `Verse ${verse.verse}`;
+/** The name of a verse's number: "Verse 3, highlighted, has a note", or "Verses 15 to 16" where the edition joins them. */
+export function verseName(verse: Pick<VerseRecord, 'verse' | 'verseEnd'>, marks: { highlighted?: boolean; note?: boolean } = {}): string {
+    const name = verse.verseEnd ? `Verses ${verse.verse} to ${verse.verseEnd}` : `Verse ${verse.verse}`;
+    return `${name}${marks.highlighted ? ', highlighted' : ''}${marks.note ? ', has a note' : ''}`;
 }
 
-/** What a screen reader is told about the selection. More than three runs are counted, not listed. */
-export function selectionMessage(selected: readonly number[]): string {
+/** What a screen reader is told about the verses selected, or `done` to them. More than three runs are counted, not listed. */
+export function selectionMessage(selected: readonly number[], done = 'selected'): string {
     if (selected.length === 0) return 'Selection cleared';
-    if (getContiguousGroups([...selected]).length > 3) return `${selected.length} verses selected`;
-    return `${selected.length === 1 ? 'Verse' : 'Verses'} ${runs(selected)} selected`;
+    if (getContiguousGroups([...selected]).length > 3) return `${selected.length} verses ${done}`;
+    return `${selected.length === 1 ? 'Verse' : 'Verses'} ${runs(selected)} ${done}`;
 }

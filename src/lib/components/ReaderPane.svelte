@@ -487,6 +487,7 @@
     // before the first click; the commentary undoes that pair rather than following it
     let selectionReverts = $state(0);
     function toggleVerseSelection(v: number, event?: MouseEvent | KeyboardEvent) {
+        emptiedByHand = true;
         extension = null;
         usedVerse = v;
         if (event?.shiftKey && lastSelectedVerse !== null) {
@@ -502,12 +503,19 @@
 
     // Said once it has settled: a held Shift+Down is one message, and the two
     // clicks of a double-click, which leave the selection as it was, are none.
+    // Nor is a selection that went with a highlight, a tag or a note: that says so itself.
     let said = '';
+    let emptiedByHand = false;
+    function clearSelection() {
+        emptiedByHand = true;
+        pane.selectedVerses = [];
+    }
     let keyHeld = $state(false);
     $effect(() => {
         const now = pane.selectedVerses.join();
         // Another chapter starts with nothing selected, and that is not news
-        if (loading) said = '';
+        if (loading || (!now && !emptiedByHand)) said = '';
+        if (now) emptiedByHand = false;
         if (loading || keyHeld || now === said) return;
         const timer = setTimeout(() => {
             said = now;
@@ -681,7 +689,7 @@
         if (!column || !(onPage || column.contains(at)) || getComputedStyle(column).visibility === 'hidden') return;
         const verse = !onPage && verseOf(at);
         if (verse && closeRows(verse, at)) return;
-        if (pane.selectedVerses.length > 0) pane.selectedVerses = [];
+        if (pane.selectedVerses.length > 0) clearSelection();
     }
     function closeRows(verse: HTMLElement, at: Element): boolean {
         const v = Number(verse.dataset.verse);
@@ -1039,15 +1047,20 @@
                                 if (mark && mark.classList.contains('lineage')) {
                                     railNameClick = true;
                                     openLineage(mark.getAttribute('data-entity-id') ?? '', verse.verse);
+                                    announce(`Lineage of ${mark.textContent} opened in the study rail`);
                                     return;
                                 }
                                 if (mark && showEntities) {
                                     railNameClick = true;
+                                    const front = activeTab;
                                     handleEntityMarkClick(
                                         mark.getAttribute('data-entity-id') ?? '',
                                         mark.getAttribute('data-entity-type') as 'person' | 'place' | 'event',
                                         mark.getAttribute('data-entity-name') ?? ''
                                     );
+                                    // Pressing the name whose tab is in front closes the tab
+                                    if (front && !rail.has(front.id)) announce(`${front.title} closed`);
+                                    else if (activeTab && activeTab !== front) announce(`${activeTab.title} opened in the study rail`);
                                     return;
                                 }
                                 // A shaded divergent word opens the comparison popover
@@ -1081,7 +1094,7 @@
                                 role="button"
                                 tabindex="-1"
                                 aria-pressed={pane.selectedVerses.includes(verse.verse)}
-                                aria-label={verseName(verse)}
+                                aria-label={verseName(verse, { highlighted: !!verseStyles[verse.verse], note: verseHasNote(verse.verse) })}
                                 draggable="true"
                                 ondragstart={(e) => handleVerseDragStart(e, verse.verse)}
                             >{verse.verseEnd ? `${verse.verse}–${verse.verseEnd}` : verse.verse}</sup>
@@ -1201,6 +1214,7 @@
         {onSaveAnnotation}
         {onDeleteAnnotations}
         onOpenAnnotationSidebar={openNotes}
+        onClear={clearSelection}
         {onSendToScratchPad}
     />
     </div>

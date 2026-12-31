@@ -178,6 +178,50 @@ describe('selecting', () => {
     });
 });
 
+describe('one message for one action', () => {
+    const said = () => announcer.items.map((i) => i.text);
+    const wait = () => vi.advanceTimersByTimeAsync(1000);
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
+    const button = (name: string) => [...document.querySelectorAll<HTMLElement>('.selection-toolbar button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent!.trim()) === name)!;
+
+    it('a highlight says so in place of "Selection cleared"; Clear and Escape say that', async () => {
+        number(3).focus();
+        await press(' ', 'Shift+ArrowDown');
+        await wait();
+        await fireEvent.click(button('Highlight Yellow'));
+        await wait();
+        expect(saved).toHaveLength(1);
+        expect(said()).toEqual(['Verses 3 to 4 selected', 'Verses 3 to 4 highlighted']);
+        announcer.items = [];
+        number(2).focus();
+        await press(' ');
+        await wait();
+        await fireEvent.click(button('Clear'));
+        await wait();
+        expect(said()).toEqual(['Verse 2 selected', 'Selection cleared']);
+    });
+
+    it('a selection that goes with a note or a tag, which have a toast, says nothing here', async () => {
+        number(2).focus();
+        await press(' ');
+        await wait();
+        pane.selectedVerses = [];
+        await wait();
+        expect(said()).toEqual(['Verse 2 selected']);
+        // The next one is said again
+        await press(' ');
+        await wait();
+        expect(said()).toEqual(['Verse 2 selected', 'Verse 2 selected']);
+    });
+
+    it('a name says what it opened', async () => {
+        number(2).focus();
+        await press('ArrowRight', 'Enter');
+        await wait();
+        expect(said()).toEqual(['Lineage of Japheth opened in the study rail']);
+    });
+});
+
 describe('a press on a number or a name', () => {
     it('leaves it unfocusable only while the button goes down, so that a drag can start there, and the Tab stop is as it was', async () => {
         for (const el of [number(1), number(3), document.querySelector<HTMLElement>('.verse[data-verse="2"] mark')!]) {

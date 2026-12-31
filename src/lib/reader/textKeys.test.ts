@@ -84,4 +84,11 @@ describe('saying it', () => {
         expect(verseName({ verse: 3 })).toBe('Verse 3');
         expect(verseName({ verse: 15, verseEnd: 16 })).toBe('Verses 15 to 16');
     });
+
+    it('names what a verse carries, and what was done to a selection', () => {
+        expect(verseName({ verse: 3 }, { highlighted: true, note: true })).toBe('Verse 3, highlighted, has a note');
+        expect(verseName({ verse: 3 }, { note: true })).toBe('Verse 3, has a note');
+        expect(selectionMessage([3], 'highlighted')).toBe('Verse 3 highlighted');
+        expect(selectionMessage([3, 4, 5], 'highlighted')).toBe('Verses 3 to 5 highlighted');
+    });
 });

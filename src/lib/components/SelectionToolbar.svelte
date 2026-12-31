@@ -10,6 +10,8 @@
     import { isVerseInAnnotation } from '$lib/utils/verse-render';
     import { formatVersesForCopy } from '$lib/utils/copy-verses';
     import { plural } from '$lib/utils/format';
+    import { selectionMessage } from '$lib/reader/textKeys';
+    import { announce } from '$lib/stores/announcer.svelte';
     import { ui } from '$lib/stores/ui.svelte';
     import { toast } from '$lib/stores/toast.svelte';
     import { scratchPad } from '$lib/stores/scratchPad.svelte';
@@ -24,6 +26,7 @@
         onSaveAnnotation,
         onDeleteAnnotations,
         onOpenAnnotationSidebar,
+        onClear = () => { pane.selectedVerses = []; },
         onSendToScratchPad,
     }: {
         /** The pane whose selection this acts on; actions clear pane.selectedVerses. */
@@ -34,6 +37,8 @@
         onSaveAnnotation: (ann: Annotation) => Promise<void>;
         onDeleteAnnotations: (ids: string[]) => Promise<void>;
         onOpenAnnotationSidebar: () => void;
+        /** Clear pressed: the pane says so, unlike when an action ends the selection. */
+        onClear?: () => void;
         /** Quotes the selected verses into the workspace scratch pad (issue #23). */
         onSendToScratchPad?: (blocks: ScratchPadVerseBlock[]) => void;
     } = $props();
@@ -78,6 +83,7 @@
             visible: $state.snapshot(paneAnnotations),
         });
         for (const r of records) await onSaveAnnotation(r);
+        announce(selectionMessage(pane.selectedVerses, 'highlighted'));
         pane.selectedVerses = [];
     }
 
@@ -203,9 +209,9 @@
             a.type === 'highlight' &&
             pane.selectedVerses.some(v => isVerseInAnnotation(chapter, v, a))
         );
-        if (toDelete.length > 0) {
-            await onDeleteAnnotations(toDelete.map(a => a.id));
-        }
+        if (toDelete.length === 0) return onClear();
+        // The toast says it
+        await onDeleteAnnotations(toDelete.map(a => a.id));
         pane.selectedVerses = [];
     }
 </script>
@@ -336,7 +342,7 @@
                     <span class="action-label">Graph</span>
                 </button>
 
-                <button class="action-btn" title="Clear the selection" onclick={() => pane.selectedVerses = []}>
+                <button class="action-btn" title="Clear the selection" onclick={onClear}>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M18 6L6 18M6 6l12 12" />
                     </svg>
