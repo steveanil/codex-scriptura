@@ -457,13 +457,13 @@ export async function installTranslation(id: string, onProgress?: (fraction: num
     if (!deploy) throw new Error('the library data could not be reached');
     const manifest = translationCatalog(deploy).find((m) => m.id === id);
     if (!manifest) throw new Error(`Unknown translation '${id}'`);
-    await syncDescriptors(deploy);
-    await withLock(id, async (cancel) => {
+    const installed = withLock(id, async (cancel) => {
         await seedTranslationLocked(deploy, manifest, cancel, onProgress);
         await addWantedTranslation(manifest);
         // The translation is usable without its postings; a failure is theirs alone and the next boot retries
         await run(strongsIndexLabel(manifest), strongsIndexDatasetId(manifest.id), () => seedStrongsIndexLocked(deploy, manifest, cancel));
     });
+    await Promise.all([syncDescriptors(deploy), installed]);
 }
 
 /** Take one translation off the list and leave the rest of it alone. */
@@ -530,7 +530,7 @@ async function run(label: string, id: string, task: () => Promise<void>): Promis
 
 /**
  * Bring the resource descriptors in line with the deploy. Every install
- * from a manifest does this first, a retry by hand included, since that
+ * from a manifest comes with this, a retry by hand included, since that
  * manifest may be the first to reach this device: Credits is made of the
  * descriptors, and with no network a commentary is found through its own.
  *
@@ -636,10 +636,11 @@ export async function seedCritical(): Promise<void> {
 /**
  * Re-run one dataset's install after a failure (the InlineError's retry).
  * A shared dataset re-runs its own seeder; a translation refreshes through
- * the wanted path so a removal in the meantime still wins.
+ * the wanted path so a removal in the meantime still wins. `ask` is for a
+ * caller that has just read the manifest anew and goes on from that one.
  */
-export async function retryDataset(id: string): Promise<void> {
-    const manifest = await manifestAskedFor();
+export async function retryDataset(id: string, ask: () => Promise<DatasetManifest | null> = manifestAskedFor): Promise<void> {
+    const manifest = await ask();
     const entry = findDataset(manifest, id);
     if (!manifest || !entry) return;
     const catalog = translationCatalog(manifest);
@@ -655,8 +656,8 @@ export async function retryDataset(id: string): Promise<void> {
         : id in SHARED_SEEDERS ? () => seedShared(manifest, id)
         : undefined;
     if (!task) return;
-    await syncDescriptors(manifest);
-    await run(label, id, task);
+    // Side by side: held up by the descriptors, it would get in line behind a removal asked for after it
+    await Promise.all([syncDescriptors(manifest), run(label, id, task)]);
 }
 
 let updating: Promise<void> | null = null;

@@ -45,25 +45,6 @@ function deployOf(release: Release, description = ''): Record<string, unknown> {
     return { 'manifest.json': manifest, ...files };
 }
 
-const CATENA = 'commentary:catena-aurea';
-
-/** The same deploy with a commentary, a lexicon and the cross-references, each a resource of its own. */
-function fullDeployOf(release: Release): Record<string, unknown> {
-    const files = deployOf(release);
-    const manifest = files['manifest.json'] as DatasetManifest;
-    const { version, contentHash } = manifest.datasets[0];
-    const add = (id: string, of: ResourceDescriptor, record: object, rest: Partial<DatasetManifestEntry> = {}) => {
-        const file = `${of.id}-${release}.json`;
-        files[file] = [record];
-        manifest.resources.push({ ...of, version: `${of.id}-${release}` });
-        manifest.datasets.push({ id, version, contentHash, bytes: 100, recordCount: 1, files: [file], resourceId: of.id, ...rest });
-    };
-    add('cross-references', resource('openbible', 'cross-references'), { id: 'x1', sourceVerse: 'Gen.1.1', targetVerse: 'John.1.1' });
-    add('lexicon-greek', resource('strongs-greek', 'lexicon'), { id: 'G26', strongsNumber: 'G26', language: 'greek' });
-    add(CATENA, resource('catena-aurea', 'commentary'), { id: 'john-1-1', startRef: 'John.1.1', endRef: 'John.1.2', content: `As of ${release}.` }, { contentFormat: 'codex-commentary-markdown/1' });
-    return files;
-}
-
 type Answer = 'never' | 'offline' | 'portal' | 'cut off' | 'other format' | { after: Promise<unknown> };
 let deploy: Record<string, unknown> = {};
 let answers: Record<string, Answer | undefined> = {};
@@ -445,6 +426,25 @@ describe('a retry while the background run is on its way', () => {
     });
 });
 
+const CATENA = 'commentary:catena-aurea';
+
+/** The same deploy with a commentary, a lexicon and the cross-references, each a resource of its own. */
+function fullDeployOf(release: Release): Record<string, unknown> {
+    const files = deployOf(release);
+    const manifest = files['manifest.json'] as DatasetManifest;
+    const { version, contentHash } = manifest.datasets[0];
+    const add = (id: string, of: ResourceDescriptor, record: object, rest: Partial<DatasetManifestEntry> = {}) => {
+        const file = `${of.id}-${release}.json`;
+        files[file] = [record];
+        manifest.resources.push({ ...of, version: `${of.id}-${release}` });
+        manifest.datasets.push({ id, version, contentHash, bytes: 100, recordCount: 1, files: [file], resourceId: of.id, ...rest });
+    };
+    add('cross-references', resource('openbible', 'cross-references'), { id: 'x1', sourceVerse: 'Gen.1.1', targetVerse: 'John.1.1' });
+    add('lexicon-greek', resource('strongs-greek', 'lexicon'), { id: 'G26', strongsNumber: 'G26', language: 'greek' });
+    add(CATENA, resource('catena-aurea', 'commentary'), { id: 'john-1-1', startRef: 'John.1.1', endRef: 'John.1.2', content: `As of ${release}.` }, { contentFormat: 'codex-commentary-markdown/1' });
+    return files;
+}
+
 // What a dataset is, whose work it is and under which terms is in its resource
 // descriptor. With no network a commentary is found through it, and Credits
 // has nothing else to go by.
@@ -526,6 +526,20 @@ describe('what a person installs by hand, after a start that got no manifest', (
         await restartOffline();
         expect(await credited()).toContain('strongs-greek');
         expect(datasetStatus.resourceCatalogStale).toBe(false);
+    });
+
+    it('a removal asked for after a download wins, however long the descriptors take', async () => {
+        await startedWithoutManifest(fullDeployOf('two'));
+        let over = false;
+        const busy = db.transaction('rw', db.resources, async () => { while (!over) await db.resources.count(); });
+        requests = [];
+        const download = installTranslation('ASV').catch(() => {});
+        await vi.waitFor(() => expect(asked('manifest')).toHaveLength(1));
+        for (let i = 0; i < 20; i++) await db.kv.count();
+        const removal = removeTranslation('ASV');
+        over = true;
+        await Promise.all([busy, download, removal]);
+        expect([await getInstalledTranslationIds(), await text('ASV')]).toEqual([['KJV'], []]);
     });
 
     it('a commentary cut short is not listed, and the next start with a connection brings all of it', async () => {

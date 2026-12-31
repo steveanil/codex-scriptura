@@ -112,8 +112,9 @@
         await readList(refreshDataManifest);
         retryingList = false;
         if (!current) return;
-        // The run that could not reach the library installed nothing either
-        if (!datasetStatus.isInstalled(current.datasetId)) void retryDataset(current.datasetId);
+        // The run that could not reach the library installed nothing either. From the manifest this list was
+        // made of, so a deploy that lands now cannot put another text under what is said of this one
+        if (!datasetStatus.isInstalled(current.datasetId)) void retryDataset(current.datasetId, getDataManifest);
         // The button goes away with the error
         focusRef();
     }
