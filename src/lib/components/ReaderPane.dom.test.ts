@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import type { DatasetManifestEntry } from '@codex-scriptura/core';
-import { installTranslationDataset } from '@codex-scriptura/db';
+import { db, installTranslationDataset } from '@codex-scriptura/db';
 import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
 import { PaneState } from '$lib/stores/splitPanes.svelte';
 
@@ -54,6 +54,23 @@ describe('a pane whose translation is updated while it is read', () => {
         expect(pane.selectedVerses).toEqual([2]);
         expect(verse(1).lastChild).toBe(untouched);
         expect(document.querySelector('.chapter-heading')).toBe(heading);
+    });
+
+    it('shows the text of a copy that was repaired, and is left alone when only its receipt changes', async () => {
+        const receipt = async () => (await db.datasets.get('translation:asv'))!;
+        const repair = async (texts: string[]) => {
+            const before = (await receipt()).installedAt;
+            while (Date.now() === before) await new Promise((r) => setTimeout(r, 1));
+            await install('ASV', 'a1', texts);
+        };
+        await repair(['In the beginning', 'And the earth was waste', 'And God said', 'And God saw']);
+        await waitFor(() => expect(shown()).toHaveLength(4));
+
+        const [verses, copy] = [pane.verses, datasetStatus.copyOf('translation:asv')];
+        await db.datasets.update('translation:asv', { counted: true });
+        await new Promise((r) => setTimeout(r, 20));
+        expect((await receipt()).counted).toBe(true);
+        expect([datasetStatus.copyOf('translation:asv'), pane.verses]).toEqual([copy, verses]);
     });
 
     it('is left alone by an update of another translation', async () => {

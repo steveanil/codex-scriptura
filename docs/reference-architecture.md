@@ -308,7 +308,7 @@ The review listed seven failures a resource manager must survive and proposed an
 | A failed update takes the working copy with it | Keep the old copy until a verified replacement is ready | partly: every dataset but the cross-references, which keep the old copy only until the first part arrives, #440 |
 | Update incompatible with the app | Format, schema and minimum app version checked before install | planned, #52, #367 |
 | Removed while something depends on it | Derived datasets go with their parent (built). Dependencies between packages are parked until one exists | #367, #438 |
-| Two tabs install at once | Reproduce first, then an origin-wide lock if needed | planned, #445 |
+| Two tabs install at once | One tab at a time per dataset (Web Locks), and a receipt only over all of its rows, for browsers without them | built; the rest of #445 is planned |
 
 Where this design differs from the review is in what gets stored. The review's diagram reads as eight persisted states. Persisting a phase is how an installer ends up stuck in "Downloading" forever after a crash. Here the device stores facts, and the phases exist only in memory:
 

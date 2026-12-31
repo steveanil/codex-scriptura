@@ -78,13 +78,13 @@ const strongsIndexLabel = (m: TranslationCatalogEntry) => `${m.abbreviation} Str
  * newer manifest arrives beside never takes the plan from one and the files
  * or the catalog record from another.
  */
-async function pendingDataset(deploy: DatasetManifest, id: string): Promise<DatasetManifestEntry | null> {
+async function pendingDataset(deploy: DatasetManifest, id: string, plan?: Parameters<typeof getDatasetState>[1]): Promise<DatasetManifestEntry | null> {
     const entry = findDataset(deploy, id);
     if (!entry) {
         console.warn(`[seed] Dataset "${id}" is not in the deploy manifest - skipping`);
         return null;
     }
-    const state = await getDatasetState(entry);
+    const state = await getDatasetState(entry, plan);
     if (state === 'current') return null;
     if (state !== 'missing') console.log(`[seed] ${id}: installed copy is ${state}, replacing with ${entry.version}`);
     return entry;
@@ -152,7 +152,8 @@ function catalogRecord(m: TranslationCatalogEntry, verseCount: number): Translat
 // one can overlap. They serialize per translation (or shared dataset):
 // whichever arrives later waits for the running operation. A removal does
 // not wait for a download, which may be slow or stalled: it cancels those of
-// the operations before it, and then runs after them and wins.
+// the operations before it, and then runs after them and wins. Other tabs
+// have their turns too (`inOneTab`).
 type Queue = { settled: Promise<void>; downloads: AbortController };
 const queues = new Map<string, Queue>();
 
@@ -164,11 +165,55 @@ class RemovedError extends Error {
     }
 }
 
+/** How long an operation waits for another tab at the same dataset. That tab may be frozen, so it then goes ahead. */
+const OTHER_TAB_LIMIT_MS = 60_000;
+
+/**
+ * Run an operation while no other tab is at the same dataset. The operation
+ * looks at what is installed when its turn has come, so what the other tab
+ * has just brought is not downloaded again.
+ *
+ * It is a courtesy, not a guard: without Web Locks (a page served without
+ * https) or after the limit the operation runs all the same, and
+ * `installDatasetStream` writes no receipt over rows another tab has cleared.
+ * A removal does not come through here, because it must not wait for another
+ * tab's download. Only one of these locks is held at a time by an operation,
+ * so two tabs cannot wait for each other.
+ */
+async function inOneTab<T>(id: string, cancel: AbortSignal, op: () => Promise<T>): Promise<T> {
+    // Cancelled while it was queued in this tab: a removal is waiting behind it
+    cancel.throwIfAborted();
+    const locks = globalThis.navigator?.locks;
+    if (!locks) return op();
+    const waiting = new AbortController();
+    const stop = () => waiting.abort();
+    const timer = setTimeout(stop, OTHER_TAB_LIMIT_MS);
+    cancel.addEventListener('abort', stop);
+    const settle = () => {
+        clearTimeout(timer);
+        cancel.removeEventListener('abort', stop);
+    };
+    let turn = false;
+    try {
+        return await locks.request(`codex-scriptura:${id}`, { signal: waiting.signal }, () => {
+            turn = true;
+            settle();
+            return op();
+        });
+    } catch (err) {
+        if (turn) throw err;
+        settle();
+        cancel.throwIfAborted();
+        return op();
+    }
+}
+
 function withLock<T>(id: string, op: (cancel: AbortSignal) => Promise<T>, removes = false): Promise<T> {
     const before = queues.get(id);
     if (removes) before?.downloads.abort(new RemovedError(id));
     const downloads = before && !removes ? before.downloads : new AbortController();
-    const result = (before?.settled ?? Promise.resolve()).then(() => op(downloads.signal));
+    const run = () => op(downloads.signal);
+    const result = (before?.settled ?? Promise.resolve()).then(() => (removes ? run() : inOneTab(id, downloads.signal, run)));
     const settled: Promise<void> = result.then(() => undefined, () => undefined);
     const queue = { settled, downloads };
     queues.set(id, queue);
@@ -186,7 +231,7 @@ function withLock<T>(id: string, op: (cancel: AbortSignal) => Promise<T>, remove
  * (seedEnhancements); the on-demand path lets the Library surface it.
  */
 async function seedTranslationLocked(deploy: DatasetManifest, manifest: TranslationCatalogEntry, cancel: AbortSignal, onProgress?: (fraction: number) => void): Promise<void> {
-    const entry = await pendingDataset(deploy, manifest.datasetId);
+    const entry = await pendingDataset(deploy, manifest.datasetId, translationInstallPlan(catalogRecord(manifest, 0)));
     if (!entry) return;
 
     console.log(`[seed] Loading ${manifest.id}...`);
@@ -261,7 +306,7 @@ const seedStrongsIndex = (deploy: DatasetManifest, manifest: TranslationCatalogE
 // ─── Shared datasets ───────────────────────────────────────
 
 async function seedWholeTable<T extends { id: string }>(deploy: DatasetManifest, id: string, table: DatasetTable<T>, plan = wholeTablePlan(table)): Promise<void> {
-    const entry = await pendingDataset(deploy, id);
+    const entry = await pendingDataset(deploy, id, plan);
     if (!entry) return;
     const meta = SHARED_DATASETS[id];
     console.log(`[seed] Loading ${meta.label}...`);

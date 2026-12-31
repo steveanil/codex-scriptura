@@ -39,8 +39,26 @@ export async function listInstalledDatasets(): Promise<InstalledDataset[]> {
     return db.datasets.toArray();
 }
 
-export async function getDatasetState(entry: DatasetManifestEntry): Promise<DatasetState> {
-    return compareDataset(await db.datasets.get(entry.id), entry);
+/**
+ * The parts of a dataset in several files are written one after another, and
+ * another tab may clear or write between them, or write on when all is done:
+ * one with a version from before #445, or one in a browser without Web Locks.
+ * So with its `plan`, such a dataset has its rows counted against its receipt
+ * the first time it is looked at after an install, and never again. It takes
+ * about 0.2 s for the cross-references. A mixture of two versions that has
+ * the right number of rows is not found. A dataset in one file is not counted:
+ * it is at risk only for the moment in which that file is written.
+ */
+export async function getDatasetState(entry: DatasetManifestEntry, plan?: Pick<StreamInstallPlan<never>, 'tables' | 'stored'>): Promise<DatasetState> {
+    const held = await db.datasets.get(entry.id);
+    const state = compareDataset(held, entry);
+    if (state !== 'current' || held?.counted || entry.files.length === 1 || !plan?.stored) return state;
+    const { tables, stored } = plan;
+    return db.transaction('rw', [...tables, db.datasets], async () => {
+        if ((await stored()) !== (await db.datasets.get(entry.id))?.recordCount) return 'missing';
+        await db.datasets.update(entry.id, { counted: true });
+        return 'current';
+    });
 }
 
 /** Drop a dataset's identity row (its records are the caller's business, e.g. removeTranslationData). */
@@ -60,6 +78,8 @@ export type StreamInstallPlan<T> = {
     clear: () => Promise<unknown>;
     /** Write one part's records inside the caller's transaction; `report` takes the fraction of this part written. Returns how many were written. */
     insertPart: (records: T[], report: (fraction: number) => void) => Promise<number>;
+    /** How many of the dataset's rows the device holds, and none of a neighbour's in the same table. For a dataset that is written part by part. */
+    stored?: () => Promise<number>;
     /** Runs in the last transaction with the identity row, e.g. to write a catalog record with the final count. */
     finish?: (recordCount: number) => Promise<unknown>;
     /**
@@ -82,6 +102,9 @@ export type StreamInstallPlan<T> = {
      */
     refuse?: () => (records: T[]) => string | null;
 };
+
+const sameCopy = (a: InstalledDataset | undefined, b: InstalledDataset | undefined) =>
+    a?.version === b?.version && a?.contentHash === b?.contentHash && a?.installedAt === b?.installedAt;
 
 const receiptFor = (entry: DatasetManifestEntry, recordCount: number, resourceId: string | undefined): InstalledDataset => ({
     id: entry.id,
@@ -144,6 +167,12 @@ async function* checkedParts<T>(
  * Either way every part is checked before it is written (`checkedParts`), and
  * one that is refused fails the install, so no receipt is written.
  *
+ * Two tabs may be at the same dataset (the callers keep them apart where the
+ * browser can, see `withLock` in the app's seed.ts). A tab that finds the
+ * other one's receipt stops there, and the receipt is written only over as
+ * many rows as it vouches for: the other tab may have cleared the first parts
+ * and gone away.
+ *
  * Resolves to the receipt the device now holds for the dataset: the one just
  * written, or, when another tab replaced or removed the copy meanwhile,
  * that tab's receipt or undefined.
@@ -166,6 +195,8 @@ export async function installDatasetStream<T>(
     let removed = false;
     let recordCount = 0;
     for await (const part of checkedParts(entry, plan, parts, 'the install was refused')) {
+        const theirs = await db.datasets.get(entry.id);
+        if (theirs && (removed || !sameCopy(theirs, held))) return theirs;
         if (!removed) await db.transaction('rw', [...plan.tables, db.datasets], removePrevious);
         removed = true;
         recordCount += await db.transaction('rw', plan.tables, () =>
@@ -177,6 +208,8 @@ export async function installDatasetStream<T>(
     await db.transaction('rw', [...plan.tables, db.datasets], async () => {
         if (!removed) await removePrevious();
         await plan.finish?.(recordCount);
+        const stored = plan.stored ? await plan.stored() : recordCount;
+        if (stored !== recordCount) throw new Error(`${entry.id}: the install was given up, because the device holds ${stored} of its ${recordCount} records; another tab may be at it too`);
         await db.datasets.put(row);
     });
     onProgress?.(1);
@@ -212,7 +245,7 @@ async function replaceInstalled<T>(
     // Only Dexie calls are awaited in here; anything else would let the transaction commit early
     const row = await db.transaction('rw', [...plan.tables, db.datasets], async () => {
         const now = await db.datasets.get(entry.id);
-        if (now?.version !== held.version || now.contentHash !== held.contentHash || now.installedAt !== held.installedAt) {
+        if (!sameCopy(now, held)) {
             console.log(`[datasets] ${entry.id}: the installed copy was ${now ? 'replaced' : 'removed'} in another tab; this update was not written`);
             return now;
         }
@@ -249,6 +282,7 @@ export function wholeTablePlan<T extends { id: string }>(table: DatasetTable<T>)
         tables: [table],
         clear: () => table.clear(),
         insertPart: (records, report) => bulkPutBatched(table, records, TABLE_BATCH, report),
+        stored: () => table.count(),
         keepUntilReplaced: 'in-one-file',
     };
 }
@@ -341,6 +375,7 @@ export function translationInstallPlan(translation: Translation): StreamInstallP
             await db.translations.update(translation.id, { verseCount: 0 });
         },
         insertPart: (records, report) => bulkPutBatched(db.verses, records, VERSE_BATCH, report),
+        stored: () => db.verses.where('translationId').equals(translation.id).count(),
         finish: (verseCount) => db.translations.put({ ...translation, verseCount }),
         keepUntilReplaced: true,
         neverEmpty: true,
@@ -381,6 +416,7 @@ export function strongsIndexPlan(translationId: string): StreamInstallPlan<Stron
             await db.strongsPostings.bulkPut(records.map((r) => ({ translationId, ...r })));
             return records.length;
         },
+        stored: () => postingsOf(translationId).count(),
         keepUntilReplaced: 'in-one-file',
     };
 }
@@ -399,6 +435,7 @@ export function lexiconPlan(language: keyof typeof LEXICON_LETTER): StreamInstal
         tables: [db.lexicon],
         clear: () => db.lexicon.where('id').startsWith(letter).delete(),
         insertPart: async (records) => { await db.lexicon.bulkPut(records); return records.length; },
+        stored: () => db.lexicon.where('id').startsWith(letter).count(),
         keepUntilReplaced: 'in-one-file',
         refuse: () => (records) => {
             const wrong = records.find((r) => typeof r.id !== 'string' || !r.id.startsWith(letter) || r.language !== language);
