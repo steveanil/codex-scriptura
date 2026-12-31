@@ -269,6 +269,8 @@ describe('while the write is slow', () => {
         await letThrough();
         expect((await db.annotations.toArray()).map((a) => [a.verseStart, a.translation])).toEqual([['Matt.17.19', 'KJV']]);
         expect(verse(0, 19).getAttribute('style')).toBe('');
+        // Nothing on screen is highlighted, so the message says where it is
+        expect(said()).toEqual(['Verse 19 of Matthew 17 in KJV highlighted']);
     });
 });
 

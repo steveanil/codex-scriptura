@@ -226,7 +226,8 @@ callouts and badges it holds; one Tab goes in and one goes out
 - **An action is for the verses selected when it is given.** Their selection
   ends there and then, not when the write is done, so whatever the reader
   selects or opens meanwhile is left alone. A message that comes after the
-  chapter was left names the chapter. A write that fails says so and gives
+  chapter was left names the chapter, and after another translation was
+  chosen, the translation. A write that fails says so and gives
   the selection back. The note editor is the exception: its selection stays
   until the note is written, because the draft goes with it.
 - **Only a verse on screen can be selected.** A range leaves out a number the

@@ -102,11 +102,13 @@
             translation: translationId,
             visible: $state.snapshot(paneAnnotations),
         });
-        const from = { book: bookId, chapter, passage: `${bookName} ${chapter}` };
+        const given = { passage: `${bookName} ${chapter}`, translation: translationId };
         await writeForSelection(async (verses) => {
             for (const r of records) await onSaveAnnotation(r);
-            const moved = pane.book !== from.book || pane.chapter !== from.chapter;
-            announce(selectionMessage(verses, moved ? `of ${from.passage} highlighted` : 'highlighted'));
+            // Where it is, once that is no longer what the pane shows
+            const elsewhere = given.translation !== translationId ? `of ${given.passage} in ${given.translation} `
+                : given.passage !== `${bookName} ${chapter}` ? `of ${given.passage} ` : '';
+            announce(selectionMessage(verses, `${elsewhere}highlighted`));
         }, 'The highlight could not be saved');
     }
 
