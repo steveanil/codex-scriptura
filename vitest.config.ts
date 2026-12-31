@@ -23,6 +23,9 @@ export default defineConfig({
     },
     test: {
         environment: 'node',
+        // Many importer tests write files. A disk held up by other work for a few
+        // seconds is not a fault of theirs, and the default of 5 s made it one.
+        testTimeout: 30_000,
         include: [
             'packages/*/src/**/*.test.ts',
             'src/**/*.test.ts',
