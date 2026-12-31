@@ -10,7 +10,7 @@
  * click here is real mouse input at a point taken from the word's client
  * rects and confirmed with elementFromPoint.
  */
-import { atRest, BASE, ensureServer, launch, makeChecker, openReader, waitForAsync } from './harness.mjs';
+import { atRest, BASE, ensureServer, launch, letTimersRun, makeChecker, openReader, waitForAsync } from './harness.mjs';
 
 const server = await ensureServer();
 const { check, finish } = makeChecker({ plan: 35 });
@@ -108,7 +108,13 @@ async function fresh(chapter) {
 async function settle(expected, root = SOLO) {
     for (const until = Date.now() + 10000; show(await railTabs(root)) !== show(expected) && Date.now() < until;) await page.waitForTimeout(50);
     await atRest(page, `${root} .study-rail, ${root} .reader-content`);
-    await page.waitForTimeout(500);
+    await letTimersRun(page, 500);
+}
+
+/** Click plain verse text and wait for the selection to be `verses`. What it is in the end is for the check. */
+async function clickText(p, verses, root = SOLO) {
+    await page.mouse.click(p.x, p.y);
+    for (const until = Date.now() + 5000; show(await selected(root)) !== show(verses) && Date.now() < until;) await page.waitForTimeout(50);
 }
 
 /** Switch the Entities layer, which is off to begin with. */
@@ -197,11 +203,9 @@ try {
         check('a single click on Noah selects no verse', (await selected()).length === 0, show(await selected()));
 
         p = await wordPoint(SOLO, 3, null);
-        await page.mouse.click(p.x, p.y);
-        await page.waitForTimeout(400);
+        await clickText(p, [3]);
         check(`a later single click on "${p.word}" selects verse 3`, show(await selected()) === show([3]), show(await selected()));
-        await page.mouse.click(p.x, p.y);
-        await page.waitForTimeout(400);
+        await clickText(p, []);
 
         // ── The rail is already open on Lineage, so nothing reflows ──
         p = await wordPoint(SOLO, 1, 'Noah', { lineage: true });
@@ -243,11 +247,9 @@ try {
         await settle(['Lot*']);
         check('entities on: a single click on Lot opens Lot', show(await railTabs()) === show(['Lot*']), show(await railTabs()));
         p = await wordPoint(SOLO, 6, null);
-        await page.mouse.click(p.x, p.y);
-        await page.waitForTimeout(400);
+        await clickText(p, [6]);
         check(`entities on: a later single click on "${p.word}" selects verse 6`, show(await selected()) === show([6]), show(await selected()));
-        await page.mouse.click(p.x, p.y);
-        await page.waitForTimeout(400);
+        await clickText(p, []);
     }
     {
         // With the layer off the name is plain text: the double-click looks the word up, as before
@@ -284,11 +286,9 @@ try {
         check('split: a double-click on Noah in the left pane opens only Lineage there', show(await railTabs(LEFT)) === show(['Lineage*']), show(await railTabs(LEFT)));
 
         p = await wordPoint(RIGHT, 3, null);
-        await page.mouse.click(p.x, p.y);
-        await page.waitForTimeout(400);
+        await clickText(p, [3], RIGHT);
         check(`split: a following click on "${p.word}" in the right pane selects its verse 3`, show(await selected(RIGHT)) === show([3]), show(await selected(RIGHT)));
-        await page.mouse.click(p.x, p.y);
-        await page.waitForTimeout(400);
+        await clickText(p, [], RIGHT);
 
         p = await wordPoint(RIGHT, 3, null);
         await page.mouse.dblclick(p.x, p.y);

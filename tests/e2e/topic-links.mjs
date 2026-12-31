@@ -8,7 +8,7 @@
  * second pane's. A link to a topic opened before the topical index is
  * installed waits for it and then opens the topic.
  */
-import { atRest, BASE, ensureServer, forgetDataset, launch, letTimersRun, makeChecker, openReader, textNow, waitForAsync, wheelOver } from './harness.mjs';
+import { atRest, BASE, ensureServer, forgetDataset, framesRun, launch, letTimersRun, makeChecker, openReader, textNow, waitForAsync, wheelOver } from './harness.mjs';
 
 const server = await ensureServer();
 const { check, finish, abort } = makeChecker({ plan: 14 });
@@ -50,10 +50,10 @@ async function chapterShown(heading) {
     await page.waitForFunction(() => !document.querySelector('.reader-loading'), null, { timeout: 30000 });
 }
 
-/** Two animation frames (the workspace's restore) plus a margin. */
+/** The workspace puts a saved scroll back two frames after it has read the layout. Nothing on the page says so when there is none to put back, so the page's own clock gives it half a second. */
 const afterRestore = async () => {
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    await page.waitForTimeout(500);
+    await letTimersRun(page, 500);
+    await framesRun(page);
 };
 
 /**

@@ -10,7 +10,7 @@
  * behind by a move is seen (issue #530). All input is real: clicks, keys,
  * page.goBack() and page.goForward().
  */
-import { atRest, BASE, ensureServer, launch, makeChecker, openReader, settingsSaved, textNow } from './harness.mjs';
+import { atRest, BASE, ensureServer, launch, letTimersRun, makeChecker, openReader, settingsSaved, textNow } from './harness.mjs';
 
 const server = await ensureServer();
 const { check, finish, abort } = makeChecker({ plan: 71 });
@@ -99,7 +99,7 @@ async function reloadAndCheck(label, heading, ref, address = addressOf(ref)) {
 
 /** Verses flashed since this document loaded, after giving a boot flash time to happen. */
 async function flashedSinceLoad() {
-    await page.waitForTimeout(1500);
+    await letTimersRun(page, 1500);
     return page.evaluate(() => window.__flashed);
 }
 

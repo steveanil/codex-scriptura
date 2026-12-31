@@ -294,6 +294,9 @@ export const textNow = (page, selector) => page.evaluate((s) => document.querySe
  */
 export const letTimersRun = (page, ms) => page.evaluate((ms) => new Promise((r) => setTimeout(r, ms)), ms);
 
+/** Let what the app has put off to its next frame run, and what that puts off to the one after. */
+export const framesRun = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
 /** Wait until a setting changed just now has been saved: the app writes it 500 ms after the last change. */
 export const settingsSaved = (page) => letTimersRun(page, 800);
 

@@ -64,7 +64,7 @@ try {
         await page.waitForSelector('#font-size', { timeout: 30000 });
         await page.focus('#font-size');
         await page.keyboard.press('ArrowRight');
-        await page.waitForTimeout(1500); // the store saves 500 ms after a change
+        for (const until = Date.now() + 10000; (await settingsRecord(page))?.fonts?.size !== 20 && Date.now() < until;) await page.waitForTimeout(50);
         await page.goto(`${BASE}/robots.txt`);
         const rec = await settingsRecord(page);
         const whole = !!rec && rec.activeTranslation === 'KJV' && rec.theme === 'dark' && typeof rec.accentColor === 'string'
