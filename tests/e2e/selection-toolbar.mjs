@@ -11,7 +11,7 @@
  * Every click goes where a person would click, and a hit test at that point
  * comes first: a box's size says nothing about what a click there reaches.
  */
-import { atRest, BASE, ensureServer, launch, makeChecker, openReader, settingsSaved } from './harness.mjs';
+import { atRest, BASE, ensureServer, launch, makeChecker, namesMarked, openReader, settingsSaved } from './harness.mjs';
 
 const server = await ensureServer();
 const { check, finish } = makeChecker({ plan: 91 });
@@ -167,6 +167,7 @@ async function setRailWidth(target) {
 await openReader(page);
 await page.goto(`${BASE}/read?book=Matt&chapter=1`);
 await page.waitForSelector('.verse[data-verse="2"]', { timeout: 60000 });
+await namesMarked(page);
 
 // ── Desktop: the text column, never the rail ──
 for (const railWidth of [360, 520]) {
@@ -303,6 +304,7 @@ for (const [w, h, railWidth] of [[1024, 768, 520], [1440, 900, 520], [1440, 900,
         if (!(await page.url()).includes(`book=${c.book}&chapter=${c.chapter}`)) {
             await page.goto(`${BASE}/read?book=${c.book}&chapter=${c.chapter}`);
             await page.waitForSelector(`.verse[data-verse="${c.to}"]`, { timeout: 60000 });
+            await namesMarked(page);
         }
         // A page load leaves the rail closed
         if (await page.locator('.study-rail').count() === 0) {

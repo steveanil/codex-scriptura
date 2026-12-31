@@ -10,7 +10,7 @@
  * click here is real mouse input at a point taken from the word's client
  * rects and confirmed with elementFromPoint.
  */
-import { atRest, BASE, ensureServer, launch, letTimersRun, makeChecker, openReader, waitForAsync } from './harness.mjs';
+import { atRest, BASE, ensureServer, launch, letTimersRun, makeChecker, namesMarked, openReader, waitForAsync } from './harness.mjs';
 
 const server = await ensureServer();
 const { check, finish } = makeChecker({ plan: 35 });
@@ -86,6 +86,7 @@ async function closeRail(root = SOLO) {
 async function fresh(chapter) {
     await page.goto(`${BASE}/read?book=Gen&chapter=${chapter}`);
     await page.waitForSelector(`${SOLO} .verse[data-verse="1"]`, { timeout: 60000 });
+    await namesMarked(page);
     if (await page.locator('.study-rail').count() === 0) {
         // The rail may be hidden with tabs still resident; show it so they can be closed
         await page.click('.rail-toggle-btn');
@@ -273,6 +274,7 @@ try {
         await page.waitForFunction(() => !document.querySelector('.pane-extra .reader-loading'), null, { timeout: 30000 });
         const LEFT = '.pane-wrapper:not(.pane-extra)';
         const RIGHT = '.pane-extra';
+        await namesMarked(page, RIGHT);
         await closeRail(RIGHT);
         const rightStart = await selected(RIGHT);
         for (const v of rightStart) {

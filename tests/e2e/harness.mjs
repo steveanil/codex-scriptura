@@ -354,6 +354,15 @@ export async function waitForAsync(page, check, { timeout = 10000, interval = 10
     }
 }
 
+/**
+ * Wait until the names in a pane's text are marked. A chapter's people and
+ * places are read after it is on screen, and until they come a name is plain
+ * text to a click and to a suite that looks for it. For a chapter with names.
+ */
+export async function namesMarked(page, root = '.pane-wrapper') {
+    await page.waitForSelector(`${root} .verse mark`, { state: 'attached', timeout: 30000 }).catch(() => { throw new Error(`no name in the text of ${root} was marked within 30 s: the chapter's people and places did not arrive`); });
+}
+
 /** The id of the commentary passage on show, or null (issue #537). */
 export const passageOnShow = (page) => page.evaluate(() => document.querySelector('.commentary-panel .entry')?.dataset.entry ?? null);
 
