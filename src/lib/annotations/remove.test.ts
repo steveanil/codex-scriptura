@@ -25,7 +25,8 @@ describe('deleteWithUndo', () => {
         const known = [ann('a', 'highlight'), ann('b', 'highlight'), ann('c', 'note')];
         await deleteWithUndo(['a', 'b'], known);
         expect(db.deleteAnnotations.mock.calls).toEqual([[['a', 'b']]]);
-        expect(toast.items.map((t) => t.message)).toEqual(['2 highlights deleted']);
+        // An ordinary deletion: its Undo goes by itself
+        expect(toast.items.map((t) => [t.message, t.lasts])).toEqual([['2 highlights deleted', 8000]]);
 
         await toast.act(toast.items[0].id);
         expect(db.restoreAnnotations.mock.calls).toEqual([[[known[0], known[1]]]]);

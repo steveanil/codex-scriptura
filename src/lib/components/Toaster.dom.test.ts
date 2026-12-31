@@ -21,10 +21,13 @@ it('a second toast is an addition of its own, and the region does not have the f
     expect(region.getAttribute('aria-atomic')).toBe('false');
 });
 
-it('a toast stays while the focus or the pointer is on it, and goes some time after both have left', async () => {
+it.each([
+    ['Note saved', undefined, 4000],
+    ['Note deleted', { label: 'Undo', run: () => {} }, 8000],
+])('"%s" stays while the focus or the pointer is on it, and has its time again once both have left', async (message, action, lasts) => {
     vi.useFakeTimers();
     render(Toaster);
-    toast.show('Note saved');
+    toast.show(message, { action });
     await tick();
     const box = document.querySelector<HTMLElement>('.toast')!;
     const later = async (ms: number) => { vi.advanceTimersByTime(ms); await tick(); return !!document.querySelector('.toast'); };
@@ -34,6 +37,6 @@ it('a toast stays while the focus or the pointer is on it, and goes some time af
     await fireEvent.pointerLeave(box);
     expect(await later(60_000)).toBe(true);
     (document.activeElement as HTMLElement).blur();
-    expect(await later(3999)).toBe(true);
+    expect(await later(lasts - 1)).toBe(true);
     expect(await later(1)).toBe(false);
 });

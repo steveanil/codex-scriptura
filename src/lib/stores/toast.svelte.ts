@@ -9,8 +9,9 @@ export type ToastAction = { label: string; run: () => void | Promise<void> };
 export type Toast = { id: number; message: string; action?: ToastAction; lasts?: number };
 
 const DEFAULT_MS = 4000;
+// Undo needs time to be noticed and reached
+const ACTION_MS = 8000;
 const RETRY = 'Try again';
-/** Of those that go by themselves. */
 const MAX_VISIBLE = 3;
 
 export class ToastState {
@@ -20,15 +21,15 @@ export class ToastState {
     #held = new Set<number>();
 
     /**
-     * Show a toast; returns its id. One with an action never goes by itself:
-     * an Undo holds the only copy of what was deleted.
+     * Show a toast; returns its id. It goes by itself, with an action after
+     * twice the time. `stays` is for one whose loss the reader would not get
+     * over: the only copy of a text or of a whole kind of records.
      */
-    show(message: string, { action, duration = action ? undefined : DEFAULT_MS }: { action?: ToastAction; duration?: number } = {}): number {
+    show(message: string, { action, stays = false }: { action?: ToastAction; stays?: boolean } = {}): number {
         const id = this.#nextId++;
-        const passing = this.items.filter((t) => t.lasts !== undefined);
-        const oldest = passing.find((t) => !this.#held.has(t.id));
-        if (duration !== undefined && passing.length >= MAX_VISIBLE && oldest) this.dismiss(oldest.id);
-        this.items = [...this.items, { id, message, action, lasts: duration }];
+        const oldest = this.items.find((t) => t.lasts !== undefined && !this.#held.has(t.id));
+        if (this.items.length >= MAX_VISIBLE && oldest) this.dismiss(oldest.id);
+        this.items = [...this.items, { id, message, action, lasts: stays ? undefined : action ? ACTION_MS : DEFAULT_MS }];
         this.release(id);
         return id;
     }
@@ -53,7 +54,10 @@ export class ToastState {
         if (lasts !== undefined) this.#timers.set(id, setTimeout(() => this.dismiss(id), lasts));
     }
 
-    /** Run the toast's action (Undo) and take the toast down. An action that fails is offered again, as often as it takes. */
+    /**
+     * Run the toast's action (Undo) and take the toast down. An action that
+     * fails is offered again, as often as it takes, and that offer stays.
+     */
     async act(id: number): Promise<void> {
         const t = this.items.find((t) => t.id === id);
         if (!t) return;
@@ -64,7 +68,7 @@ export class ToastState {
             await run();
         } catch (err) {
             console.error(`[toast] ${label} failed (${t.message}):`, err);
-            this.show(label === RETRY ? t.message : `${t.message}, and ${label} failed`, { action: { label: RETRY, run } });
+            this.show(label === RETRY ? t.message : `${t.message}, and ${label} failed`, { action: { label: RETRY, run }, stays: true });
         }
     }
 

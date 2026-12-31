@@ -108,6 +108,8 @@ describe('UserDataClears', () => {
 
         const t = toast.items.find((t) => t.message === `${n(3)} highlights deleted`)!;
         expect(t.action?.label).toBe('Undo');
+        // It holds every highlight there was, so it does not go by itself
+        expect(t.lasts).toBeUndefined();
         await toast.act(t.id);
         expect(await db.annotations.orderBy('id').toArray()).toEqual([...SEED].sort((a, b) => a.id.localeCompare(b.id)));
         expect(onChange).toHaveBeenCalledTimes(2);

@@ -238,10 +238,13 @@ callouts and badges it holds; one Tab goes in and one goes out
   of them, so what is said, copied, highlighted, tagged and noted is the same
   passage. Such a number alone is never selected. The scratch pad quotes
   verse by verse.
-- **A message that holds something stays.** A toast with an action, such as
-  Undo, has the only copy of what was deleted: it stays until it is used or
-  dismissed, and an action that fails is offered again. Any other toast goes
-  after four seconds, but not while the focus or the pointer is on it.
+- **A toast goes by itself**, after four seconds, or eight with an action
+  such as Undo, but not while the focus or the pointer is on it; its time
+  starts again when they leave. Three stay until they are used or dismissed:
+  an action that failed and is offered again, the text of a note that could
+  not be saved and whose editor is gone, and the Undo of Clear annotations in
+  Settings, which has the only copy of everything of a kind. A newer toast
+  never pushes one of these out.
 - **Escape** closes one thing at a time: a menu, dialog or picker, the theme
   field, the row open under the verse, and last the selection.
 

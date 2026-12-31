@@ -495,6 +495,7 @@ describe('a write that the database refuses', () => {
         await leave[what]();
         await letThrough('fail');
         await waitFor(() => expect(toast.items.map((t) => [t.message, t.action?.label])).toEqual([['The note on Matt 17:19 could not be saved', 'Try again']]));
+        expect(toast.items[0].lasts).toBeUndefined();
         expect(await stored()).toEqual([]);
         // The text is in one place, so it cannot be saved twice
         expect(field()?.value ?? '').toBe('');

@@ -591,7 +591,7 @@
             console.error('[annotations] Could not save the note:', err);
             const on = notes.map((n) => formatOsisLabel(n.verseStart) + (n.verseEnd === n.verseStart ? '' : `-${parseOsisId(n.verseEnd)?.verse}`));
             // The toast has the text from here on, not the drawer
-            toast.show(`The note on ${on.join(', ')} could not be saved`, { action: { label: 'Try again', run: write } });
+            toast.show(`The note on ${on.join(', ')} could not be saved`, { action: { label: 'Try again', run: write }, stays: true });
         }
     }
 

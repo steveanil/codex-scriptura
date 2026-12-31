@@ -15,13 +15,24 @@ describe('ToastState', () => {
         expect(t.items).toHaveLength(0);
     });
 
-    it('keeps a toast with an action until it is used or dismissed: an Undo holds the only copy of what was deleted', () => {
+    it('gives a toast with an action twice the time', () => {
         const t = new ToastState();
-        const id = t.show('Note deleted', { action: { label: 'Undo', run: () => {} } });
+        t.show('Note deleted', { action: { label: 'Undo', run: () => {} } });
+        vi.advanceTimersByTime(7999);
+        expect(t.items).toHaveLength(1);
+        vi.advanceTimersByTime(1);
+        expect(t.items).toHaveLength(0);
+    });
+
+    it('one that stays is not taken away by time or by newer ones, only by the reader', () => {
+        const t = new ToastState();
+        const id = t.show('All notes deleted', { action: { label: 'Undo', run: () => {} }, stays: true });
         for (const m of ['1', '2', '3', '4']) t.show(m);
-        expect(t.items.map((x) => x.message)).toEqual(['Note deleted', '2', '3', '4']);
+        expect(t.items.map((x) => x.message)).toEqual(['All notes deleted', '3', '4']);
+        t.hold(id);
+        t.release(id);
         vi.advanceTimersByTime(24 * 3600 * 1000);
-        expect(t.items.map((x) => x.message)).toEqual(['Note deleted']);
+        expect(t.items.map((x) => x.message)).toEqual(['All notes deleted']);
         t.dismiss(id);
         expect(t.items).toEqual([]);
     });
