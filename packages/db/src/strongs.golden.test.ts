@@ -13,7 +13,7 @@ import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { countsOccurrences, strongsIndexDatasetId, type ConcordanceSearchResult, type VerseRecord } from '@codex-scriptura/core';
+import { WORD_PATTERN, countsOccurrences, strongsIndexDatasetId, type ConcordanceSearchResult, type VerseRecord } from '@codex-scriptura/core';
 import { DATASETS } from '../../data-pipeline/src/core/dataset-registry';
 import { db } from './database';
 import { lemmaGroupSearch, strongsSearch } from './strongs';
@@ -217,12 +217,16 @@ describe.each(tagged)("golden Strong's search - $meta.id", ({ meta, file }) => {
             expect(off).toEqual([]);
         });
 
-        if (meta.strongsTagging === 'word-type') it.each(SMALL_WORDS)('$id: $holds', ({ id, marks, share = 1 }) => {
+        if (meta.strongsTagging === 'word-type') it.each(SMALL_WORDS)('$id: $holds', async ({ id, marks, share = 1 }) => {
             const results = found.get(id)!;
             const marked = results.filter((r) => r.matches.length > 0);
             expect(results.length).toBeGreaterThan(50);
-            if (marks === null) expect(marked.map((r) => r.verse.osisId).slice(0, 5)).toEqual([]);
-            else expect(results.filter((r) => r.matches.some((m) => marks.test(m.surface))).length / results.length).toBeGreaterThanOrEqual(share);
+            if (marks === null) {
+                expect(marked.map((r) => r.verse.osisId).slice(0, 5)).toEqual([]);
+                // Nor does a study of the English words credit one of them to it
+                const { groups } = await lemmaGroupSearch(results.map((r) => r.verse.id), WORD_PATTERN, meta.strongsTagging);
+                expect(groups.find((g) => g.strongsId === id)?.surfaces.slice(0, 5) ?? []).toEqual([]);
+            } else expect(results.filter((r) => r.matches.some((m) => marks.test(m.surface))).length / results.length).toBeGreaterThanOrEqual(share);
         });
     });
 });

@@ -90,6 +90,29 @@ describe('compare view and a translation tagged per word type (issue #576)', () 
         expect(lexicon.getLexiconEntry).not.toHaveBeenCalled();
     });
 
+    it('"up" is not shown as the rendering of "into", in the popover or on the map', async () => {
+        // Acts 8:3 as the DBY has it
+        const text = 'and women delivered them up to prison';
+        const acts = verse('DBY', text, '[[0,3,"G2532"],[4,9,"G1135"],[10,19,"G3860"],[20,24,"G3860"],[25,27,"G1519"],[28,30,"G1519"],[31,37,"G5438"]]');
+        const panes = [pane('DBY', acts), pane('KJV', kjv)];
+        const at = (start: number, end: number) => render(DivergencePopover, {
+            props: { target: { osisId: 'Gen.1.1', verse: 1, start, end, translation: 'DBY', x: 10, y: 10 }, panes, translations: available, divergence, onClose: () => {} },
+        });
+        at(25, 27);
+        await new Promise((r) => setTimeout(r, 20));
+        expect(lex()?.textContent ?? null).toBeNull();
+        cleanup();
+        const map = render(DivergenceMap, { props: { panes, translations: available, divergence: new Map([['Gen.1.1', { verseId: 'Gen.1.1', severity: 'high', spans: { DBY: [[25, 27]] } }]]) as Map<string, Divergence>, onJump: () => {} } });
+        await new Promise((r) => setTimeout(r, 20));
+        expect(map.container.querySelector('.dv-card')).not.toBeNull();
+        expect(map.container.querySelector('.dv-lex-strongs')).toBeNull();
+        expect(lexicon.getLexiconEntry).not.toHaveBeenCalled();
+        cleanup();
+        // The phrase is still credited to its main word
+        at(20, 37);
+        await waitFor(() => expect(lex()?.textContent).toContain('lemma-G5438'));
+    });
+
     it('the map passes over a small word to the main word beside it, and stays silent without one', async () => {
         const map = (span: [number, number]) => render(DivergenceMap, { props: { panes: [pane('DBY', dby), pane('KJV', kjv)], translations: available, divergence: new Map([['Gen.1.1', { verseId: 'Gen.1.1', severity: 'high', spans: { DBY: [span], KJV: [[29, 39]] } }]]) as Map<string, Divergence>, onJump: () => {} } });
         const credited = map([41, 54]);

@@ -75,10 +75,10 @@ export const FUNCTION_WORD_RENDERINGS: ReadonlyMap<string, ReadonlySet<string>> 
 
 /**
  * Numbers that are function words themselves ("there" H8033, "to be" G1510, "to have" G2192, the article G3588), for
- * which a `word-type` tagging marks nothing. Their own English is on the list above, and of what else carries them (words
- * of a neighbour) under two thirds is right: 14 of 43 for G2192, and for G1519 "into" 94 of 197 are the "up" of "deliver
- * up to". Closed, measured on the DBY on 2026-12-23 and 2026-12-31 over every such number in 20 or more verses; the ones
- * left out keep sound marks ("also" G2532, "because" G3754, "came to pass" H1961).
+ * which a `word-type` tagging marks and credits nothing, in any view. Their own English is on the list above, and of
+ * what else carries them (words of a neighbour) under two thirds is right: 14 of 43 for G2192, and for G1519 "into" 94
+ * of 197 are the "up" of "deliver up to". Closed, measured on the DBY on 2026-12-23 and 2026-12-31 over every such
+ * number in 20 or more verses; the ones left out keep sound marks ("also" G2532, "because" G3754, "came to pass" H1961).
  */
 export const UNMARKED_NUMBERS: ReadonlySet<string> = new Set([
     'H116', 'H853', 'H859', 'H4480', 'H8033',
@@ -94,7 +94,8 @@ export function onlyFunctionWords(text: string): boolean {
     return words !== null && words.every((w) => FUNCTION_WORDS.has(w));
 }
 
-/** Whether the word a `word-type` tagging put these numbers on can be shown as their rendering. */
-export function rendersNumber(surface: string, strongs: readonly string[]): boolean {
-    return !onlyFunctionWords(surface) || strongs.some((id) => FUNCTION_WORD_RENDERINGS.get(id)?.has(surface.toLowerCase()));
+/** Whether a word can be shown as the rendering of this number, which a `word-type` tagging put on it, alone or beside others. */
+export function rendersNumber(surface: string, id: string): boolean {
+    if (UNMARKED_NUMBERS.has(id)) return false;
+    return !onlyFunctionWords(surface) || !!FUNCTION_WORD_RENDERINGS.get(id)?.has(surface.toLowerCase());
 }

@@ -13,11 +13,18 @@ describe("what a Strong's tagging supports (issue #576)", () => {
 
     it('judges a small word together with its number', () => {
         // "thy will be done", against "I will go"
-        expect([rendersNumber('will', ['G2307']), rendersNumber('Will', ['G2307']), rendersNumber('will', ['H3068'])]).toEqual([true, true, false]);
-        expect([rendersNumber('his own', ['G2398']), rendersNumber('own', ['G2398']), rendersNumber('the', ['G2307'])]).toEqual([false, true, false]);
-        expect([rendersNumber('God', ['H430']), rendersNumber('the earth', ['H853', 'H776'])]).toEqual([true, true]);
+        expect([rendersNumber('will', 'G2307'), rendersNumber('Will', 'G2307'), rendersNumber('will', 'H3068')]).toEqual([true, true, false]);
+        expect([rendersNumber('his own', 'G2398'), rendersNumber('own', 'G2398'), rendersNumber('the', 'G2307')]).toEqual([false, true, false]);
+        expect(rendersNumber('God', 'H430')).toBe(true);
         // "I have overcome": the auxiliary carries the number of a real "have" beside it, too often to be shown for it
-        expect(rendersNumber('have', ['G2192'])).toBe(false);
+        expect(rendersNumber('have', 'G2192')).toBe(false);
+    });
+
+    it('no word renders a number that is a small word itself, a main word included', () => {
+        // "delivered them up to prison": "up" carries the number of "into"
+        expect([rendersNumber('up', 'G1519'), rendersNumber('good', 'G1510'), rendersNumber('left', 'H8033')]).toEqual([false, false, false]);
+        // Judged number by number: "the earth" is not the object marker beside it, and stays the earth
+        expect([rendersNumber('the earth', 'H853'), rendersNumber('the earth', 'H776')]).toEqual([false, true]);
     });
 
     it('has a number either with its small words or unmarked, and lists only small words', () => {
