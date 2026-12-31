@@ -14,7 +14,7 @@
 import { atRest, BASE, ensureServer, launch, makeChecker, openReader, settingsSaved } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish } = makeChecker({ plan: 88 });
+const { check, finish } = makeChecker({ plan: 91 });
 
 const ctx = await launch();
 const page = await ctx.newPage();
@@ -34,8 +34,11 @@ const fmt = (r) => `${Math.round(r.left)}..${Math.round(r.right)} x ${Math.round
 const inside = (a, b, slack = 0.5) => a.left >= b.left - slack && a.right <= b.right + slack && a.top >= b.top - slack && a.bottom <= b.bottom + slack;
 /** Wait until everything measured here has stopped moving. */
 const settle = () => atRest(page, '.sidebar, .panes-row, .pane-wrapper, .reader-content, .study-rail, .selection-toolbar, .theme-popover, .annotation-sidebar, .scratch-pad');
-/** Wait for verse n to be tinted, or to lose its tint, as the saved highlight comes back from the database. Which it is in the end is for the check. */
-const tint = (scope, n, on) => page.waitForFunction(([scope, n, on]) => !!document.querySelector(`${scope} .verse[data-verse="${n}"]`)?.style.backgroundColor === on, [scope, n, on], { timeout: 5000 }).catch(() => {});
+/** Wait for a highlight or an erase in the first pane that matches to be over: the selection empties once it is saved, and verse n is tinted, or not, as it comes back from the database. Which it is in the end is for the check. */
+const tint = (scope, n, on) => page.waitForFunction(([scope, n, on]) => {
+    const pane = document.querySelector(scope);
+    return !pane.querySelector('.verse.selected') && !!pane.querySelector(`.verse[data-verse="${n}"]`)?.style.backgroundColor === on;
+}, [scope, n, on], { timeout: 5000 }).catch(() => {});
 
 // What a click at the centre of an element would reach. A multi-line verse's box covers other verses, so
 // verses go through versePoint instead.
@@ -466,8 +469,10 @@ async function highlightThenErase(where, tb) {
     await tint('.pane-wrapper', 2, true);
     check(`${where}: a click on Yellow highlights and clears the selection`, h.ok && await pane0().locator('.verse.selected').count() === 0 && await pane0().locator('.verse[data-verse="2"]').evaluate((el) => !!el.style.backgroundColor), h.ok ? '' : `click reached ${h.got}`);
     await ensureSelected(pane0(), 2);
-    await pane0().locator('.selection-toolbar').getByRole('button', { name: 'Remove highlight', exact: true }).click();
+    const e = await realClick(pane0().locator('.selection-toolbar').getByRole('button', { name: 'Remove highlight', exact: true }));
     await tint('.pane-wrapper', 2, false);
+    const left = await pane0().locator('.verse[data-verse="2"]').evaluate((el) => el.style.backgroundColor);
+    check(`${where}: a click on the eraser takes the highlight off`, e.ok && !left, e.ok ? left || 'clear' : `click reached ${e.got}`);
 }
 
 // ── The narrowest column a real layout gives: three panes, which keep 280px each however narrow the window ──
