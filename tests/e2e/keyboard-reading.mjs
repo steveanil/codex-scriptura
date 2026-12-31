@@ -580,6 +580,8 @@ await listen();
     await page.waitForFunction(() => document.activeElement?.closest('.palette'), null, { timeout: 5000 });
     await page.keyboard.type('open commentary');
     await page.waitForFunction(() => /Open commentary/.test(document.querySelector('.palette')?.textContent ?? ''), null, { timeout: 5000 });
+    // Opened for the first time the palette makes the search index, and the page does nothing else meanwhile (issue #77)
+    await page.waitForFunction(() => !/building index/.test(document.querySelector('.palette')?.textContent ?? ''), null, { timeout: 120000 });
     await press('Escape');
     check('Escape in the palette closes the palette only', await page.locator('.palette').count() === 0 && (await selected()).join() === '5');
     await press('Control+k');
