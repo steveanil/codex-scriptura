@@ -256,6 +256,7 @@
                     if (p.entity.type !== 'person') continue;
                     const id = t.id;
                     getRelationshipsForPerson(p.entity.data.id).then((links) => {
+                        if (datasetStatus.copyOf('genealogy') !== installed) return;
                         const tab = rail.tabs.find((x) => x.id === id);
                         if (tab) rail.update<EntityPayload>(id, { payload: { ...(tab.payload as EntityPayload), hasFamily: links.length > 0 } });
                     });
@@ -508,9 +509,11 @@
             if (t) rail.update<EntityPayload>(id, { payload: { ...(t.payload as EntityPayload), ...part } });
         };
         // Only offer the Family tree button when the person is actually in
-        // the genealogy graph (God and many minor figures are not)
+        // the genealogy graph (God and many minor figures are not). An answer
+        // from a copy replaced meanwhile is dropped: the update asks again
         if (type === 'person') {
-            getRelationshipsForPerson(data.id).then((links) => patch({ hasFamily: links.length > 0 }));
+            const copy = datasetStatus.copyOf('genealogy');
+            getRelationshipsForPerson(data.id).then((links) => { if (datasetStatus.copyOf('genealogy') === copy) patch({ hasFamily: links.length > 0 }); });
         }
         if (!data.description) {
             const entry = await lookupDictionary(data.name);
