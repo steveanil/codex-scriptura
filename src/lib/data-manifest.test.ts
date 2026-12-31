@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import type { DatasetManifest, ResourceDescriptor } from '@codex-scriptura/core';
 import {
     findDataset,
@@ -6,9 +6,13 @@ import {
     isDatasetManifest,
     isDatasetManifestEntry,
     isResourceDescriptor,
+    refreshDataManifest,
     resetDataManifest,
     translationCatalog,
     commentaryCatalog,
+    fetchJsonAsset,
+    SilentDownloadError,
+    SILENCE_LIMIT_MS,
 } from './data-manifest';
 
 const resource = (id: string, type: ResourceDescriptor['type'], title: string): ResourceDescriptor => ({
@@ -59,7 +63,148 @@ beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
+/** A response whose body arrives in pieces, each after `gap` ms; without a last piece it never ends. */
+function pieces(value: unknown, count: number, gap: number, ends = true): Response {
+    const bytes = new TextEncoder().encode(JSON.stringify(value));
+    const size = Math.ceil(bytes.length / count);
+    let i = 0;
+    return new Response(new ReadableStream({
+        async pull(controller) {
+            await new Promise((r) => setTimeout(r, gap));
+            if (i < (ends ? count : count - 1)) controller.enqueue(bytes.subarray(i * size, ++i * size));
+            else if (ends) controller.close();
+            else await new Promise(() => {});
+        },
+    }));
+}
+
+describe('a download (issue #596)', () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+    const records = Array.from({ length: 200 }, (_, id) => ({ id, name: 'Beth-lehem Ἰησοῦς' }));
+
+    it('may take as long as it likes while something keeps arriving', async () => {
+        const answer = fetchJsonAsset('places.json', async () => pieces(records, 60, SILENCE_LIMIT_MS - 1000));
+        await vi.advanceTimersByTimeAsync(61 * SILENCE_LIMIT_MS);
+        expect(await answer).toEqual(records);
+    });
+
+    it.each<[string, () => Promise<Response>]>([
+        ['never answers', () => new Promise<Response>(() => {})],
+        ['sends headers and no body', async () => pieces(records, 1, 0, false)],
+        ['stops half way', async () => pieces(records, 2, 1000, false)],
+    ])('is given up when it %s, and the request is dropped', async (_what, respond) => {
+        let signal: AbortSignal | null | undefined;
+        const outcome = fetchJsonAsset('places.json', (_url, init) => { signal = init?.signal; return respond(); }).catch((err) => err);
+        await vi.advanceTimersByTimeAsync(SILENCE_LIMIT_MS - 1);
+        expect(signal?.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1002);
+        expect(signal?.aborted).toBe(true);
+        expect(await outcome).toBeInstanceOf(SilentDownloadError);
+    });
+});
+
+describe('a page that was asleep or held up for longer than the silence limit', () => {
+    afterEach(() => { vi.unstubAllGlobals(); });
+
+    it('reads what arrived meanwhile before it judges the download', async () => {
+        // The timers that are due run first when the page wakes, and only then the bytes that were waiting
+        const due: (() => void)[] = [];
+        vi.stubGlobal('setTimeout', (fn: () => void) => due.push(fn));
+        vi.stubGlobal('clearTimeout', (n: number | undefined) => { if (n) due[n - 1] = () => {}; });
+        let body!: ReadableStreamDefaultController<Uint8Array>;
+        const answer = fetchJsonAsset('places.json', async () => new Response(new ReadableStream({ start(c) { body = c; } })));
+        await new Promise((r) => setImmediate(r));
+        for (const fn of [...due]) fn();
+        body.enqueue(new TextEncoder().encode('[1, 2]'));
+        body.close();
+        expect(await answer).toEqual([1, 2]);
+    });
+
+    describe('(the clock goes on, the timers do not)', () => {
+        beforeEach(() => { vi.useFakeTimers(); });
+        afterEach(() => { vi.useRealTimers(); });
+        /** A download that has the headers and has waited `silent` ms for the first bytes when the lid is closed for `away` ms. */
+        async function asleep(silent: number, away: number) {
+            let signal: AbortSignal | null | undefined;
+            let body!: ReadableStreamDefaultController<Uint8Array>;
+            const outcome = fetchJsonAsset('places.json', async (_url, init) => { signal = init?.signal; return new Response(new ReadableStream({ start(c) { body = c; } })); }).catch((err) => err);
+            await vi.advanceTimersByTimeAsync(silent);
+            vi.setSystemTime(Date.now() + away);
+            return { outcome, dropped: () => signal?.aborted, arrive: () => { body.enqueue(new TextEncoder().encode('[1, 2]')); body.close(); } };
+        }
+
+        it.each([[2000], [SILENCE_LIMIT_MS - 2000], [SILENCE_LIMIT_MS - 500]])('gives the connection the full limit again on waking, %i ms into the silence', async (silent) => {
+            const { outcome, dropped, arrive } = await asleep(silent, 3_600_000);
+            await vi.advanceTimersByTimeAsync(SILENCE_LIMIT_MS - 1);
+            expect(dropped()).toBe(false);
+            arrive();
+            expect(await outcome).toEqual([1, 2]);
+        });
+
+        it('gives the download up all the same when nothing comes after that', async () => {
+            const { outcome, dropped } = await asleep(SILENCE_LIMIT_MS / 2, 3_600_000);
+            await vi.advanceTimersByTimeAsync(2 * SILENCE_LIMIT_MS);
+            expect(dropped()).toBe(true);
+            expect(await outcome).toBeInstanceOf(SilentDownloadError);
+        });
+    });
+
+    it('is not what a hidden tab is, whose timers run up to a second late', async () => {
+        vi.useFakeTimers();
+        const outcome = fetchJsonAsset('places.json', () => new Promise<Response>(() => {})).catch((err) => err);
+        await vi.advanceTimersByTimeAsync(1000);
+        vi.setSystemTime(Date.now() + 1000);
+        await vi.advanceTimersByTimeAsync(SILENCE_LIMIT_MS - 1000);
+        vi.useRealTimers();
+        expect(await Promise.race([outcome, new Promise((r) => setTimeout(r, 50, 'still waiting'))])).toBeInstanceOf(SilentDownloadError);
+    });
+});
+
+describe('refreshDataManifest', () => {
+    const later: DatasetManifest = { ...manifest, datasets: [manifest.datasets[0]] };
+    const answering = (...answers: unknown[]) => vi.fn(async () => {
+        const next = answers.shift();
+        if (next === undefined) throw new TypeError('Failed to fetch');
+        return new Response(JSON.stringify(next));
+    }) as unknown as typeof fetch;
+
+    it('asks again although one is at hand, and what comes is the one everybody gets from then on', async () => {
+        const f = answering(manifest, later);
+        expect(await getDataManifest(f)).toEqual(manifest);
+        expect(await refreshDataManifest(f)).toEqual(later);
+        expect(await getDataManifest(f)).toEqual(later);
+        expect(f).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the one at hand when no new one can be had', async () => {
+        const f = answering(manifest);
+        await getDataManifest(f);
+        expect(await refreshDataManifest(f)).toEqual(manifest);
+        expect(await getDataManifest(f)).toEqual(manifest);
+        expect(f).toHaveBeenCalledTimes(2);
+    });
+
+    it('is one request for all who ask while it is out, whichever way they ask', async () => {
+        const f = answering(manifest, later);
+        await getDataManifest(f);
+        expect(await Promise.all([refreshDataManifest(f), getDataManifest(f), refreshDataManifest(f)])).toEqual([later, later, later]);
+        expect(f).toHaveBeenCalledTimes(2);
+    });
+});
+
 describe('getDataManifest', () => {
+    it('does not keep a failure: the next to ask tries again, and those who ask together share one request', async () => {
+        const answers = [() => Promise.reject(new TypeError('Failed to fetch')), async () => new Response('<h1>Accept the terms</h1>'), async () => new Response(JSON.stringify(manifest))];
+        const f = vi.fn(() => answers.shift()!()) as unknown as typeof fetch;
+        expect(await Promise.all([getDataManifest(f), getDataManifest(f)])).toEqual([null, null]);
+        expect(f).toHaveBeenCalledTimes(1);
+        expect(await getDataManifest(f)).toBeNull();
+        expect(await getDataManifest(f)).toEqual(manifest);
+        expect(await getDataManifest(f)).toEqual(manifest);
+        expect(f).toHaveBeenCalledTimes(3);
+    });
+
     it('fetches once and caches', async () => {
         const f = fakeFetch({ 'manifest.json': manifest });
         expect(await getDataManifest(f)).toEqual(manifest);

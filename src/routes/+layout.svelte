@@ -1,12 +1,13 @@
 <script lang="ts">
     import { onMount, tick } from 'svelte';
     import { page } from '$app/state';
-    import { seedCritical, seedEnhancements, CriticalSeedError } from '$lib/seed';
+    import { seedCritical, seedEnhancements, resumeEnhancements, CriticalSeedError } from '$lib/seed';
     import { db, deleteKv, getKv, setKv } from '@codex-scriptura/db';
     import { readerOpened } from '$lib/reader/opening';
     import { preferences } from '$lib/stores/preferences.svelte';
     import { seedStatus } from '$lib/stores/seedStatus.svelte';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
+    import { translationLibrary } from '$lib/stores/translationLibrary.svelte';
     import { formatBytes } from '$lib/utils/format';
     import { ui } from '$lib/stores/ui.svelte';
     import { darken, lighten, readableOn, withAlpha } from '$lib/utils/color';
@@ -27,6 +28,7 @@
     // Catastrophic boot failure (DB won't open, upgrade error) - shown in
     // place of the eternal spinner (known-issues #16).
     let bootError = $state<string | null>(null);
+    let retry = $state(() => location.reload());
     // Another tab holds an older DB connection and blocks our upgrade.
     let upgradeBlocked = $state(false);
 
@@ -46,6 +48,24 @@
             upgradeBlocked = true;
         });
 
+        await boot();
+
+        // Clear nav history on tab close (session-only data)
+        window.addEventListener('beforeunload', () => {
+            deleteKv('navHistory').catch(() => {});
+        });
+
+        // What a start without a connection left undone. Only in the tab in use: every open one hears this,
+        // and a hidden one sees to it when it is shown
+        const resume = () => { if (ready) installRest(resumeEnhancements); };
+        window.addEventListener('online', () => {
+            if (document.visibilityState === 'visible') resume();
+            else document.addEventListener('visibilitychange', resume, { once: true });
+        });
+    });
+
+    async function boot() {
+        bootError = null;
         try {
             // Preferences first: the active translation decides what is
             // boot-critical. Then only the reader's own data blocks boot
@@ -67,23 +87,27 @@
 
             ready = true;
             // The tick mounts the page. A reader on it gets its first chapter before the installs start writing
-            tick().then(readerOpened).then(seedEnhancements).catch((err) => {
-                console.error('[seed] Enhancement seeding failed:', err);
-                seedStatus.fail('Library', err);
-            });
+            tick().then(readerOpened).then(() => installRest(seedEnhancements));
         } catch (err) {
             // The app cannot function (DB won't open, preferences unreadable) -
             // show the error instead of spinning forever.
             console.error('[boot] Fatal boot error:', err);
             // A CriticalSeedError already reads as a sentence; anything else is a raw failure worth its name
             bootError = err instanceof CriticalSeedError ? err.message : err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+            // A failed download starts over in place: a reload would ask that same connection for the page
+            retry = err instanceof CriticalSeedError ? boot : () => location.reload();
         }
+    }
 
-        // Clear nav history on tab close (session-only data)
-        window.addEventListener('beforeunload', () => {
-            deleteKv('navHistory').catch(() => {});
-        });
-    });
+    async function installRest(install: typeof seedEnhancements) {
+        try {
+            // An open Library lists what the manifest that has just arrived says there is
+            await install(async () => { if (translationLibrary.loaded) await translationLibrary.refresh(); });
+        } catch (err) {
+            console.error('[seed] Enhancement seeding failed:', err);
+            seedStatus.fail('Library', err);
+        }
+    }
 
     // Sync preferences to CSS custom properties whenever they change
     $effect(() => {
@@ -201,7 +225,7 @@
                 </svg>
                 <p class="boot-error-title">Something went wrong while starting up</p>
                 <p class="boot-error-detail">{bootError}</p>
-                <button class="boot-error-retry" onclick={() => location.reload()}>Try again</button>
+                <button class="boot-error-retry" onclick={() => retry()}>Try again</button>
             </div>
         {:else}
             <div class="loading-spinner"></div>

@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { DatasetManifest, DatasetManifestEntry, ResourceDescriptor } from '@codex-scriptura/core';
 import { db, getInstalledResourceIds, getResource, getResources, syncResourceCatalog } from './index.js';
 
@@ -50,6 +50,18 @@ describe('syncResourceCatalog (issue #51)', () => {
         await syncResourceCatalog(manifest([resource('kjv', 'r1')], [entry('translation:kjv', 'kjv')]));
         await syncResourceCatalog(manifest([resource('kjv', 'r2')], [entry('translation:kjv', 'kjv')]));
         expect((await getResource('kjv'))?.version).toBe('r2');
+    });
+
+    it('says whether a descriptor came, changed or went, and writes none that did not', async () => {
+        const kjv = (version: string) => manifest([resource('kjv', version)], [entry('translation:kjv', 'kjv')]);
+        expect(await syncResourceCatalog(kjv('r1'))).toBe(true);
+        const put = vi.spyOn(db.resources, 'bulkPut');
+        expect(await syncResourceCatalog(kjv('r1'))).toBe(false);
+        expect(put).not.toHaveBeenCalled();
+        expect(await syncResourceCatalog(kjv('r2'))).toBe(true);
+        expect(await syncResourceCatalog(manifest([resource('web')], [entry('translation:web', 'web')]))).toBe(true);
+        expect(put.mock.calls.map(([rows]) => rows.map((r) => r.id))).toEqual([['kjv'], ['web']]);
+        put.mockRestore();
     });
 
     it('drops a descriptor the deploy no longer ships, unless its content is still installed', async () => {

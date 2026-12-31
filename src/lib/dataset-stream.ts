@@ -24,6 +24,8 @@ export type SourceOptions = {
     fetchFn?: typeof fetch;
     /** Keys every record must carry; the first record of each part is checked (a malformed deploy must not seed durable garbage). */
     shape?: readonly string[];
+    /** Aborting it drops the downloads and ends the stream with its reason. */
+    cancel?: AbortSignal;
 };
 
 /** A record shape is plausible when it is an object carrying every required key. */
@@ -40,11 +42,16 @@ export function hasShape(record: unknown, shape: readonly string[]): boolean {
  * was, any other dataset reads as missing and is reinstalled next boot.
  */
 export async function* manifestSource<T>(entry: DatasetManifestEntry, opts: SourceOptions = {}): AsyncGenerator<DatasetPart<T>> {
-    const { fetchFn = fetch, shape } = opts;
+    const { fetchFn = fetch, shape, cancel } = opts;
     const count = entry.files.length;
+    // Whatever ends the stream early also ends the download that runs ahead of it
+    const requests = new AbortController();
+    const onCancel = () => requests.abort(cancel?.reason);
+    cancel?.throwIfAborted();
+    cancel?.addEventListener('abort', onCancel);
     const load = async (i: number): Promise<T[]> => {
         const file = entry.files[i];
-        const records = await fetchJsonAsset<unknown>(file, fetchFn);
+        const records = await fetchJsonAsset<unknown>(file, fetchFn, requests.signal);
         if (!records) throw new DatasetPartError(entry.id, file, `is missing or not JSON (${i + 1} of ${count})`);
         if (!Array.isArray(records)) throw new DatasetPartError(entry.id, file, 'is not a record array');
         if (shape && records.length > 0 && !hasShape(records[0], shape)) {
@@ -60,14 +67,19 @@ export async function* manifestSource<T>(entry: DatasetManifestEntry, opts: Sour
         p.catch(() => {});
         return p;
     };
-    let next: Promise<T[]> | null = count > 0 ? prefetch(0) : null;
     let total = 0;
-    for (let i = 0; i < count; i++) {
-        const records = await next!;
-        // Start the next download before handing this part to the inserter
-        next = i + 1 < count ? prefetch(i + 1) : null;
-        total += records.length;
-        yield { records, index: i, count };
+    try {
+        let next: Promise<T[]> | null = count > 0 ? prefetch(0) : null;
+        for (let i = 0; i < count; i++) {
+            const records = await next!;
+            // Start the next download before handing this part to the inserter
+            next = i + 1 < count ? prefetch(i + 1) : null;
+            total += records.length;
+            yield { records, index: i, count };
+        }
+    } finally {
+        cancel?.removeEventListener('abort', onCancel);
+        requests.abort();
     }
     if (total !== entry.recordCount) {
         console.warn(`[seed] ${entry.id}: streamed ${total} records, manifest says ${entry.recordCount}`);

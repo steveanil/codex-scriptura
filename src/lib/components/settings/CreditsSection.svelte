@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount } from 'svelte';
-    import { getResources, getInstalledResourceIds } from '@codex-scriptura/db';
+    import { observeResources } from '@codex-scriptura/db';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import SettingsCard from './SettingsCard.svelte';
     import { creditGroups, sourceIdentity, type CreditGroup } from '$lib/credits';
@@ -8,14 +8,16 @@
     let groups = $state<CreditGroup[] | null>(null);
     let error = $state<string | null>(null);
 
-    onMount(async () => {
-        try {
-            const [resources, installed] = await Promise.all([getResources(), getInstalledResourceIds()]);
-            groups = creditGroups(resources, installed);
-        } catch (err) {
-            console.error('[credits] Could not read the resource catalog:', err);
-            error = err instanceof Error ? err.message : String(err);
-        }
+    // Followed, not read once: on a start they are brought in line, or arrive for the first time, behind the open page
+    onMount(() => {
+        const following = observeResources().subscribe({
+            next: ({ resources, installed }) => { groups = creditGroups(resources, installed); },
+            error: (err) => {
+                console.error('[credits] Could not read the resource catalog:', err);
+                error = err instanceof Error ? err.message : String(err);
+            },
+        });
+        return () => following.unsubscribe();
     });
 </script>
 

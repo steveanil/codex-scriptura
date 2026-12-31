@@ -328,13 +328,14 @@ describe('boot phases (issues #168, #244)', () => {
 
     it('with the manifest unreachable, a profile holding a complete translation opens on it without a banner', async () => {
         await withFiles((f) => { delete f['manifest.json']; }, async () => {
-            await seedCritical();
             requested.length = 0;
+            await seedCritical();
+            expect(requested).toEqual([]);
             await seedEnhancements();
         });
         expect(datasetStatus.phase).toBe('done');
         expect(seedStatus.failures).toEqual([]);
-        expect(requested).toEqual([]);
+        expect(requested).toEqual(['manifest.json']);
     });
 
     it('installTranslation on demand streams the translation and adds it to the wanted set', async () => {
@@ -349,7 +350,7 @@ describe('boot phases (issues #168, #244)', () => {
         expect((await db.kv.get('wantedTranslations'))?.value).toEqual(['KJV', 'WEB']);
     });
 
-    it('a removal that arrives while the same translation is installing waits for it and wins', async () => {
+    it('a removal that arrives while the same translation is downloading cuts that short and wins', async () => {
         const bump = (d: DatasetManifestEntry, seed: string) => ({ ...d, version: seed.padEnd(12, '0'), contentHash: hash(seed) });
         let release!: () => void;
         gates['web-verses.json'] = new Promise<void>((r) => { release = r; });
@@ -359,15 +360,14 @@ describe('boot phases (issues #168, #244)', () => {
             }, async () => {
                 const order: string[] = [];
                 requested.length = 0;
-                const install = installTranslation('WEB').then(() => order.push('install'));
+                const install = installTranslation('WEB').then(() => order.push('installed'), () => order.push('cut short'));
                 // Let the install reach its (gated) part download, then ask for removal
                 await vi.waitFor(() => expect(requested).toContain('web-verses.json'));
-                const remove = removeTranslation('WEB').then(() => order.push('remove'));
-                await new Promise((r) => setTimeout(r, 20));
-                expect(order).toEqual([]);
-                release();
+                const remove = removeTranslation('WEB').then(() => order.push('removed'));
+                // The download is still held: nothing waits for it (issue #596)
                 await Promise.all([install, remove]);
-                expect(order).toEqual(['install', 'remove']);
+                expect(order).toEqual(['cut short', 'removed']);
+                release();
             });
         } finally {
             delete gates['web-verses.json'];
@@ -399,12 +399,12 @@ describe('boot phases (issues #168, #244)', () => {
                 };
             }, async () => {
                 await seedCritical();
-                expect(datasetStatus.queue.map((q) => q.id).slice(0, 3)).toEqual(['translation:kjv', 'translation:asv', 'translation:web']);
 
                 requested.length = 0;
                 const enhancing = seedEnhancements();
                 // The loop is stuck on ASV, so it cannot have reached WEB yet
                 await vi.waitFor(() => expect(requested).toContain('asv-verses.json'));
+                expect(datasetStatus.queue.map((q) => q.id).slice(0, 3)).toEqual(['translation:kjv', 'translation:asv', 'translation:web']);
                 expect(requested).not.toContain('web-verses.json');
 
                 // WEB's lock is free: the removal runs to completion now
