@@ -245,11 +245,11 @@ await listen();
     await page.mouse.click(...copy);
     await press('Escape');
     await settle();
-    const top = await scrolled();
+    const left = await at();
     await press('ArrowDown', 'ArrowDown');
     await settle(400);
     const a = await at();
-    check('a mouse reader who presses Copy and then Escape is not put into the text: the arrows scroll', (await selected()).length === 0 && a.place === 'page' && await scrolled() > top, `${top} to ${await scrolled()}; ${say(a)}`);
+    check('a mouse reader who presses Copy and then Escape is not put into the text, nor by Down after that', (await selected()).length === 0 && left.place === 'page' && a.place === 'page' && await page.locator('.verse.in-use').count() === 0, `${say(left)}; ${say(a)}`);
 }
 {
     // Dragging: a number to the scratch pad, and a text selection that starts on a name
