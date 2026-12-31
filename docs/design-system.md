@@ -198,7 +198,8 @@ callouts and badges it holds; one Tab goes in and one goes out
 (`reader/textKeys.ts`, issue #515).
 
 - **A verse is reached through its number**, which is a toggle button
-  ("Verse 3", pressed when selected). The words themselves get no role: it
+  ("Verse 3", pressed when selected; "Verse 3, highlighted, has a note" when
+  it carries those). The words themselves get no role: it
   would hide them from a screen reader, or nest the controls among them.
   With verse numbers hidden the button is hidden from sight only.
 - **Up, Down, Home, End** move by verse; **Left, Right** move between the
@@ -210,10 +211,18 @@ callouts and badges it holds; one Tab goes in and one goes out
   3px accent outline. It is an outline, not the shared `--focus-ring`
   shadow, because it has to follow a verse over its lines and to show in
   forced colours. Any other control in the verse has the shared ring.
-- **Focus never drops to the page.** When what had it goes away (the toolbar
-  after an action, the rail, the notes drawer, a verse drawn again, a
-  chapter left through a link in the text) it returns to the verse. A
-  pointer never puts it in the text, and then the arrows scroll as always.
+- **What takes the focus away gives it back.** When what had it goes (the
+  toolbar after an action, the rail, the notes drawer, a verse drawn again, a
+  split pane) it returns to the verse; a menu or the palette, closed without
+  going anywhere, returns it to what opened it. Back and the trail return to
+  the verse a keyboard reader left, and to the scroll place for everyone else.
+- **A pointer never puts the focus in the text**, and then the arrows scroll
+  as always. A number and a name are not focusable while the mouse button
+  goes down on them. They must not be blurred afterwards instead: that ends
+  the drag or the text selection that starts there.
+- **One action, one message.** A change of the selection is said once it has
+  settled. An action that ends the selection says what it did ("Verses 3 to 5
+  highlighted", or its toast) in place of "Selection cleared".
 - **Escape** closes one thing at a time: a menu, dialog or picker, the theme
   field, the row open under the verse, and last the selection.
 
