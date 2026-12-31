@@ -85,6 +85,36 @@ describe('CommandPalette index ownership (issue #164)', () => {
     });
 });
 
+describe('CommandPalette verse search after a change of translation', () => {
+    const indexOf = (id: string) => ({ search: () => [{ id }] });
+    const found = () => [...document.querySelectorAll('.verse-icon')].map((i) => i.closest('.result-item')!.querySelector('.result-sublabel')!.textContent);
+
+    it('answers from the new translation, though the index of the one before is still being built', async () => {
+        let built!: () => void;
+        const [kjv, web] = [indexOf('John.3.16.KJV'), indexOf('John.3.16.WEB')];
+        (manager.getOrBuildIndex as ReturnType<typeof vi.fn>).mockImplementation((id: string) => (id === 'KJV' ? new Promise((r) => { built = () => r(kjv); }) : Promise.resolve(web)));
+        try {
+            render(CommandPalette);
+            await toggle();
+            await waitFor(() => expect(built).toBeTypeOf('function'));
+            await toggle();
+            prefs.value.activeTranslation = 'WEB';
+            await toggle();
+            await fireEvent.input(await screen.findByPlaceholderText(/Search verses, books, or notes/), { target: { value: 'world' } });
+            await waitFor(() => expect(found()).toEqual(['text of John.3.16.WEB']));
+
+            built();
+            await new Promise((r) => setTimeout(r, 20));
+            await fireEvent.input(screen.getByPlaceholderText(/Search verses, books, or notes/), { target: { value: 'the world' } });
+            await new Promise((r) => setTimeout(r, 200));
+            expect(found()).toEqual(['text of John.3.16.WEB']);
+            expect(manager.releaseIndex.mock.calls).toEqual([['KJV']]);
+        } finally {
+            manager.getOrBuildIndex.mockImplementation(async () => ({ search: () => verseHits.ids.map((id) => ({ id })) }));
+        }
+    });
+});
+
 describe('CommandPalette note search (issue #47)', () => {
     const note = (id: string, verseStart: string, data: string, tags: string[] = []): Annotation => ({
         id, type: 'note', book: verseStart.split('.')[0], verseStart, verseEnd: verseStart, data, tags, created: 1, modified: 1, synced: false,

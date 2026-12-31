@@ -15,11 +15,18 @@ import { PaneState } from '$lib/stores/splitPanes.svelte';
 // is. The components, the store and the database are real.
 
 const { reads, counting } = vi.hoisted(() => {
-    const reads = { count: 0 };
+    /** `hold` keeps the answers of one read back until the test lets them go. */
+    const reads = { count: 0, hold: null as null | { read: string; until: Promise<void> } };
     /** The real module, with every call of these reads counted. */
     const counting = <T extends object>(real: T, names: string[]): T => ({
         ...real,
-        ...Object.fromEntries(names.map((n) => [n, (...a: unknown[]) => { reads.count++; return (real as Record<string, (...a: unknown[]) => unknown>)[n](...a); }])),
+        ...Object.fromEntries(names.map((n) => [n, async (...a: unknown[]) => {
+            reads.count++;
+            const until = reads.hold?.read === n ? reads.hold.until : undefined;
+            const answer = await (real as Record<string, (...a: unknown[]) => unknown>)[n](...a);
+            await until;
+            return answer;
+        }])),
     });
     return { reads, counting };
 });
@@ -47,13 +54,17 @@ import GraphPage from '../../routes/graph/+page.svelte';
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 
 let serial = 0;
+/** Another tab installs: what this one keeps in memory is not cleared. */
+let byAnotherTab = false;
 /** An install the way the seeder does it; resolves once the status store has seen it. */
 async function install<T>(id: string, plan: StreamInstallPlan<T>, records: T[]): Promise<void> {
     const version = (++serial).toString(16).padStart(12, '0');
     const entry: DatasetManifestEntry = { id, version, contentHash: version.padEnd(64, '0'), recordCount: records.length, files: ['x.json'], resourceId: 'x' };
     await installDatasetStream(entry, plan, singlePart(records));
-    clearTopicIndexCache();
-    clearBookMatrixCache();
+    if (!byAnotherTab) {
+        clearTopicIndexCache();
+        clearBookMatrixCache();
+    }
     await waitFor(() => expect(datasetStatus.copyOf(id)).toMatch(new RegExp(`^${version}:`)));
 }
 
@@ -141,7 +152,7 @@ const VIEWS: Record<string, View> = {
 
 beforeAll(() => { datasetStatus.watch(); datasetStatus.setPhase('done'); });
 beforeEach(async () => { await Promise.all(db.tables.map((t) => t.clear())); });
-afterEach(() => { cleanup(); pane?.dispose(); pane = null; });
+afterEach(() => { cleanup(); pane?.dispose(); pane = null; reads.hold = null; byAnotherTab = false; });
 
 describe.each(Object.entries(VIEWS))('%s', (_name, view) => {
     beforeEach(async () => {
@@ -150,7 +161,8 @@ describe.each(Object.entries(VIEWS))('%s', (_name, view) => {
         await waitFor(() => expect(view.shown()).toEqual(view.old));
     });
 
-    it('is the new one after an update, without a move', async () => {
+    it.each([['this tab', false], ['another tab', true]])('is the new one after an update by %s, without a move', async (_who, other) => {
+        byAnotherTab = other;
         await view.put('new');
         await waitFor(() => expect(view.shown()).toEqual(view.new));
     });
@@ -165,4 +177,18 @@ describe.each(Object.entries(VIEWS))('%s', (_name, view) => {
         expect(reads.count).toBe(before);
         expect(view.place?.at()).toBe(at);
     });
+});
+
+it('a look at the old genealogy that ends after the one at the new does not take the way to the family tree away', async () => {
+    const view = VIEWS['the way to the family tree of a person who is open'];
+    await view.put('old');
+    let letGo!: () => void;
+    reads.hold = { read: 'getRelationshipsForPerson', until: new Promise((r) => { letGo = r; }) };
+    await view.show();
+    reads.hold = null;
+    await view.put('new');
+    await waitFor(() => expect(view.shown()).toBe(true));
+    letGo();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(view.shown()).toBe(true);
 });

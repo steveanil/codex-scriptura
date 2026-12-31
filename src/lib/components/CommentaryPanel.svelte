@@ -138,10 +138,27 @@
         void copy;
         const key = want, c = current, book = panelBook, ch = panelChapter;
         if (!key || !c) return;
+        // The key does not say which copy was read, so the answer that counts is the one to the newest question
+        let newest = true;
         getCommentaryForChapter(book, ch, c.resource.id).then(
-            (rows) => { if (key === want) loaded = { key, rows }; },
-            (err) => { if (key === want) loaded = { key, error: String(err) }; },
+            (rows) => {
+                if (!newest) return;
+                // The same passage again, with other words above the line being read: that line stays where it is.
+                // Its paragraph is found by its text, since one may have come or gone above, or by its place if it changed itself
+                const el = scroller, shown = view;
+                const top = el && loaded?.key === key && entry && !outlineShown ? topBlock(el) : null;
+                const words = top ? blocksOf(el!)[top.block].textContent : null;
+                loaded = { key, rows };
+                if (top) tick().then(() => {
+                    if (view !== shown) return;
+                    const blocks = blocksOf(el!);
+                    const moved = blocks[top.block]?.textContent === words ? -1 : blocks.findIndex((b) => b.textContent === words);
+                    toBlock(el!, moved < 0 ? top : { ...top, block: moved });
+                });
+            },
+            (err) => { if (newest) loaded = { key, error: String(err) }; },
         );
+        return () => { newest = false; };
     });
     const settled = $derived(loaded && loaded.key === want ? loaded : null);
     const entries = $derived(settled?.rows ?? []);
@@ -318,6 +335,18 @@
     // ─── Scroll: a move starts at the top, a return restores the block that was at the top ───
     let scroller = $state<HTMLDivElement>();
     const blocksOf = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('.entry .commentary > p, .entry .commentary > blockquote, .entry .commentary > h4')];
+    /** The block at the top of the view and how far it is scrolled past; null at the very top. */
+    function topBlock(el: HTMLElement): CommentaryPlace['top'] {
+        if (el.scrollTop <= 0) return null;
+        const viewTop = el.getBoundingClientRect().top;
+        const blocks = blocksOf(el);
+        const i = blocks.findIndex((b) => b.getBoundingClientRect().bottom > viewTop);
+        return i < 0 ? null : { block: i, offset: Math.round(viewTop - blocks[i].getBoundingClientRect().top) };
+    }
+    function toBlock(el: HTMLElement, top: NonNullable<CommentaryPlace['top']>) {
+        const b = blocksOf(el)[top.block];
+        if (b) el.scrollTop += b.getBoundingClientRect().top - el.getBoundingClientRect().top + top.offset;
+    }
     const view = $derived(`${want}|${entry?.id ?? ''}|${outlineShown}`);
     $effect(() => {
         void view;
@@ -334,8 +363,7 @@
             // Until the block is back in place, a scroll event is the old view's
             restoring = true;
             tick().then(() => {
-                const b = blocksOf(el)[top.block];
-                if (b) el.scrollTop += b.getBoundingClientRect().top - el.getBoundingClientRect().top + top.offset;
+                toBlock(el, top);
                 restoring = false;
             });
         });
@@ -347,14 +375,7 @@
     function onScroll() {
         const el = scroller;
         if (!el || restoring || outlineShown || !entry) return;
-        let top: CommentaryPlace['top'] = null;
-        if (el.scrollTop > 0) {
-            const viewTop = el.getBoundingClientRect().top;
-            const blocks = blocksOf(el);
-            const i = blocks.findIndex((b) => b.getBoundingClientRect().bottom > viewTop);
-            if (i >= 0) top = { block: i, offset: Math.round(viewTop - blocks[i].getBoundingClientRect().top) };
-        }
-        pendingTop = top;
+        pendingTop = topBlock(el);
         clearTimeout(topTimer);
         topTimer = setTimeout(commitTop, 150);
     }
