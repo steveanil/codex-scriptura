@@ -131,7 +131,7 @@ Four modes (a segmented control; `Alt+M` cycles it), live-as-you-type, with a te
 
 - **Word queries** - exhaustive whole-word concordance in canonical order (uncapped), with an optional "Match word variants" stemmer (loved/loves/loveth...), apostrophe-insensitive matching, per-verse hit counts.
 - **Lemma grouping** (the flagship) - with a word-aligned translation selected, English occurrences group by the underlying Hebrew/Greek lemma ("love" splits into agapao, phileo, ahab...), each group headed by its lexicon entry, surface-form counts, expandable verse lists, and "Every HNNNN occurrence, all renderings". In the DBY only main words group, and a group counts its verses: the source gives each English word one number per verse, so a small word ("the", "and") carries a neighbour's number and gets a plain list with the reason (issue #576).
-- **Strong's queries** (`H7225`, `g26`) - full concordance across tagged translations with a lexicon header card; falls back to all tagged translations with an explanatory note if yours aren't tagged. Occurrences are counted only in the KJV; the WEB and the DBY show how many verses match, and the WEB marks no word, because its numbers belong to the whole verse, and the DBY marks main words and the few small ones that render the number ("will" in "thy will be done"). Many of the DBY's words have no number, so for some numbers it finds only part of the verses, for a few hardly any (G907, baptize: 8 of 65).
+- **Strong's queries** (`H7225`, `g26`) - full concordance across tagged translations with a lexicon header card; falls back to all tagged translations with an explanatory note if yours aren't tagged. Occurrences are counted only in the KJV; the WEB and the DBY show how many verses match, and the WEB marks no word, because its numbers belong to the whole verse, and the DBY marks main words and the few small ones that render the number ("will" in "thy will be done"). Many of the DBY's words have no number, so for some numbers it finds only part of the verses, for a few hardly any (G907, baptize: 8 of 65). The KJV leaves most particles and pronouns untagged (H3605, "all": 24 verses of 4,241). Where a translation has a number in fewer than two thirds of the original's verses, the search says both figures, counts no occurrences and links an installed translation that has more.
 - **"From the lexicon"** - gloss/lemma/transliteration matches (diacritic-folded) surface below results, expandable, with "See every occurrence".
 
 ### Topics
@@ -246,7 +246,7 @@ The table is generated from the pipeline manifest by `pnpm docs:check --update` 
 | `naves-topics` | 5,320 | 5.2 MB |
 | `persons` | 3,069 | 1.9 MB |
 | `places` | 1,274 | 1.1 MB |
-| `strongs-index:dby` | 10,137 | 4.1 MB |
+| `strongs-index:dby` | 10,905 | 4.1 MB |
 | `strongs-index:kjv` | 14,076 | 4.3 MB |
 | `strongs-index:web` | 14,011 | 4.9 MB |
 | `translation:asv` | 31,086 | 6.9 MB |
@@ -257,7 +257,7 @@ The table is generated from the pipeline manifest by `pnpm docs:check --update` 
 | `translation:web` | 36,680 | 10.9 MB |
 | `translation:ylt` | 31,102 | 6.9 MB |
 | `verse-degrees` | 30,290 | 1.0 MB |
-| **All datasets** | | **143.5 MB** |
+| **All datasets** | | **143.6 MB** |
 <!-- datasets:end -->
 
 ---

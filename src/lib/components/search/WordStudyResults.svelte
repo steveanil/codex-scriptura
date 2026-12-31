@@ -1,6 +1,6 @@
 <script lang="ts">
     import { untrack } from 'svelte';
-    import { strongsSearch, parseStrongsQuery, getLexiconEntry, searchLexicon } from '@codex-scriptura/db';
+    import { strongsReach, strongsSearch, parseStrongsQuery, getLexiconEntry, searchLexicon } from '@codex-scriptura/db';
     import { compareCanonical, countsOccurrences, strongsIndexDatasetId } from '@codex-scriptura/core';
     import type { Translation, ConcordanceSearchResult, LexicalMatch, LexiconEntry, LemmaGroup, LemmaSearchResult } from '@codex-scriptura/core';
     import type { Testament } from '$lib/search/fulltext';
@@ -8,7 +8,8 @@
     import { highlightSurfaces } from '$lib/search/highlight';
     import { buildWordPattern } from '$lib/search/config';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
-    import { groupCountLabel, groupsByOriginal, sortGroups, strongsCountLine, strongsLimitNote, strongsSearchNote, untaggedGroupText, wordStudyNote, type Capabilities } from '$lib/search/capabilityNotes';
+    import { groupCountLabel, groupsByOriginal, sortGroups, strongsCountLine, strongsLimitNote, strongsSearchNote, strongsShortNote, untaggedGroupText, wordStudyNote, type Capabilities, type Short } from '$lib/search/capabilityNotes';
+    import { searchHref } from '$lib/search/urlState';
     import { readCatalog } from '$lib/translation-capabilities';
     import SearchStatus from './SearchStatus.svelte';
     import VerseResultCard from './VerseResultCard.svelte';
@@ -66,10 +67,16 @@
     // (issue #576): some can say which verses match but not how often.
     let answering = $state.raw<Capabilities[]>([]);
     let allCounted = $derived(answering.every((t) => countsOccurrences(t.strongsTagging)));
-    let flatCount = $derived(strongsCountLine(results, answering));
+    // The translations that have the number searched for in far fewer verses
+    // than the original (issue #599), and an installed one that has more.
+    let short = $state.raw<Short[]>([]);
+    let fuller = $state.raw<{ label: string; href: string } | null>(null);
+    // In a word study, the numbers whose concordance falls as short
+    let shortNumbers = $state.raw<ReadonlySet<string>>(new Set());
+    let flatCount = $derived(strongsCountLine(results, answering, short));
     function countIn(result: ConcordanceSearchResult): number {
         const t = answering.find((a) => a.id === result.verse.translationId);
-        return countsOccurrences(t?.strongsTagging) ? result.hitCount ?? 0 : 0;
+        return countsOccurrences(t?.strongsTagging) && !short.some((s) => s.id === t?.id) ? result.hitCount ?? 0 : 0;
     }
 
     // Lemma grouping (issue #27): groupedMode distinguishes "grouped search
@@ -108,6 +115,9 @@
         strongsEntry = null;
         strongsNote = null;
         answering = [];
+        short = [];
+        fuller = null;
+        shortNumbers = new Set();
         groupedMode = false;
         lemmaGroups = [];
         groupedTotals = null;
@@ -172,8 +182,20 @@
             }
             const entry = (await getLexiconEntry(strongsId)) ?? null;
             const perTranslation = await Promise.all(answering.map((t) => strongsSearch(t.id, strongsId, testament, t.strongsTagging)));
+            const reach = await Promise.all(tagged.map(async (id) => ({ id, ...(await strongsReach(id, [strongsId])).get(strongsId) })));
             if (gen !== generation) return;
             strongsEntry = entry;
+            short = reach.flatMap(({ id, verses, inOriginal }) => (chosen.includes(id) && inOriginal ? [{ id, verses: verses ?? 0, inOriginal }] : []));
+            if (short.length > 0) {
+                strongsNote = [strongsShortNote(strongsId, short), strongsNote].filter(Boolean).join(' ');
+                const most = reach.reduce((a, b) => ((b.verses ?? 0) > (a.verses ?? 0) ? b : a));
+                if (most.verses && !chosen.includes(most.id)) {
+                    fuller = {
+                        label: `See ${most.verses === 1 ? 'the verse' : `the ${most.verses.toLocaleString('en-US')} verses`} in ${most.id}`,
+                        href: searchHref({ query: strongsId, mode: 'concordance', topic: null, testament: 'all', translations: [most.id], variants: false }, { translations: [] }),
+                    };
+                }
+            }
             merged = perTranslation.flat();
         } else {
             const groupTargets = translations.filter((t) => aligned.includes(t));
@@ -202,7 +224,12 @@
                 const glossPattern = buildWordPattern(q, includeVariants);
                 const lexResults = await searchLexicon(q, glossPattern ? { gloss: glossPattern } : undefined);
                 if (gen !== generation) return;
-                lexiconExtras = lexResults.filter((e) => !covered.has(e.strongsNumber)).slice(0, 8);
+                const extras = lexResults.filter((e) => !covered.has(e.strongsNumber)).slice(0, 8);
+                const numbers = [...covered].filter((id) => id !== null).concat(extras.map((e) => e.strongsNumber));
+                const reaches = await Promise.all(groupTargets.map((id) => strongsReach(id, numbers)));
+                if (gen !== generation) return;
+                shortNumbers = new Set(reaches.flatMap((r) => [...r].flatMap(([id, { inOriginal }]) => (inOriginal ? [id] : []))));
+                lexiconExtras = extras;
                 return;
             }
             // No selected translation can group the word: flat scan of the
@@ -342,7 +369,7 @@
         </div>
     {/if}
     {#if strongsNote}
-        <p class="strongs-note">{strongsNote}</p>
+        <p class="strongs-note">{strongsNote}{#if fuller}&nbsp;<a href={fuller.href}>{fuller.label}</a>{/if}</p>
     {/if}
     {#if groupedMode}
         {#if lemmaGroups.length === 0 && lexiconExtras.length === 0}
@@ -377,7 +404,7 @@
                     {#if expandedGroups.has(key)}
                         <div class="group-results">
                             {#if group.strongsId !== null}
-                                {@render occurrencesButton(group.strongsId, allCounted ? `Every ${group.strongsId} occurrence, all renderings` : `Verses with ${group.strongsId}`)}
+                                {@render occurrencesButton(group.strongsId, allCounted && !shortNumbers.has(group.strongsId) ? `Every ${group.strongsId} occurrence, all renderings` : `Verses with ${group.strongsId}`)}
                             {/if}
                             {#each group.results.slice(0, visibleIn(key)) as result (result.verse.id)}
                                 <VerseResultCard verse={result.verse} html={resultHtml(result)} hitCount={countIn(result)} showTranslation={targets.length > 1} />
@@ -405,7 +432,7 @@
                                 {#if entry.description}
                                     <p class="lex-description">{entry.description}</p>
                                 {/if}
-                                {@render occurrencesButton(entry.strongsNumber, allCounted ? 'See every occurrence' : 'See its verses')}
+                                {@render occurrencesButton(entry.strongsNumber, allCounted && !shortNumbers.has(entry.strongsNumber) ? 'See every occurrence' : 'See its verses')}
                             </div>
                         {/if}
                     </div>

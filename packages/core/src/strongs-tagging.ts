@@ -5,6 +5,8 @@
 
 /**
  * - `word`: each tagged stretch of English carries the numbers of the original it renders, so occurrences can be counted.
+ *   A tagging can still leave a word out: the KJV has most particles and pronouns in few of their verses, and the
+ *   posting of such a number says so (`inOriginal`, issue #599).
  * - `word-type`: each English word got one number per verse, shared by every occurrence of that word. The numbers a verse
  *   has are nearly all right (but about 1,800 Old Testament verses of the DBY carry another verse's, issue #601), many are
  *   missing, function words mostly carry a neighbour's, and nothing can be counted.

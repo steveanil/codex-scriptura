@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { StrongsPosting } from '@codex-scriptura/core';
+import { shortfalls, type Shortfall } from './strongs-coverage.js';
 
 /**
  * Strong's postings for one tagged translation (issue #166): for every
@@ -37,12 +38,26 @@ export function strongsPostings(verses: TaggedVerse[]): StrongsPosting[] {
         .sort((a, b) => compareStrongs(a.strongsId, b.strongsId));
 }
 
-/** Read a processed verses file and write its postings beside it. */
-export function buildStrongsIndex(versesPath: string, outputPath: string): { postings: number; bytes: number; largest: StrongsPosting | undefined } {
-    const verses: TaggedVerse[] = JSON.parse(fs.readFileSync(versesPath, 'utf-8'));
-    const postings = strongsPostings(verses);
+/**
+ * The postings with the original's verse count on every number that is short of it (issue #599). A number the
+ * translation does not have at all gets an empty posting, so that a search for it can say so.
+ */
+export function withOriginalCounts(postings: StrongsPosting[], short: Shortfall[]): StrongsPosting[] {
+    const counts = new Map(short.filter((s) => !s.insteadOf).map((s) => [s.strongsId, s.inOriginal]));
+    const have = new Set(postings.map((p) => p.strongsId));
+    return [
+        ...postings.map((p) => (counts.has(p.strongsId) ? { ...p, inOriginal: counts.get(p.strongsId)! } : p)),
+        ...[...counts].filter(([id]) => !have.has(id)).map(([strongsId, inOriginal]) => ({ strongsId, osisIds: [], inOriginal })),
+    ].sort((a, b) => compareStrongs(a.strongsId, b.strongsId));
+}
+
+/** Read a processed verses file and write its postings beside it, held against the verses that carry the original texts' own numbers. */
+export function buildStrongsIndex(versesPath: string, outputPath: string, originalPath?: string): { postings: number; short: number; bytes: number; largest: StrongsPosting | undefined } {
+    const read = (file: string): TaggedVerse[] => JSON.parse(fs.readFileSync(file, 'utf-8'));
+    const verses = read(versesPath);
+    const postings = withOriginalCounts(strongsPostings(verses), originalPath ? shortfalls(verses, read(originalPath)) : []);
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
     fs.writeFileSync(outputPath, JSON.stringify(postings), 'utf-8');
     const largest = postings.reduce<StrongsPosting | undefined>((max, p) => (!max || p.osisIds.length > max.osisIds.length ? p : max), undefined);
-    return { postings: postings.length, bytes: fs.statSync(outputPath).size, largest };
+    return { postings: postings.length, short: postings.filter((p) => p.inOriginal).length, bytes: fs.statSync(outputPath).size, largest };
 }

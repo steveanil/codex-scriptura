@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeAll } from 'vitest';
 import { db } from './database';
-import { parseStrongsQuery, strongsSearch, parseAlignment, renderingSpans, lemmaGroupSearch, getStrongsForVerse } from './strongs';
+import { parseStrongsQuery, strongsReach, strongsSearch, parseAlignment, renderingSpans, lemmaGroupSearch, getStrongsForVerse } from './strongs';
 
 /** Postings and their receipt for a fixture translation, built from the lemmas its verses carry, as the pipeline does. */
 async function installPostings(translationId: string) {
@@ -407,5 +407,19 @@ describe('getStrongsForVerse', () => {
     it('returns empty for untagged verses and unknown references', async () => {
         expect(await getStrongsForVerse('KJV', 'Gen.1.1')).toEqual([]);
         expect(await getStrongsForVerse('ASV', 'Gen.99.1')).toEqual([]);
+    });
+});
+
+describe('strongsReach', () => {
+    it('gives the verses of a number and the original\'s count where the index has one, and nothing before the index is installed', async () => {
+        const row = (strongsId: string, osisIds: string[], inOriginal?: number) => ({ translationId: 'SHORT', strongsId, osisIds, ...(inOriginal ? { inOriginal } : {}) });
+        await db.strongsPostings.bulkPut([row('H3605', ['Gen.1.21', 'Gen.1.25'], 4241), row('H430', ['Gen.1.1']), row('G4990', [], 24)]);
+        expect(await strongsReach('SHORT', ['H3605'])).toEqual(new Map());
+        await db.datasets.put({ id: 'strongs-index:short', version: 't', contentHash: 't', installedAt: 0, recordCount: 3 });
+        expect(Object.fromEntries(await strongsReach('SHORT', ['H3605', 'H430', 'G4990', 'H1']))).toEqual({
+            H3605: { verses: 2, inOriginal: 4241 }, H430: { verses: 1, inOriginal: undefined }, G4990: { verses: 0, inOriginal: 24 },
+        });
+        // An empty posting is not a result
+        expect(await strongsSearch('SHORT', 'G4990')).toEqual([]);
     });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConcordanceSearchResult, LemmaGroup, StrongsTagging } from '@codex-scriptura/core';
-import { fullTextStrongsNote, groupCountLabel, groupsByOriginal, listIds, sortGroups, strongsCountLine, strongsLimitNote, strongsSearchNote, untaggedGroupText, wordStudyNote } from './capabilityNotes';
+import { fullTextStrongsNote, groupCountLabel, groupsByOriginal, listIds, sortGroups, strongsCountLine, strongsLimitNote, strongsSearchNote, strongsShortNote, untaggedGroupText, wordStudyNote } from './capabilityNotes';
 
 const KJV = { id: 'KJV', strongs: true, aligned: true };
 const DBY = { id: 'DBY', strongs: true, aligned: true };
@@ -80,6 +80,19 @@ describe('translations that answer with a limit (issue #576)', () => {
         expect(strongsLimitNote([KJV, TYPED])).toBe(typed);
         expect(strongsLimitNote([VERSE])).toBe(verse);
         expect(strongsLimitNote([KJV, VERSE, TYPED])).toBe(`${typed} ${verse}`);
+    });
+
+    it('a number tagged far less often than the original has it is never called a count of occurrences', () => {
+        const short = [{ id: 'KJV', verses: 24, inOriginal: 4241 }];
+        const kjv = hits('KJV', 2, 1);
+        expect(strongsShortNote('H3605', short)).toBe('KJV tags H3605 in only 24 verses; the original text has it in about 4,240.');
+        expect(strongsShortNote('G4990', [{ id: 'DBY', verses: 0, inOriginal: 24 }, { id: 'KJV', verses: 1, inOriginal: 9 }]))
+            .toBe('DBY has no verse tagged G4990; the original text has it in about 24. KJV tags G4990 in only 1 verse; the original text has it in about 9.');
+        expect(strongsShortNote('H430', [])).toBeNull();
+        expect(strongsCountLine(kjv, [KJV], short)).toBe('2 verses');
+        expect(strongsCountLine([...kjv, ...hits('WEB', 1)], [KJV, VERSE], short)).toBe('KJV: 2 verses · WEB: 1 verse');
+        expect(strongsCountLine(kjv, [KJV], [])).toBe('3 occurrences in 2 verses');
+        expect(strongsShortNote('H5921', [{ id: 'DBY', verses: 1234, inOriginal: 4549 }])).toBe('DBY tags H5921 in only 1,234 verses; the original text has it in about 4,550.');
     });
 
     it('does not claim to know how an unknown translation was tagged', () => {

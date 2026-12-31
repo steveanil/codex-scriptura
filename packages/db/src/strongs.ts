@@ -150,6 +150,16 @@ export function parseAlignment(align: string | undefined): AlignedSpan[] {
     }
 }
 
+/** What an installed index holds for a number: its verses, and the original's where the tagging falls far short of them (issue #599). */
+export type StrongsReach = { verses: number; inOriginal?: number };
+
+/** The reach of these numbers in one translation; empty until its index is installed, without the numbers it has no row for. */
+export async function strongsReach(translationId: string, strongsIds: string[]): Promise<Map<string, StrongsReach>> {
+    if (strongsIds.length === 0 || !(await db.datasets.get(strongsIndexDatasetId(translationId)))) return new Map();
+    const rows = await db.strongsPostings.bulkGet(strongsIds.map((id): [string, string] => [translationId, id]));
+    return new Map(rows.flatMap((row) => (row ? [[row.strongsId, { verses: row.osisIds.length, inOriginal: row.inOriginal }] as const] : [])));
+}
+
 /**
  * The alignment spans that may be shown as renderings of their numbers. A
  * `word-type` tagging (issue #576) puts a neighbour's number on most

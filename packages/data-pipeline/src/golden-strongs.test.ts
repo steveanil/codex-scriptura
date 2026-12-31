@@ -14,7 +14,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { strongsIndexDatasetId, type DatasetManifest } from '@codex-scriptura/core';
+import { strongsIndexDatasetId, type DatasetManifest, type StrongsPosting } from '@codex-scriptura/core';
 import { dataDir, staticDataDir } from './core/paths.js';
 import { DATASETS } from './core/dataset-registry.js';
 import { GOLDEN_DATA_REQUIRED } from './core/golden.js';
@@ -134,6 +134,46 @@ for (const { meta, file } of translations) {
         });
     });
 }
+
+/**
+ * Issue #599: a number found in under two thirds of the original's verses is
+ * shipped with the original's count, so that the search does not call it "26
+ * occurrences" (H3605 in the KJV, 24 verses of 4,241). Over every number in
+ * 20 or more verses. The ones listed are left out because the translation
+ * has the word under another number, read by hand 2026-12-23, and with it
+ * reaches two thirds: Hezekiah H3169, "behold" G3708, "Egyptian" H4714, "meet"
+ * H7125; "immediately" G2117, "holy" G2413, "ruled" G757, "first" G4413,
+ * "eat" G2068, "touched" G681.
+ */
+const UNDER_ANOTHER_NUMBER: Record<string, string[]> = {
+    KJV: ['G2396', 'H2396', 'H4713', 'H7122'],
+    DBY: ['G680', 'G756', 'G2112', 'G2411', 'G4412', 'G5315'],
+};
+// Counted as occurrences in a translation tagged per word, today and after any change to this rule
+const WELL_TAGGED = ['H430', 'H776', 'H3068', 'H7225', 'G26'];
+const original = REFERENCE ? load(REFERENCE.file) : [];
+
+describe.runIf(original.length > 0 || GOLDEN_DATA_REQUIRED)('the shipped indexes say where a tagging falls far short of the original', () => {
+    it.each(translations.filter((t) => t.meta.strongs && t !== REFERENCE).map((t) => [t.meta.id, t.meta.strongsTagging]))('%s', (id, tagging) => {
+        const file = path.join(processed, `strongs-index-${id.toLowerCase()}.json`);
+        const index = new Map((load(file) as unknown as StrongsPosting[]).map((p) => [p.strongsId, p]));
+        expect(index.size, file).toBeGreaterThan(5000);
+        const held = new Set(load(translations.find((t) => t.meta.id === id)!.file).map((v) => v.osisId));
+        const verses = new Map<string, { all: number; held: number }>();
+        for (const v of original) for (const number of new Set((v.lemmas ?? '').split(' ').filter(Boolean))) {
+            const n = verses.get(number) ?? { all: 0, held: 0 };
+            verses.set(number, { all: n.all + 1, held: n.held + (held.has(v.osisId) ? 1 : 0) });
+        }
+        const common = [...verses].filter(([, n]) => n.held >= 20);
+        expect(common.length).toBeGreaterThan(2000);
+        const short = common.filter(([number, n]) => (index.get(number)?.osisIds.length ?? 0) / n.held < 2 / 3);
+        const unsaid = short.filter(([number, n]) => index.get(number)?.inOriginal !== n.all).map(([number]) => number);
+        expect(unsaid.sort()).toEqual([...UNDER_ANOTHER_NUMBER[id]].sort());
+        const shortIds = new Set(short.map(([number]) => number));
+        expect(common.filter(([number]) => !shortIds.has(number) && index.get(number)?.inOriginal).map(([number]) => number)).toEqual([]);
+        if (tagging === 'word') expect(WELL_TAGGED.filter((number) => index.get(number)?.inOriginal)).toEqual([]);
+    });
+});
 
 const manifestPath = path.join(staticDataDir, 'manifest.json');
 const manifestAvailable = fs.existsSync(manifestPath);
