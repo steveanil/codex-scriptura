@@ -35,36 +35,50 @@ describe('finding the way through the text', () => {
 });
 
 describe('selecting a range', () => {
+    const rows = Array.from({ length: 12 }, (_, i) => ({ verse: i + 1 }));
+
     it('adds every verse between two, whichever comes first', () => {
-        expect(withRange([], 3, 5)).toEqual([3, 4, 5]);
-        expect(withRange([1, 10], 5, 3)).toEqual([1, 3, 4, 5, 10]);
+        expect(withRange(rows, [], 3, 5)).toEqual([3, 4, 5]);
+        expect(withRange(rows, [1, 10], 5, 3)).toEqual([1, 3, 4, 5, 10]);
+    });
+
+    it('leaves out a number the edition does not have, and takes a joined verse whole', () => {
+        const gap = [20, 22, 23].map((verse) => ({ verse }));
+        expect(withRange(gap, [], 20, 23)).toEqual([20, 22, 23]);
+        expect(withRange(gap, [], 23, 21)).toEqual([22, 23]);
+        const joined = [{ verse: 14 }, { verse: 15, verseEnd: 16 }, { verse: 17 }];
+        expect(withRange(joined, [], 15, 15)).toEqual([15, 16]);
+        expect(withRange(joined, [], 14, 15)).toEqual([14, 15, 16]);
+        const e = extendTo(joined, 17, 15, 15, [15, 16], null);
+        expect(e.selected).toEqual([15, 16, 17]);
+        expect(extendTo(joined, 15, 17, 17, e.selected, e).selected).toEqual([15, 16]);
     });
 
     it('grows and shrinks from the verse selected last, through it to the other side', () => {
-        let e = extendTo(4, 3, 3, [3], null);
+        let e = extendTo(rows, 4, 3, 3, [3], null);
         expect(e.selected).toEqual([3, 4]);
-        e = extendTo(5, 4, 4, e.selected, e);
+        e = extendTo(rows, 5, 4, 4, e.selected, e);
         expect(e.selected).toEqual([3, 4, 5]);
-        e = extendTo(4, 5, 5, e.selected, e);
+        e = extendTo(rows, 4, 5, 5, e.selected, e);
         expect(e.selected).toEqual([3, 4]);
-        e = extendTo(2, 3, 3, extendTo(3, 4, 4, e.selected, e).selected, e);
+        e = extendTo(rows, 2, 3, 3, extendTo(rows, 3, 4, 4, e.selected, e).selected, e);
         expect(e.selected).toEqual([2, 3]);
     });
 
     it('starts at the focus when nothing is selected, or when the last verse no longer is', () => {
-        expect(extendTo(11, 10, null, [], null).selected).toEqual([10, 11]);
-        expect(extendTo(11, 10, 3, [], null).selected).toEqual([10, 11]);
-        expect(extendTo(11, 10, 3, [7], null).selected).toEqual([7, 10, 11]);
+        expect(extendTo(rows, 11, 10, null, [], null).selected).toEqual([10, 11]);
+        expect(extendTo(rows, 11, 10, 3, [], null).selected).toEqual([10, 11]);
+        expect(extendTo(rows, 11, 10, 3, [7], null).selected).toEqual([7, 10, 11]);
     });
 
     it('reaches from the verse last selected when the focus has moved on since, as a Shift+click does', () => {
-        expect(extendTo(6, 5, 3, [3], null).selected).toEqual([3, 4, 5, 6]);
+        expect(extendTo(rows, 6, 5, 3, [3], null).selected).toEqual([3, 4, 5, 6]);
     });
 
     it('never takes back what was selected before it, and starts anew once something else changed the selection', () => {
-        const first = extendTo(4, 3, 3, [1, 3], null);
-        expect(extendTo(3, 4, 4, first.selected, first).selected).toEqual([1, 3]);
-        const later = extendTo(8, 7, 7, [7], first);
+        const first = extendTo(rows, 4, 3, 3, [1, 3], null);
+        expect(extendTo(rows, 3, 4, 4, first.selected, first).selected).toEqual([1, 3]);
+        const later = extendTo(rows, 8, 7, 7, [7], first);
         expect(later.anchor).toBe(7);
         expect(later.selected).toEqual([7, 8]);
     });

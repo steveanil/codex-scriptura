@@ -9,7 +9,7 @@
  */
 
 import type { VerseRecord } from '@codex-scriptura/core';
-import { getContiguousGroups } from '$lib/utils/verse-groups';
+import { getContiguousGroups, numbersOf } from '$lib/utils/verse-groups';
 
 const VERSE = '.verse[data-verse]';
 const CONTROL = '[role="button"], button, a[href]';
@@ -45,11 +45,17 @@ export function verseByKey(root: ParentNode, from: Element, key: string): HTMLEl
 
 // ─── Selecting a range ────────────────────────────────────────
 
-/** The selection with every verse from `a` to `b` added, in order. */
-export function withRange(selected: readonly number[], a: number, b: number): number[] {
-    const merged = new Set(selected);
-    for (let v = Math.min(a, b); v <= Math.max(a, b); v++) merged.add(v);
-    return [...merged].sort((x, y) => x - y);
+/** The verses on screen. */
+type Rows = readonly Pick<VerseRecord, 'verse' | 'verseEnd'>[];
+
+/**
+ * The selection with the verses on screen from `a` to `b` added, in order. A
+ * number the edition leaves out is not one of them (Matthew 17:21 in the
+ * BSB): nobody has seen it selected, so nothing may be saved on it.
+ */
+export function withRange(rows: Rows, selected: readonly number[], a: number, b: number): number[] {
+    const between = rows.filter(({ verse }) => verse >= Math.min(a, b) && verse <= Math.max(a, b));
+    return [...new Set([...selected, ...between.flatMap(numbersOf)])].sort((x, y) => x - y);
 }
 
 /** A range growing and shrinking with Shift and the arrows: what was selected before it, and where it starts. */
@@ -61,11 +67,11 @@ export type Extension = { before: number[]; anchor: number; selected: number[] }
  * focus when that verse is no longer selected. `going` is what the previous
  * press returned; it holds only while nothing else has changed the selection.
  */
-export function extendTo(to: number, from: number, last: number | null, selected: readonly number[], going: Extension | null): Extension {
+export function extendTo(rows: Rows, to: number, from: number, last: number | null, selected: readonly number[], going: Extension | null): Extension {
     const same = going !== null && going.selected.join() === selected.join();
     const anchor = same ? going.anchor : last !== null && selected.includes(last) ? last : from;
     const before = same ? going.before : [...selected];
-    return { before, anchor, selected: withRange(before, anchor, to) };
+    return { before, anchor, selected: withRange(rows, before, anchor, to) };
 }
 
 // ─── Saying it ────────────────────────────────────────────────

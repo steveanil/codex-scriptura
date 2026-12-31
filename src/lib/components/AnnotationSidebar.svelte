@@ -6,6 +6,7 @@
     import { noteContentError } from '$lib/annotations/edit';
     import { ui } from '$lib/stores/ui.svelte';
     import { formatOsisLabel } from '$lib/utils/verse-render';
+    import { getContiguousGroups } from '$lib/utils/verse-groups';
     import NoteEditor from '$lib/components/annotations/NoteEditor.svelte';
     import AnnotationCard from '$lib/components/annotations/AnnotationCard.svelte';
     import type { HighlightSwatch } from '$lib/components/annotations/HighlightEditor.svelte';
@@ -136,7 +137,10 @@
     async function submitNote(): Promise<string | null> {
         const err = noteContentError(noteText, tags);
         if (err) return err;
-        await onSaveNote(noteText, $state.snapshot(tags), prefillAnchors ?? undefined);
+        const text = noteText;
+        await onSaveNote(text, $state.snapshot(tags), prefillAnchors ?? undefined);
+        // Another selection has begun a draft of its own meanwhile
+        if (noteText !== text) return null;
         noteText = '';
         tags = [];
         prefillAnchors = null;
@@ -195,7 +199,7 @@
                         {#if prefillAnchors}
                             New note on <strong>{prefillAnchors.map((a: string) => formatOsisLabel(a)).join(', ')}</strong> - from the scratch pad
                         {:else}
-                            New note on <strong>{book} {chapter}:{selectedVerses[0]}{selectedVerses.length > 1 ? `–${selectedVerses[selectedVerses.length - 1]}` : ''}</strong>
+                            New note on <strong>{book} {chapter}:{getContiguousGroups(selectedVerses).map((g) => (g.length > 1 ? `${g[0]}-${g[g.length - 1]}` : g[0])).join(', ')}</strong>
                         {/if}
                     {/snippet}
                 </NoteEditor>

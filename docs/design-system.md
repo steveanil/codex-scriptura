@@ -223,6 +223,16 @@ callouts and badges it holds; one Tab goes in and one goes out
 - **One action, one message.** A change of the selection is said once it has
   settled. An action that ends the selection says what it did ("Verses 3 to 5
   highlighted", or its toast) in place of "Selection cleared".
+- **An action is for the verses selected when it is given.** Their selection
+  ends there and then, not when the write is done, so whatever the reader
+  selects or opens meanwhile is left alone. A message that comes after the
+  chapter was left names the chapter. A write that fails says so and gives
+  the selection back. The note editor is the exception: its selection stays
+  until the note is written, because the draft goes with it.
+- **Only a verse on screen can be selected.** A range leaves out a number the
+  edition does not have (Matthew 17:21 in the BSB), and takes verses an
+  edition joins as all of them, so what is said, copied, highlighted, tagged
+  and noted is the same passage.
 - **Escape** closes one thing at a time: a menu, dialog or picker, the theme
   field, the row open under the verse, and last the selection.
 

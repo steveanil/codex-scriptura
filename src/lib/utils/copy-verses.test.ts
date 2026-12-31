@@ -24,4 +24,13 @@ describe('formatVersesForCopy', () => {
         ]);
         expect(out).toBe('a b\nPs 23:1-2 (KJV)\n\nd\nPs 23:4 (KJV)');
     });
+
+    it('a verse the edition joins is cited whole, and the next one goes on from its end', () => {
+        const out = formatVersesForCopy('Neh', 7, 'WEB', [
+            { verse: 15, verseEnd: 16, text: 'ab' },
+            { verse: 17, text: 'c' },
+        ]);
+        expect(out).toBe('ab c\nNeh 7:15-17 (WEB)');
+        expect(formatVersesForCopy('Neh', 7, 'WEB', [{ verse: 15, verseEnd: 16, text: 'ab' }])).toBe('ab\nNeh 7:15-16 (WEB)');
+    });
 });

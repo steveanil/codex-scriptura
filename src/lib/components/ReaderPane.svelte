@@ -491,12 +491,13 @@
         extension = null;
         usedVerse = v;
         if (event?.shiftKey && lastSelectedVerse !== null) {
-            pane.selectedVerses = withRange(pane.selectedVerses, lastSelectedVerse, v);
+            pane.selectedVerses = withRange(verses, pane.selectedVerses, lastSelectedVerse, v);
         } else {
             // Counted before the selection changes, so the panel sees both in one update
             if (event && event.detail >= 2 && event.detail % 2 === 0) selectionReverts++;
-            if (pane.selectedVerses.includes(v)) pane.selectedVerses = pane.selectedVerses.filter(num => num !== v);
-            else pane.selectedVerses = [...pane.selectedVerses, v].sort((a, b) => a - b);
+            const numbers = withRange(verses, [], v, v);
+            if (pane.selectedVerses.includes(v)) pane.selectedVerses = pane.selectedVerses.filter(num => !numbers.includes(num));
+            else pane.selectedVerses = withRange(verses, pane.selectedVerses, v, v);
         }
         lastSelectedVerse = v;
     }
@@ -602,7 +603,7 @@
             if (e.shiftKey) {
                 const v = Number(to.dataset.verse);
                 keyHeld = true;
-                extension = extendTo(v, Number(from.dataset.verse), lastSelectedVerse, pane.selectedVerses, extension);
+                extension = extendTo(verses, v, Number(from.dataset.verse), lastSelectedVerse, pane.selectedVerses, extension);
                 pane.selectedVerses = extension.selected;
                 lastSelectedVerse = v;
             }

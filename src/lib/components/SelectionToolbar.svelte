@@ -52,12 +52,32 @@
     const translationId = $derived(pane.translation);
     const allBookAnnotations = $derived(pane.allBookAnnotations);
 
+    /**
+     * Write something for the verses selected now. The selection goes when the
+     * action is given, not when the write is done: by then the reader can have
+     * selected other verses, or be in another chapter. It comes back if the
+     * write fails, unless they have.
+     */
+    async function writeForSelection(write: (verses: number[]) => Promise<void>, failed: string) {
+        const verses = pane.selectedVerses;
+        pane.selectedVerses = [];
+        const emptied = pane.selectedVerses;
+        try {
+            await write(verses);
+        } catch (err) {
+            console.error(`[reader] ${failed}:`, err);
+            if (pane.selectedVerses === emptied) pane.selectedVerses = verses;
+            toast.show(failed);
+        }
+    }
+
     async function copySelection() {
+        const count = pane.selectedVerses.length;
         const selected = pane.verses.filter((v) => pane.selectedVerses.includes(v.verse));
         const text = formatVersesForCopy(bookName, chapter, translationId, selected);
         try {
             await navigator.clipboard.writeText(text);
-            toast.show(selected.length === 1 ? 'Copied 1 verse' : `Copied ${selected.length} verses`);
+            toast.show(count === 1 ? 'Copied 1 verse' : `Copied ${count} verses`);
         } catch {
             toast.show('Copy failed - clipboard not available');
         }
@@ -82,9 +102,12 @@
             translation: translationId,
             visible: $state.snapshot(paneAnnotations),
         });
-        for (const r of records) await onSaveAnnotation(r);
-        announce(selectionMessage(pane.selectedVerses, 'highlighted'));
-        pane.selectedVerses = [];
+        const from = { book: bookId, chapter, passage: `${bookName} ${chapter}` };
+        await writeForSelection(async (verses) => {
+            for (const r of records) await onSaveAnnotation(r);
+            const moved = pane.book !== from.book || pane.chapter !== from.chapter;
+            announce(selectionMessage(verses, moved ? `of ${from.passage} highlighted` : 'highlighted'));
+        }, 'The highlight could not be saved');
     }
 
     let selectionNotes = $derived(coveringAnnotations(chapter, pane.selectedVerses, allBookAnnotations, 'note'));
@@ -125,12 +148,10 @@
         if (!slug) return;
 
         const tags = themeTagsForSelection({ book: bookId, chapter, verses: pane.selectedVerses, label, slug, existing: allBookAnnotations });
-        for (const t of tags) await onSaveAnnotation(t);
-        const tagged = tags.length;
-        themeInput = '';
-        themeInputOpen = false;
-        pane.selectedVerses = [];
-        toast.show(tagged > 0 ? `Tagged with "${label}"` : `Already tagged with "${label}"`);
+        await writeForSelection(async () => {
+            for (const t of tags) await onSaveAnnotation(t);
+            toast.show(tags.length > 0 ? `Tagged with "${label}"` : `Already tagged with "${label}"`);
+        }, `The tag "${label}" could not be saved`);
     }
 
     function closeThemeInput() {
@@ -211,8 +232,7 @@
         );
         if (toDelete.length === 0) return onClear();
         // The toast says it
-        await onDeleteAnnotations(toDelete.map(a => a.id));
-        pane.selectedVerses = [];
+        await writeForSelection(() => onDeleteAnnotations(toDelete.map(a => a.id)), 'The highlight could not be removed');
     }
 </script>
 

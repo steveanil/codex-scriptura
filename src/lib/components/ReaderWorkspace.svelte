@@ -575,11 +575,13 @@
         // The pane whose toolbar opened the sidebar (issue #180) - captured
         // once so an await can't rebind the note mid-save.
         const pane = annotationPane;
-        if (pane.selectedVerses.length === 0) return;
+        const verses = pane.selectedVerses;
+        if (verses.length === 0) return;
 
-        const notes = notesForSelection({ book: pane.book, chapter: pane.chapter, verses: pane.selectedVerses, text, tags });
+        const notes = notesForSelection({ book: pane.book, chapter: pane.chapter, verses, text, tags });
         for (const ann of notes) await saveAnnotation(ann);
-        pane.selectedVerses = [];
+        // Only now, because the draft goes with the selection. Verses selected since are for the next note.
+        if (pane.selectedVerses === verses) pane.selectedVerses = [];
         toast.show('Note saved');
     }
 
