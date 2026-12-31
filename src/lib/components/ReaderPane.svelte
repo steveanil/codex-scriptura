@@ -697,7 +697,7 @@
     // its verse is drawn again, the whole text when a link moves the pane. The
     // browser then drops the focus to the page; put it back in the text, where
     // it was. Watched only while something in this pane has the focus.
-    let held: { el: HTMLElement; inRail: boolean } | null = null;
+    let held: { el: HTMLElement; inRail: boolean; tab: string | undefined } | null = null;
     let watcher: MutationObserver | undefined;
     const paneBody = () => scrollEl?.closest<HTMLElement>('.reader-body') ?? null;
 
@@ -706,27 +706,31 @@
         const el = e.target as HTMLElement;
         watcher?.disconnect();
         held = null;
-        if (!body?.contains(el) || document.activeElement !== el) return;
-        held = { el, inRail: !!el.closest('.study-rail') };
+        // A button that got it from a click gives it back to the page, not to the text
+        if (pointerLast || !body?.contains(el) || document.activeElement !== el) return;
+        held = { el, inRail: !!el.closest('.study-rail'), tab: activeTab?.id };
         watcher ??= new MutationObserver(restoreFocus);
         watcher.observe(body, { childList: true, subtree: true });
     }
     function restoreFocus() {
         // A chapter on its way: wait for its text
         if (!held || held.el.isConnected || loading) return;
-        const { inRail } = held;
+        const { inRail, tab } = held;
         held = null;
         watcher?.disconnect();
         // Not every browser sends a focusout for an element it removes
         focusInsideVerse = false;
-        // A panel that redraws itself looks after its own focus
-        if (inRail && paneBody()?.querySelector(':scope > .study-rail')) return;
-        returnToText();
+        const railBody = inRail && paneBody()?.querySelector<HTMLElement>(':scope > .study-rail .rail-body');
+        if (!railBody) return returnToText();
+        // A panel that redraws itself looks after its own focus, and so does the
+        // commentary once it is there. Any other panel that took its place gets it.
+        const lost = !document.activeElement || document.activeElement === document.body;
+        if (tab !== activeTab?.id && !commentaryFocusWanted && !pointerLast && lost) focusRailContent(railBody);
     }
     $effect(() => () => watcher?.disconnect());
 
     /** Give the focus back to the control that last had it in the text, if nothing else has taken it. */
-    function returnToText() {
+    export function returnToText() {
         if (pointerLast || (notesFromKeys && ui.annotationSidebarOpen)) return;
         if (document.activeElement && document.activeElement !== document.body) return;
         const column = scrollEl?.parentElement;
@@ -778,6 +782,8 @@
                 name.setAttribute('role', 'button');
                 name.tabIndex = -1;
             } else {
+                // Pressing it closed the tab that made it a control: its verse takes the focus on
+                if (name === document.activeElement) verseControls(verseOf(name)!)[0]?.focus({ preventScroll: true });
                 name.removeAttribute('role');
                 name.removeAttribute('tabindex');
             }
@@ -1208,7 +1214,7 @@
             {entityCount}
             onOpenEntities={openEntitiesTab}
             onOpenAnnotations={onOpenAnnotationSidebar}
-            onOpenCommentary={openCommentaryTab}
+            onOpenCommentary={() => (pointerLast ? openCommentaryTab() : openCommentaryAndFocus())}
         >
             {#snippet content(tab: RailTab)}
                 {#if tab.kind === 'entities'}

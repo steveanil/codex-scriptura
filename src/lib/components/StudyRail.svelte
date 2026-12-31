@@ -125,13 +125,21 @@
         else if (tab.right > box.right) strip.scrollLeft += tab.right - box.right;
     });
 
+    let menu: HTMLDivElement | undefined = $state();
+    function closeMenuOnEscape(e: KeyboardEvent) {
+        if (!menuOpen || e.key !== 'Escape') return;
+        // Before the item that has the focus goes, or it would drop to the page
+        if (menu?.contains(document.activeElement)) menu.querySelector<HTMLElement>('.rail-btn')?.focus();
+        menuOpen = false;
+    }
+
     function closeActive() {
         if (active) rail.close(active.id);
         else rail.hide();
     }
 </script>
 
-<svelte:window bind:innerWidth={windowWidth} onkeydown={(e) => { if (menuOpen && e.key === 'Escape') menuOpen = false; }} />
+<svelte:window bind:innerWidth={windowWidth} onkeydown={closeMenuOnEscape} />
 
 <!-- Scrim behind the phone sheet; tapping it hides the rail (tabs stay) -->
 <div class="rail-scrim" onclick={() => rail.hide()} role="presentation"></div>
@@ -172,7 +180,7 @@
         {/if}
         <div class="rail-actions">
             {#if rail.tabs.length > 0}
-                <div class="rail-menu-wrap">
+                <div class="rail-menu-wrap" bind:this={menu}>
                     <button
                         class="rail-btn"
                         aria-label="Rail options"

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount, onDestroy, untrack } from 'svelte';
+    import { onMount, onDestroy, tick, untrack } from 'svelte';
     import { afterNavigate, onNavigate } from '$app/navigation';
     import { page } from '$app/state';
     import AnnotationSidebar from '$lib/components/AnnotationSidebar.svelte';
@@ -346,7 +346,20 @@
             inUse: [pane0.translation, ...extraPanes.map((p) => p.translation)],
             sourceId: pane0.translation,
         });
-        if (translation) await addPaneAtLocation(pane0.book, pane0.chapter, translation);
+        if (!translation) return;
+        // The third pane takes the button that added it away
+        const hadFocus = hasFocus();
+        await addPaneAtLocation(pane0.book, pane0.chapter, translation);
+        await tick();
+        if (hadFocus) paneRefAt(extraPanes.length)?.returnToText();
+    }
+
+    const hasFocus = () => !!document.activeElement && document.activeElement !== document.body;
+    /** What had the focus can go with a pane: the text beside it takes it on. Nothing moves when it was not lost. */
+    async function keepFocusBeside(i: number) {
+        if (!hasFocus()) return;
+        await tick();
+        paneRefAt(i)?.returnToText();
     }
 
     /** The solo picker: the user's choice, so the switch may be written back as the preference. */
@@ -358,6 +371,7 @@
     }
 
     function removePane(idx: number) {
+        keepFocusBeside(idx);
         extraPanes[idx]?.dispose();
         extraPanes = extraPanes.filter((_, i) => i !== idx);
         extraPaneRefs = extraPaneRefs.filter((_, i) => i !== idx);
@@ -375,6 +389,7 @@
     }
 
     function closeAllExtraPanes() {
+        keepFocusBeside(0);
         for (const pane of extraPanes) pane.dispose();
         extraPanes = [];
         extraPaneRefs = [];
