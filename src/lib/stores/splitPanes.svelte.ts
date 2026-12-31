@@ -89,6 +89,10 @@ export class PaneState {
     // The last landed passage that had verses: what the layout saves.
     #reopenAt: PaneLocation | null = null;
     #annotations = new BookAnnotations();
+    // Reads of the chapter's people and places are numbered in the order they
+    // began; this is the one whose result is on screen.
+    #enrichmentReads = 0;
+    #enrichmentShown = 0;
     #disposed = false;
 
     constructor(loc: Partial<PaneLocation> = {}) {
@@ -284,13 +288,25 @@ export class PaneState {
      * Who's here panel light up without a reload. A result that lands after
      * a newer chapter load has started is dropped, and so is one for verses
      * that are no longer on screen (called mid-move, it reads the old chapter).
+     * The three datasets land one by one, so reads for one chapter overlap: one
+     * that began earlier may have found a table still empty, and never replaces
+     * a later one's result. A read that fails is made once more, since nothing
+     * else asks before the next move.
      */
     async refreshEnrichment(): Promise<void> {
         const isCurrent = this.#chapterLoad.current();
         const verses = this.verses;
         if (verses.length === 0) return;
-        const ent = await getEntitiesForChapter(verses.map((v) => v.osisId));
-        if (!isCurrent() || this.verses !== verses) return;
+        const read = ++this.#enrichmentReads;
+        const isWanted = () => isCurrent() && this.verses === verses && read > this.#enrichmentShown;
+        const osisIds = verses.map((v) => v.osisId);
+        const ent = await getEntitiesForChapter(osisIds).catch((err) => {
+            if (!isWanted()) throw err;
+            console.warn('[reader] Reading the chapter\'s people, places and events failed; reading them again:', err);
+            return getEntitiesForChapter(osisIds);
+        });
+        if (!isWanted()) return;
+        this.#enrichmentShown = read;
         this.enrichment = ent;
     }
 

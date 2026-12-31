@@ -209,7 +209,11 @@
     $effect(() => {
         const key = ENTITY_DATASETS.map((id) => datasetStatus.isInstalled(id)).join();
         if (entitiesInstalledKey !== undefined && key !== entitiesInstalledKey) {
-            untrack(() => { void pane.refreshEnrichment(); });
+            untrack(() => {
+                pane.refreshEnrichment().catch((err) => {
+                    console.warn('[reader] Could not load the chapter\'s people, places and events:', err);
+                });
+            });
         }
         entitiesInstalledKey = key;
     });
