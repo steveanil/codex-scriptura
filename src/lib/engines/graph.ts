@@ -37,6 +37,7 @@ import {
     getPlaceById,
     getEventById,
     getBookConnectionMatrix,
+    getInstalledDataset,
 } from '@codex-scriptura/db';
 
 // ─── Constants ────────────────────────────────────────────
@@ -429,11 +430,12 @@ export async function getChapterConnections(book: string): Promise<ChapterConnec
 // ─── Book-level density matrix ────────────────────────────
 
 /**
- * In-process cache for the book cross-reference density matrix. The
- * matrix is a shipped aggregate (issue #38); it changes only when that
- * dataset is reinstalled, and the seeder clears this cache when it is.
+ * In-process cache for the book cross-reference density matrix, with the
+ * receipt it was read under. The matrix is a shipped aggregate (issue #38);
+ * it changes only when that dataset is reinstalled. The seeder clears this
+ * cache then, but only in its own tab; the receipt is every tab's.
  */
-let _matrixCache: BookConnectionMatrix | null = null;
+let _matrixCache: { copy: string; matrix: BookConnectionMatrix } | null = null;
 
 /** Drop the cached matrix, e.g. when the cross-references dataset is (re)installed. */
 export function clearBookMatrixCache(): void {
@@ -452,9 +454,11 @@ export function clearBookMatrixCache(): void {
  * matrix.get('Matt')?.get('Isa'); // NT quotations of Isaiah from Matthew
  */
 export async function getBookCrossReferenceMatrix(): Promise<BookConnectionMatrix> {
-    if (_matrixCache) return _matrixCache;
+    const receipt = await getInstalledDataset('book-matrix');
+    const copy = receipt ? `${receipt.version}:${receipt.contentHash ?? ''}` : '';
+    if (_matrixCache?.copy === copy) return _matrixCache.matrix;
     const matrix = await getBookConnectionMatrix();
     // An empty matrix means the dataset has not landed yet (issue #244); do not remember it
-    if (matrix.size > 0) _matrixCache = matrix;
+    if (matrix.size > 0) _matrixCache = { copy, matrix };
     return matrix;
 }

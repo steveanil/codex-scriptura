@@ -13,17 +13,20 @@ export type TopicSummary = { id: string; name: string; refCount: number };
 /**
  * In-memory name index for topic search. Topic records carry their full
  * outline (~4 MB across ~5,300 topics), so matching against live Dexie
- * reads per keystroke would deserialize all of it every time; the static
- * dataset never changes within a session, so one lazy load is enough.
+ * reads per keystroke would deserialize all of it every time. It is kept
+ * with the receipt it was read under, so an update is noticed, by another
+ * tab as well.
  */
-let _topicIndex: TopicSummary[] | null = null;
+let _topicIndex: { copy: string; index: TopicSummary[] } | null = null;
 
 async function topicIndex(): Promise<TopicSummary[]> {
-    if (_topicIndex) return _topicIndex;
+    const receipt = await db.datasets.get('naves-topics');
+    const copy = receipt ? `${receipt.version}:${receipt.contentHash ?? ''}` : '';
+    if (_topicIndex?.copy === copy) return _topicIndex.index;
     const index = (await db.topics.toArray()).map(({ id, name, refCount }) => ({ id, name, refCount }));
     // An empty table is not worth remembering: the dataset may still be
     // streaming in behind a live reader (issue #244).
-    if (index.length > 0) _topicIndex = index;
+    if (index.length > 0) _topicIndex = { copy, index };
     return index;
 }
 

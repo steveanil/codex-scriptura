@@ -24,7 +24,7 @@
 <SettingsCard id="credits" kicker="Credits">
     <p class="note">Every text and dataset in Codex Scriptura is open data. This is what each one is, where it came from and under which terms, as recorded when it was built.</p>
     {#if datasetStatus.resourceCatalogStale}
-        <p class="note stale" role="status">This device could not refresh the catalog on the last start, so an entry may lag the installed data.</p>
+        <p class="note stale" role="status">This device could not store all of the catalog, so an entry may lag the installed data.</p>
     {/if}
 
     {#if error}
