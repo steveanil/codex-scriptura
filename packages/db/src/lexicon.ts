@@ -42,8 +42,10 @@ export interface LexiconMatch extends LexiconEntry {
  * query as a whole word or phrase ("sin" does not match "sincerely"), or
  * whatever `opts.gloss` accepts. Then, only when no gloss matches, entries
  * whose transliteration has a word starting with the query ("agap" finds
- * agápē). Last, entries with a lemma form starting with it ("αγαπ" finds
- * ἀγάπη), whether or not a gloss matched; in both, exact matches lead
+ * agápē); with `opts.otherSpellings` also beside glosses that only name the
+ * query, but then only those that have it as a word, whole ("ohel", a tent,
+ * beside Ohel). Last, entries with a lemma form starting with it ("αγαπ"
+ * finds ἀγάπη), whether or not a gloss matched; in both, exact matches lead
  * (see closeness below). Query and fields are folded first:
  * lower case, accents, breathings and vowel points dropped, final letters
  * written as usual.
@@ -109,7 +111,9 @@ export async function searchLexicon(query: string, opts: LexiconSearchOptions = 
     // lemma match stays: a few glosses cite a Greek or Hebrew word
     // ("with G2192 (ἔχω)"), and typing that word must still find its entry.
     // Where the glosses only name the word ("Ohel, an Israelite") it is not
-    // English, and ohel, a tent, stays beside the name.
-    return [...strongs, ...glosses, ...(english ? [] : translits.flat()), ...lemmas.flat(),
+    // English, and ohel, a tent, stays beside the name; a word that merely
+    // begins with it does not: beside Sina, sinapi is as wrong as for "sin".
+    const beside = glosses.length > 0 ? translits.slice(0, 2) : translits;
+    return [...strongs, ...glosses, ...(english ? [] : beside.flat()), ...lemmas.flat(),
         ...(english ? [] : [...respelled.whole, ...respelled.part])];
 }

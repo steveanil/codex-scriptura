@@ -183,6 +183,11 @@ describe.runIf(available)('golden lexicon lookups', () => {
             }
         }, 60_000);
 
+        it('a name does not bring words that only begin like it', async () => {
+            // sinapi, mustard
+            expect((await shown('sina')).asTyped).toEqual(['G4614']);
+        });
+
         it('the looser comparison finds the word and few others', async () => {
             expect((await shown('ruach')).respelled).toEqual(['H7306', 'H7307', 'H7308']);
             expect((await shown('shalom')).respelled).toEqual(['H7965']);

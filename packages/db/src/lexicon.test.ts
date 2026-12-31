@@ -33,6 +33,7 @@ beforeAll(async () => {
         entry('H3590', 'כִּידוֹד', 'kiydowd', 'a flame'),
         entry('H168', 'אוֹהֶל', 'ohel', 'a tent (as clearly conspicuous from a distance)'),
         entry('H169', 'אוֹהֶל', 'Ohel', 'Ohel, an Israelite'),
+        entry('O1', 'q', 'oheliym', 'y'),
         // Exact-match fixtures: the longer name sorts first in table order
         entry('C1', 'בֵּית אֵל', "Beyth-'El", 'Bethel'),
         entry('C2', 'בַּיִת', 'bayith', 'house'),
@@ -178,6 +179,8 @@ describe('searchLexicon', () => {
 
         it('a name spelled like a word does not hide the word', async () => {
             expect(await marked('ohel')).toEqual(['H169', 'H168']);
+            // oheliym only begins with it, and is found while no gloss names the query
+            expect(await marked('oheliy')).toEqual(['O1']);
             // Beside a gloss that is English it stays out, as mustard does for "sin"
             expect(await marked('ohel', /\b(?:ohel|linen)\b/gi)).toEqual(['G4616', 'H169']);
             expect(ids(await searchLexicon('ohel'))).toEqual(['H169']);
