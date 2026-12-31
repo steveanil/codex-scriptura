@@ -151,10 +151,11 @@ export function parseAlignment(align: string | undefined): AlignedSpan[] {
 
 /**
  * The alignment spans that may be shown as renderings of their numbers, each
- * with those numbers only. Every view of the originals (number search, Word
- * Study, comparison) reads them from here, so that none shows what another
- * leaves out. A `word-type` tagging (issue #576) puts a neighbour's number on
- * most function words, and the number of a function word on its neighbours.
+ * with those numbers only. A tagging per word is returned as the verse has
+ * it. A `word-type` tagging (issue #576) puts a neighbour's number on most
+ * function words, and the number of a function word on its neighbours; both
+ * are left out here, where the number search, Word Study and the comparison
+ * all read, so that for such a tagging none shows what another leaves out.
  */
 export function renderingSpans(verse: Pick<VerseRecord, 'text' | 'align'>, tagging: StrongsTagging | undefined): AlignedSpan[] {
     const spans = parseAlignment(verse.align);
