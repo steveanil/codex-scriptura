@@ -149,6 +149,8 @@ describe('two tabs that need the same dataset', () => {
         asked = [];
         const updates = [two.retryDataset('translation:asv'), two.retryDataset('translation:asv')];
         await waiting('ASV');
+        // Takes the same steps after them, so when it is through both are in the queue
+        await two.retryDataset('cross-references');
         await two.removeTranslation('ASV');
         await Promise.all(updates);
         expect([await two.db.datasets.get('translation:asv'), await two.db.verses.where('translationId').equals('ASV').count()]).toEqual([undefined, 0]);
