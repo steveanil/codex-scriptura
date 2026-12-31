@@ -42,6 +42,19 @@ describe('deleteWithUndo', () => {
         expect(toast.items.map((t) => t.message)).toEqual(['Highlight restored']);
     });
 
+    it('Undo that fails says so and can be tried again: these are the only copies left', async () => {
+        vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+        const undone = vi.fn();
+        await deleteWithUndo(['a'], [ann('a', 'note')], undone);
+        db.saveAnnotation.mockRejectedValueOnce(new Error('disk full'));
+        await toast.act(toast.items[0].id);
+        expect(toast.items.map((t) => [t.message, t.action?.label])).toEqual([['Note could not be restored', 'Try again']]);
+        expect(undone).not.toHaveBeenCalled();
+        await toast.act(toast.items[0].id);
+        expect(toast.items.map((t) => t.message)).toEqual(['Note restored']);
+        expect(undone).toHaveBeenCalledOnce();
+    });
+
     it('names one record by its type', async () => {
         await deleteWithUndo(['t'], [ann('t', 'theme')]);
         expect(toast.items.map((t) => t.message)).toEqual(['Theme tag deleted']);

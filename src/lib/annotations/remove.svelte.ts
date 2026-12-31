@@ -22,14 +22,17 @@ export async function deleteWithUndo(ids: string[], known: Annotation[], onUndon
     if (records.length === 0) return;
     const noun = DELETED_NOUN[records[0].type] ?? 'Annotation';
     const what = records.length === 1 ? noun : `${records.length} ${noun.toLowerCase()}s`;
-    toast.show(`${what} deleted`, {
-        action: {
-            label: 'Undo',
-            run: async () => {
-                for (const r of records) await saveAnnotation(r);
-                onUndone?.();
-                toast.show(`${what} restored`);
-            },
-        },
-    });
+    const undo = async () => {
+        try {
+            for (const r of records) await saveAnnotation(r);
+        } catch (err) {
+            console.error('[annotations] Undo failed:', err);
+            // These records are the only copies left
+            toast.show(`${what} could not be restored`, { action: { label: 'Try again', run: undo } });
+            return;
+        }
+        onUndone?.();
+        toast.show(`${what} restored`);
+    };
+    toast.show(`${what} deleted`, { action: { label: 'Undo', run: undo } });
 }
