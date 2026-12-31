@@ -102,7 +102,7 @@
         <SegmentedControl label="Theme" options={THEME_OPTIONS} value={prefs.theme} onchange={(t) => preferences.update({ theme: t })} />
     </SettingRow>
 
-    <SettingRow label="Accent color" hint="One hue; hover, washes, highlight and button text are derived from it. The light theme darkens it just enough for readable text unless you choose one hue for both. Contrast is checked against both theme backgrounds as you type." stack>
+    <SettingRow label="Accent color" hint="One hue; hover, washes, highlight and button text are derived from it. The light theme darkens it just enough for readable text unless you choose one hue for both. The figures are for the accent itself, as text on each theme's background. They do not cover the tints made from it: with a very bright accent, text on a selected or shaded verse gets harder to read." stack>
         <div class="swatches" role="radiogroup" aria-label="Accent presets">
             {#each ACCENT_PRESETS as p (p.hex)}
                 <button
@@ -121,6 +121,7 @@
             <input class="hex-text" type="text" value={hexDraft} oninput={onHexInput} spellcheck="false" maxlength="7" aria-label="Accent hex" aria-invalid={hexInvalid} />
         </label>
         <div class="contrast" aria-live="polite">
+            <span>Accent as text:</span>
             <b class:ok={darkRatio >= AA_TEXT} class:warn={darkRatio < AA_TEXT}>{darkRatio >= AA_TEXT ? 'AA' : 'Fails AA'} {formatRatio(darkRatio)} on dark</b>
             <b class:ok={!lightFails} class:warn={lightFails}>{lightFails ? `${formatRatio(lightRatio)} on light - fails AA` : `AA ${formatRatio(lightRatio)} on light`}{lightAccent !== prefs.accentColor ? ` (${lightAccent})` : ''}</b>
             {#if lightFails}

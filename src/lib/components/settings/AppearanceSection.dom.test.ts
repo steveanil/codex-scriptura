@@ -62,3 +62,11 @@ describe('AppearanceSection light accent (#456)', () => {
         expect(darken()).not.toBeNull();
     });
 });
+
+it('the figures say what they measure: the accent as text, not text on the tints made from it (#479)', async () => {
+    // Passes as text on the dark page; muted text on its tint does not
+    preferences.update({ accentColor: '#ffff00' });
+    const { getByText } = render(AppearanceSection);
+    expect(document.querySelector('.contrast')!.textContent).toMatch(/^\s*Accent as text:\s*AA 1\d\.\d:1 on dark/);
+    expect(getByText(/The figures are for the accent itself.*They do not cover the tints made from it/)).toBeTruthy();
+});
