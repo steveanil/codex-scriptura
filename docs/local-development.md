@@ -93,4 +93,4 @@ A suite takes the server on its port only when it is this checkout's own. A prev
 
 A second dev server, `pnpm check` or `pnpm build` in the same checkout reloads the pages of a running suite, which then fails.
 
-A suite says `ALL PASS` only when every check it planned ran and passed. One that stops early exits 1 and says how far it got, and what a run cannot measure is listed as `NOT MEASURED`. A new suite passes its number of checks to `makeChecker({ plan })`; when you add a check, raise it. No suite needs the Internet Archive; `E2E_NETWORK=1` also checks that a link to a scan still resolves there.
+A suite says `ALL PASS` only when as many checks ran as it planned, and all passed. It counts them and does not know what each one looks at. One that stops early exits 1 and says how far it got, and what a run cannot measure is listed as `NOT MEASURED`. A new suite passes its number of checks to `makeChecker({ plan })`; when you add a check, raise it. No suite needs the Internet Archive; `E2E_NETWORK=1` also checks that a link to a scan still resolves there.

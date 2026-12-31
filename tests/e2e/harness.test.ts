@@ -99,7 +99,7 @@ describe('the profile a suite runs on', () => {
         mkdirSync(join(mine, 'Default'), { recursive: true });
         const r = launchOn(mine);
         expect(r.started).toBe(false);
-        expect(r.said).toContain(`${mine} is not a profile of the browser suites`);
+        expect(r.said).toContain(`${mine} holds a profile without the mark of the browser suites`);
         expect(readdirSync(mine)).toEqual(['Default']);
     });
 

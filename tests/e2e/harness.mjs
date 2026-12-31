@@ -38,7 +38,7 @@ function claimProfile(profile) {
     const mark = path.join(profile, PROFILE_MARK);
     if (fs.existsSync(mark)) return;
     if (path.resolve(profile) !== OWN_PROFILE && fs.existsSync(profile) && fs.readdirSync(profile).length > 0) {
-        throw new Error(`${profile} is not a profile of the browser suites, and they clear the notes and settings of the one they run on. Name a new or empty directory`);
+        throw new Error(`${profile} holds a profile without the mark of the browser suites, and they clear the notes and settings of the one they run on. Name a new or empty directory`);
     }
     fs.mkdirSync(profile, { recursive: true });
     fs.writeFileSync(mark, '');
