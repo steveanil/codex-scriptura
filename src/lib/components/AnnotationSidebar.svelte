@@ -36,9 +36,11 @@
         translationId: string;
         /**
          * anchors: explicit OSIS ids (scratch pad promotion); absent = anchor to the pane selection.
-         * shown: whether the draft is still in front of the reader. If not, a failure is the host's to say, and the text its to keep.
+         * draft.inEditor: the editor it was saved from still has it, with whatever was written since, and says itself what
+         * went wrong. If not, a failure is the host's to say, and the text its to keep.
+         * draft.unchanged: nothing was written since.
          */
-        onSaveNote: (text: string, tags: string[], anchors: string[] | undefined, shown: () => boolean) => Promise<void>;
+        onSaveNote: (text: string, tags: string[], anchors: string[] | undefined, draft: { inEditor: () => boolean; unchanged: () => boolean }) => Promise<void>;
         /** Writes an edited record (from the edit module) in place. */
         onUpdateAnnotation: (ann: Annotation) => Promise<void>;
         onDeleteAnnotation: (id: string) => Promise<void>;
@@ -54,6 +56,8 @@
     let prefillAnchors = $state<string[] | null>(null);
     /** The editor on screen: none, or another one, once the drawer was closed. */
     let editor = $state<ReturnType<typeof NoteEditor>>();
+    /** Which draft it is: another selection begins a new one, and so does a passage from the pad. */
+    let draft = 0;
     let consumedPrefillRequest = 0;
 
     // ── Editing an existing card (one at a time) ──────────
@@ -113,6 +117,7 @@
         if (prefillAnchors) return; // prefill targets explicit anchors, not the selection
         noteText = '';
         tags = [];
+        draft++;
     });
 
     $effect(() => {
@@ -125,6 +130,7 @@
             noteText = prefill.text;
             tags = [];
             prefillAnchors = [...prefill.anchors];
+            draft++;
             activeTab = 'chapter';
         }
     });
@@ -142,11 +148,11 @@
     async function submitNote(): Promise<string | null> {
         const err = noteContentError(noteText, tags);
         if (err) return err;
-        const text = noteText, tagged = tags, asked = editor;
-        const untouched = () => noteText === text && tags === tagged;
-        await onSaveNote(text, $state.snapshot(tags), prefillAnchors ?? undefined, () => editor === asked && untouched());
-        // Another selection has begun a draft of its own meanwhile
-        if (!untouched()) return null;
+        const text = noteText, tagged = tags, asked = editor, mine = draft;
+        const unchanged = () => draft === mine && noteText === text && tags === tagged;
+        await onSaveNote(text, $state.snapshot(tags), prefillAnchors ?? undefined, { inEditor: () => editor === asked && draft === mine, unchanged });
+        // Another selection has begun a draft of its own meanwhile, or the reader has written on
+        if (!unchanged()) return null;
         noteText = '';
         tags = [];
         prefillAnchors = null;

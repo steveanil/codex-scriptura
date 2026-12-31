@@ -577,6 +577,49 @@ describe('a write that the database refuses', () => {
         if (what.includes('other verses')) expect(selected(0)).toEqual([22]);
     });
 
+    const reopen = leave['the drawer is closed and opened again'];
+    const type = (value: string) => fireEvent.input(field()!, { target: { value } });
+
+    it('Try again saves the first note and leaves the second one being written on the same verse alone', async () => {
+        await start(0, 'note');
+        await fireEvent.click(document.querySelector('.sidebar-overlay')!);
+        await letThrough('fail');
+        await waitFor(() => expect(toasts()).toEqual(['The note on Matt 17:19 could not be saved']));
+        await fireEvent.click(button(0, 'Note'));
+        await type('A second note');
+        await toast.act(toast.items[0].id);
+        await settle();
+        expect(await notes()).toEqual(['My words']);
+        expect(toasts()).toEqual(['Note saved']);
+        expect(selected(0)).toEqual([19]);
+        expect(field()?.value).toBe('A second note');
+        await save();
+        await waitFor(async () => expect((await notes()).sort()).toEqual(['A second note', 'My words']));
+        await waitFor(() => expect(selected(0)).toEqual([]));
+    });
+
+    it.each([['in the same editor', async () => {}], ['with the drawer closed and opened again', reopen]])('what is written %s while the note is still being saved is not wiped when it is', async (_, meanwhile) => {
+        await start(0, 'note');
+        await meanwhile();
+        await type('My words and more');
+        await letThrough();
+        await waitFor(() => expect(toasts()).toEqual(['Note saved']));
+        expect(await notes()).toEqual(['My words']);
+        expect(field()?.value).toBe('My words and more');
+    });
+
+    it('writing on while the note is being saved, and it fails: the editor says so and has all of it, so it is stored once', async () => {
+        await start(0, 'note');
+        await type('My words and more');
+        await letThrough('fail');
+        await waitFor(() => expect(editor()!.querySelector('[role="alert"]')?.textContent).toMatch(/could not be saved/));
+        expect(toasts()).toEqual([]);
+        expect(field()!.value).toBe('My words and more');
+        await save();
+        await waitFor(() => expect(toasts()).toEqual(['Note saved']));
+        expect(await notes()).toEqual(['My words and more']);
+    });
+
     it('a note from the scratch pad whose write fails behind a closed drawer keeps its text too', async () => {
         ui.requestNotePrefill('My words', ['Matt.17.19', 'Matt.17.23']);
         await waitFor(() => expect(field()?.value).toBe('My words'));

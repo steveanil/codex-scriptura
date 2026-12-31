@@ -230,8 +230,10 @@ callouts and badges it holds; one Tab goes in and one goes out
   of a tag, a note and a highlight taken off name none. A write that fails
   says so, and the selection comes back unless the reader has moved on. The
   note editor is the exception: its selection stays until the note is
-  written, because the draft goes with it. If the editor is gone when the
-  write fails, a toast has the text and offers to try again.
+  written, because the draft goes with it, and longer if the reader has
+  written on meanwhile. If the editor is gone when the write fails, a toast
+  has the text and offers to try again; that saves the text and touches
+  nothing else.
 - **Verses that follow each other on screen are one passage.** A number the
   edition leaves out between two selected verses belongs to it (Matthew 17:20
   and 22 in the BSB are 17:20-22), and verses an edition joins count as all

@@ -565,8 +565,7 @@
 
     // ─── Annotation sidebar callbacks ─────────────────────────
 
-    /** `shown`: the editor it was written in still has it in front of the reader, and says itself what went wrong. */
-    async function saveNote(text: string, tags: string[], anchors: string[] | undefined, shown: () => boolean) {
+    async function saveNote(text: string, tags: string[], anchors: string[] | undefined, draft: { inEditor: () => boolean; unchanged: () => boolean }) {
         // The pane whose toolbar opened the sidebar (issue #180) - captured
         // once so an await can't rebind the note mid-save.
         const pane = annotationPane;
@@ -581,14 +580,14 @@
 
         const write = async () => {
             await saveAnnotations(notes);
-            // Only now, because the draft goes with the selection. Verses selected since are for the next note.
-            if (!promoted && pane.selectedVerses === verses) pane.selectedVerses = [];
             toast.show('Note saved');
         };
         try {
             await write();
+            // Only now, because the draft goes with the selection. Verses selected since, and words written since, are for the next note.
+            if (!promoted && pane.selectedVerses === verses && draft.unchanged()) pane.selectedVerses = [];
         } catch (err) {
-            if (shown()) throw err;
+            if (draft.inEditor()) throw err;
             console.error('[annotations] Could not save the note:', err);
             const on = notes.map((n) => formatOsisLabel(n.verseStart) + (n.verseEnd === n.verseStart ? '' : `-${parseOsisId(n.verseEnd)?.verse}`));
             // The toast has the text from here on, not the drawer
