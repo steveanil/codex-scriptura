@@ -13,7 +13,7 @@
  * What a screen reader is sent is read off the live region. No screen
  * reader runs here.
  */
-import { BASE, ensureServer, ensureTranslationInstalled, launch, makeChecker, openReader } from './harness.mjs';
+import { BASE, ensureServer, ensureTranslationInstalled, launch, makeChecker, openReader, waitForAsync } from './harness.mjs';
 
 const server = await ensureServer();
 const { check, finish } = makeChecker({ plan: 159 });
@@ -147,6 +147,13 @@ const duplicateIds = () => page.evaluate(() => {
 // ─── One pane ─────────────────────────────────────────────────
 
 await openReader(page);
+// On a new profile the reader opens long before the rest of the library is in. Until then no name is marked and no commentary there
+await waitForAsync(page, async () => {
+    const db = await new Promise((res, rej) => { const r = indexedDB.open('codex-scriptura'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const held = await new Promise((res, rej) => { const r = db.transaction('datasets').objectStore('datasets').getAllKeys(); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    db.close();
+    return ['persons', 'places', 'events', 'dictionary', 'commentary:catena-aurea'].every((id) => held.includes(id));
+}, { timeout: 600000, interval: 1000, what: 'the library to be installed' });
 for (const [layer, on] of [['Entities', false], ['Cross-references', false], ['Footnotes', true], ['Verse numbers', true]]) await setLayer(layer, on);
 await listen();
 {
@@ -309,6 +316,7 @@ await listen();
     await setLayer('Entities', true);
     await clickVerse(1);
     await press('Escape');
+    await page.waitForSelector('.verse[data-verse="3"] mark.entity', { state: 'attached' });
     let from = await wordIn(3, 'God');
     await dragFrom(from, await wordIn(4, 'light'));
     let text = await takeSelection();
