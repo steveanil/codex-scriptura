@@ -202,7 +202,7 @@ just source quality:
    field. Files from unpinnable hosts (eBible.org, a.openbible.info serve only the latest build)
    are verified against accepted SHA-256 checksums in `core/source-checksums.ts` - the fetch
    fails loudly on any change, leaves the accepted file where it is and keeps the new build beside
-   it, under the name its message gives (it ends in `.refused`). A changed checksum is a report, never a silent update: save a copy of the
+   it, under the name its message gives (it ends in `.refused`; the next forced fetch of the same file replaces it). A changed checksum is a report, never a silent update: save a copy of the
    accepted file (the host no longer serves it), put the new build in its place, review it, re-run
    imports + validation + golden tests, then accept it with `pnpm run checksums:update`.
 2. **Validation stage** *(shipped 2026-07-15; hardened 2026-07-18 and 2026-09-17, issue #321)*: `validate-texts.ts` runs at
