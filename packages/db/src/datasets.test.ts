@@ -95,8 +95,8 @@ describe('compareDataset', () => {
         expect(m.compareDataset(current, e)).toBe('current');
         expect(m.compareDataset({ ...current, version: 'other' }, e)).toBe('stale');
         expect(m.compareDataset({ ...current, contentHash: hash('zzz') }, e)).toBe('stale');
-        // Record count is a sanity check, never identity
-        expect(m.compareDataset({ ...current, recordCount: 999 }, e)).toBe('current');
+        // The identity alone is not believed: v0.4.3 wrote it over whatever number of records had arrived
+        expect(m.compareDataset({ ...current, recordCount: 999 }, e)).toBe('stale');
     });
 });
 
@@ -264,6 +264,7 @@ describe('reconciliation', () => {
                 ['nothing arrives', () => m.installDatasetStream(e(k, 'a1', 2), k.plan(), (async function* () { throw new Error('HTTP 503'); })()), /HTTP 503/],
                 ['it is a record short', () => m.installDatasetStream(e(k, 'a1', k.next.length + 1), k.plan(), inParts(k.next)), /was refused.*manifest says/],
                 ['it arrives empty', () => m.installDatasetStream(e(k, 'a1', k.next.length), k.plan(), inParts([])), /was refused.*holds 0 records/],
+                ['a record comes twice', () => m.installDatasetStream(e(k, 'a1', 2), k.plan(), inParts([k.next[0], { ...k.next[0] }])), /was refused and the installed copy kept.*f1\.json: .* is in it twice/],
             ])('stays in use, receipt and all, when %s', async (_what, update, reason) => {
                 await expect(update()).rejects.toThrow(reason);
                 expect(await held(k)).toEqual(before);
@@ -345,6 +346,34 @@ describe('reconciliation', () => {
         await expect(m.installDatasetStream(entry('cross-references', 'xr', 2), m.crossReferencePlan(), m.singlePart([sound, { ...sound, id: 'b', sourceVerse, targetVerse }])))
             .rejects.toThrow(`"b" leads from "${sourceVerse}" to "${targetVerse}", which are not two verses`);
         expect([await m.db.crossReferences.toArray(), await m.getInstalledDataset('cross-references')]).toEqual(before);
+    });
+
+    describe('a record that comes twice would be stored once and counted twice, so it is refused before anything is written', () => {
+        const PLANS: Array<[string, () => StreamInstallPlan<never>, Record<string, unknown>, Record<string, unknown>, string]> = [
+            ['genealogy', () => m.wholeTablePlan(m.db.relationships) as never, { id: 'r1', personFrom: 'a', personTo: 'b', type: 'father-of' }, { id: 'r2', personFrom: 'a', personTo: 'c', type: 'father-of' }, 'r1'],
+            ['strongs-index:ylt', () => m.strongsIndexPlan('YLT') as never, { strongsId: 'H430', osisIds: ['Gen.1.1'] }, { strongsId: 'H776', osisIds: ['Gen.1.1'] }, 'H430'],
+            ['commentary:mh', () => m.commentaryPlan('mh') as never, { id: 'a', resourceId: 'mh', chapters: ['Gen.1'] }, { id: 'b', resourceId: 'mh', chapters: ['Gen.1'] }, 'a'],
+            ['book-matrix', () => m.aggregatePlan('book-matrix') as never, { from: 'Rev', to: 'Gen', count: 1 }, { from: 'Rev', to: 'Ps', count: 1 }, 'Rev Gen'],
+            ['verse-degrees', () => m.aggregatePlan('verse-degrees') as never, { osisId: 'Gen.1.1', degree: 1 }, { osisId: 'Gen.1.2', degree: 1 }, 'Gen.1.1'],
+        ];
+        it.each(PLANS)('%s', async (id, plan, one, two, key) => {
+            const parts = async function* () { yield { records: [one, two, { ...one }] as never[], index: 0, count: 1 }; };
+            const rows = () => Promise.all(plan().tables.map((t) => t.count()));
+            const before = await rows();
+            await expect(m.installDatasetStream(entry(id, 'twice', 3), plan(), parts())).rejects.toThrow(`${id}: the install was refused, because ${id}.json: ${key} is in it twice`);
+            expect([await rows(), await m.getInstalledDataset(id)]).toEqual([before, undefined]);
+        });
+
+        it('also when it comes again in a later file', async () => {
+            const e = { ...entry('genealogy', 'twice2', 3), files: ['g1.json', 'g2.json'] };
+            const [, plan, one, two] = PLANS[0];
+            await expect(m.installDatasetStream(e, plan(), (async function* () {
+                yield { records: [one, two] as never[], index: 0, count: 2 };
+                yield { records: [one] as never[], index: 1, count: 2 };
+            })())).rejects.toThrow('g2.json: r1 is in it twice');
+            expect(await m.getInstalledDataset('genealogy')).toBeUndefined();
+            await m.db.relationships.clear();
+        });
     });
 
     it('replaces only the mismatched dataset', async () => {
