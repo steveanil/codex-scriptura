@@ -69,7 +69,8 @@ check('the service worker is active', worker === 'activated', worker);
 stopServer();
 for (const until = Date.now() + 20000; await up() && Date.now() < until;) await new Promise((r) => setTimeout(r, 200));
 await ctx.setOffline(true);
-const gone = !(await up()) && await page.evaluate(() => fetch('/data/manifest.json').then(() => false, () => true));
+// Past the HTTP cache: `vite preview` gives no lifetime, so Chrome answers by itself for a tenth of the file's age
+const gone = !(await up()) && await page.evaluate(() => fetch('/data/manifest.json', { cache: 'no-store' }).then(() => false, () => true));
 check('the network is off: neither the suite nor the page reaches the server', gone);
 let failure = '';
 await page.goto(`${BASE}/read?book=John&chapter=3`).catch((e) => { failure = String(e).split('\n')[0]; });
