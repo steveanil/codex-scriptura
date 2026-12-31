@@ -212,8 +212,8 @@ callouts and badges it holds; one Tab goes in and one goes out
   shadow, because it has to follow a verse over its lines and to show in
   forced colours. Any other control in the verse has the shared ring.
 - **What takes the focus away gives it back.** When what had it goes (the
-  toolbar after an action, the rail, the notes drawer, a verse drawn again, a
-  split pane) it returns to the verse; a menu or the palette, closed without
+  toolbar after an action, Undo after a highlight is taken off, the rail, the
+  notes drawer, a verse drawn again, a split pane) it returns to the verse; a menu or the palette, closed without
   going anywhere, returns it to what opened it. Back and the trail return to
   the verse a keyboard reader left, and to the scroll place for everyone else.
 - **A pointer never puts the focus in the text**, and then the arrows scroll

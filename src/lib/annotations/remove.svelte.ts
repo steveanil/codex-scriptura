@@ -14,17 +14,22 @@ const DELETED_NOUN: Partial<Record<Annotation['type'], string>> = {
 /**
  * The records are snapshotted before the delete so undo is a plain
  * re-save; ids the caller's pane doesn't know are deleted without undo.
+ * `onUndone` is for the focus: the Undo button that had it is gone by then.
  */
-export async function deleteWithUndo(ids: string[], known: Annotation[]) {
+export async function deleteWithUndo(ids: string[], known: Annotation[], onUndone?: () => void) {
     const records = $state.snapshot(known.filter((a) => ids.includes(a.id)));
     for (const id of ids) await deleteAnnotation(id);
     if (records.length === 0) return;
     const noun = DELETED_NOUN[records[0].type] ?? 'Annotation';
-    const label = records.length === 1 ? `${noun} deleted` : `${records.length} ${noun.toLowerCase()}s deleted`;
-    toast.show(label, {
+    const what = records.length === 1 ? noun : `${records.length} ${noun.toLowerCase()}s`;
+    toast.show(`${what} deleted`, {
         action: {
             label: 'Undo',
-            run: async () => { for (const r of records) await saveAnnotation(r); },
+            run: async () => {
+                for (const r of records) await saveAnnotation(r);
+                onUndone?.();
+                toast.show(`${what} restored`);
+            },
         },
     });
 }

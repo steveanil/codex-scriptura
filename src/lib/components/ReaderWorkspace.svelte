@@ -557,7 +557,8 @@
     }
 
     async function handleDeleteAnnotations(pane: PaneState, ids: string[]) {
-        await deleteWithUndo(ids, pane.allBookAnnotations);
+        // A pane closed since then is not found, which makes it the first
+        await deleteWithUndo(ids, pane.allBookAnnotations, () => paneRefAt(extraPanes.indexOf(pane) + 1)?.returnToText());
     }
 
     // ─── Annotation sidebar callbacks ─────────────────────────

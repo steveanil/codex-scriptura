@@ -29,7 +29,17 @@ describe('deleteWithUndo', () => {
 
         await toast.act(toast.items[0].id);
         expect(db.saveAnnotation.mock.calls).toEqual([[known[0]], [known[1]]]);
-        expect(toast.items).toEqual([]);
+        expect(toast.items.map((t) => t.message)).toEqual(['2 highlights restored']);
+    });
+
+    it('Undo says what is back once it is saved, and then lets the caller take the focus', async () => {
+        const order: string[] = [];
+        db.saveAnnotation.mockImplementation(async () => { order.push('saved'); });
+        await deleteWithUndo(['a'], [ann('a', 'highlight')], () => order.push('undone'));
+        expect(order).toEqual([]);
+        await toast.act(toast.items[0].id);
+        expect(order).toEqual(['saved', 'undone']);
+        expect(toast.items.map((t) => t.message)).toEqual(['Highlight restored']);
     });
 
     it('names one record by its type', async () => {
