@@ -225,6 +225,7 @@
             book: pane0.book,
             chapter: pane0.chapter,
             scrollTop: getReaderScrollTop(),
+            verseId: paneRefAt(0)?.readingVerse(),
         });
     }
 
@@ -240,7 +241,7 @@
             if (!stillShows(0, pane0, entry.book, entry.chapter)) return;
             const scrollEl = leadScrollEl();
             if (scrollEl) scrollEl.scrollTop = entry.scrollTop;
-            if (entry.verseId) flashLead(entry.verseId);
+            paneRefAt(0)?.resumeAt(entry.verseId);
         });
     }
 
@@ -602,7 +603,7 @@
                 if (!stillShows(0, pane0, entry.book, entry.chapter)) return;
                 const scrollEl = leadScrollEl();
                 if (scrollEl) scrollEl.scrollTop = entry.scrollTop;
-                if (entry.verseId) flashLead(entry.verseId);
+                paneRefAt(0)?.resumeAt(entry.verseId);
             });
             return;
         }

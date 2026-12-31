@@ -445,6 +445,21 @@
         el.addEventListener('animationend', () => el.classList.remove('verse-flash'), { once: true });
     }
 
+    /** For the trail: the verse a keyboard reader is on. Not one that has been scrolled away since, where the scroll place says more. */
+    export function readingVerse(): number | undefined {
+        if (keyPlace?.chapter !== `${bookId}.${chapter}`) return undefined;
+        const verse = verseElement(keyPlace.verse);
+        return verse && inView(verse) ? keyPlace.verse : undefined;
+    }
+
+    /** Back in a chapter, at its old scroll place: the keyboard goes on at the verse it left, or else at the first on screen. */
+    export function resumeAt(verse: number | undefined) {
+        const at = verseElement(verse) ?? firstInView();
+        if (!at) return;
+        usedVerse = Number(at.dataset.verse);
+        if (!pointerLast && scrollEl?.contains(document.activeElement)) focusControl(verseControls(at)[0]);
+    }
+
     // ─── Verse highlighting derivations (shared logic in verse-render) ─
     // Highlights are translation-scoped: one made in ASV marks ASV's
     // wording and must not tint the same verse in a KJV pane. Legacy
@@ -513,6 +528,8 @@
     /** What was used last. A pointer never moves the focus into the text, and never makes the arrows stop scrolling. */
     let pointerLast = false;
     let pointerFocus = false;
+    /** The verse last reached with the keys and nothing pressed since, which is where a keyboard reader comes back to. */
+    let keyPlace: { chapter: string; verse: number } | null = null;
 
     const controlKind = (el: Element) => (el.closest('.verse') ? el.classList[0] : 'row');
     // Set on the one number, so that a long chapter does not work it out for
@@ -534,6 +551,7 @@
         if (!verse) return;
         pointerFocus = pointerLast;
         usedVerse = Number(verse.dataset.verse);
+        keyPlace = pointerLast ? null : { chapter: `${bookId}.${chapter}`, verse: usedVerse };
         usedControl = { index: verseControls(verse).indexOf(control), kind: controlKind(control) };
         focusInsideVerse = !control.matches('.verse-num');
         if (!focusInsideVerse) verse.classList.add('in-use');
@@ -954,7 +972,7 @@
     onkeyup={() => { keyHeld = false; }}
     onblur={() => { keyHeld = false; }}
 />
-<svelte:document onpointerdowncapture={() => { pointerLast = true; }} onfocusin={followFocus} />
+<svelte:document onpointerdowncapture={() => { pointerLast = true; keyPlace = null; }} onfocusin={followFocus} />
 
 <!-- Main Body: verse text + entity panel -->
 <div class="reader-body">
