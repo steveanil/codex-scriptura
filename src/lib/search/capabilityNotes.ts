@@ -85,7 +85,7 @@ export function strongsLimitNote(searched: Capabilities[]): string | null {
     const reasons = [
         typed.length > 0
             ? `${listIds(typed)} ${typed.length === 1 ? 'gives' : 'give'} each English word one Strong's number per verse, so ${its(typed)} matching verses are counted, not occurrences. ` +
-              `Many of ${its(typed)} words have no number, so for some numbers only part of the verses are found. Most small words, like "the", are not marked.`
+              `Many of ${its(typed)} words have no number, so most numbers are found in only part of their verses. Most small words, like "the", are not marked.`
             : '',
         byVerse.length > 0 ? `The numbers in ${listIds(byVerse)} belong to the whole verse, so ${its(byVerse)} matching verses are counted and no word is marked.` : '',
         unknown.length > 0 ? `${notKnown(unknown)}, so ${its(unknown)} matching verses are counted, not occurrences.` : '',

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { anchorShare, lemmaRecall, lemmaSets, shareBelow1000, uniformRepeats, wrongLanguage, type Anchor, type TaggedVerse } from './strongs-quality.js';
+import { anchorShare, lemmaRecall, lemmaSets, mostlyForeign, shareBelow1000, uniformRepeats, wrongLanguage, type Anchor, type TaggedVerse } from './strongs-quality.js';
 
 // Synthetic fixtures, not corpus data. `faulty` has the shape of the defect
 // in eBible's ASV and BSB tagging (issue #562): no number below 1000, and
@@ -53,6 +53,16 @@ describe("semantic checks of Strong's tagging reject the #562 defect shape", () 
         expect(wrongLanguage(sound)).toEqual([]);
         expect(wrongLanguage([{ ...sound[1], lemmas: 'G4226 H4428' }])).toEqual(['Matt.2.2']);
         expect(wrongLanguage([{ ...sound[1], align: '[[25,29,"G935 H4428"]]' }])).toEqual(['Matt.2.2']);
+    });
+});
+
+describe('numbers of another verse (issue #601)', () => {
+    const verse = (osisId: string, lemmas?: string): TaggedVerse => ({ osisId, text: '', ...(lemmas ? { lemmas } : {}) });
+    const original = lemmaSets([verse('Ps.51.1', 'H2603 H430 H7230'), verse('Ps.51.2', 'H3526 H5771'), verse('Ps.51.3', 'H6588 H3045')]);
+
+    it('a verse with the numbers of the one two above is found, one with a stray number or none is not', () => {
+        expect(mostlyForeign([verse('Ps.51.1', 'H1732'), verse('Ps.51.2'), verse('Ps.51.3', 'H2603 H430')], original)).toEqual(['Ps.51.1', 'Ps.51.3']);
+        expect(mostlyForeign([verse('Ps.51.1', 'H2603 H430 H136'), verse('Ps.51.3', 'H6588 H1'), verse('Tob.1.1', 'H1')], original)).toEqual([]);
     });
 });
 

@@ -85,6 +85,12 @@ export type SourceDataset = {
      * Only domains listed here are eligible for merge operations.
      */
     precedence: Partial<Record<SourceDomain, number>>;
+    /**
+     * The verse numbering the source's Strong's numbers follow, where it is not that of its verses (issue #601).
+     * `bhs`: every verse has the numbers of the Hebrew-Bible verse with the same number. The importer then keeps only
+     * those that are the verse's own (importers/strongs-numbering.ts).
+     */
+    strongsNumbering?: 'bhs';
     /** Version string or commit hash of the dataset as imported */
     version?: string;
     /**

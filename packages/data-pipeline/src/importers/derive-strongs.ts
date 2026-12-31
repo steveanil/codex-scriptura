@@ -103,6 +103,11 @@ export type WlcVerse = {
     segments: Array<{ kjv: string; tokens: string[] }>;
 };
 
+/** Whether verse 1 of a Psalm holds the title before its text: morphhb marks where the English verse of the same number begins. */
+export function opensWithTitle(v: WlcVerse): boolean {
+    return v.preNote.length > 0 && /^Ps\.\d+\.1$/.test(v.osisId) && v.segments[0]?.kjv === v.osisId;
+}
+
 /**
  * Parse one morphhb book file into per-verse token segments.
  *
@@ -176,9 +181,7 @@ export function mapWlcToEnglish(wlcVerses: WlcVerse[], verseMap: VerseMapData): 
     for (const v of wlcVerses) {
         if (v.segments.length > 0) {
             if (v.preNote.length > 0) {
-                const isPsalmTitle =
-                    /^Ps\.\d+\.1$/.test(v.osisId) && v.segments[0].kjv === v.osisId;
-                if (isPsalmTitle) {
+                if (opensWithTitle(v)) {
                     droppedTitles.push(v.osisId);
                 } else {
                     add(verseMap.preNoteHome.get(v.osisId) ?? v.osisId, v.preNote);

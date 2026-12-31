@@ -28,7 +28,7 @@ describe('library', () => {
             t('NEW', { strongs: true, strongsTagging: 'verse' }),
             t('NEWER', { strongs: true, aligned: true, strongsTagging: 'unknown' }),
         ], new Set());
-        expect(typed.meta).toBe("Translation · Strong's by verse, word-aligned for main words only · Public Domain");
+        expect(typed.meta).toBe("Translation · Strong's by verse, word-aligned for most main words · Public Domain");
         expect(verse.meta).toBe("Translation · Strong's by verse · Public Domain");
         expect(unknown.meta).toBe("Translation · Strong's by verse · Public Domain");
     });
