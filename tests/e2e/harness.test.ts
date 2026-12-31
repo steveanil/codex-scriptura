@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createServer } from 'node:net';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 const HARNESS = new URL('./harness.mjs', import.meta.url).href;
 
 function suite(body: string, env: Record<string, string> = {}) {
-    const run = spawnSync(process.execPath, ['--input-type=module', '-e', `import { BASE, launch, makeChecker } from ${JSON.stringify(HARNESS)};\n${body}`], { encoding: 'utf8', env: { ...process.env, ...env } });
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', `import { BASE, ensureServer, launch, makeChecker } from ${JSON.stringify(HARNESS)};\n${body}`], { encoding: 'utf8', env: { ...process.env, ...env } });
     return { code: run.status, out: run.stdout, last: run.stdout.trim().split('\n').at(-1) };
 }
 
@@ -112,6 +113,20 @@ describe('running suites side by side', () => {
     it('takes the port from E2E_PORT, and :5199 without it', () => {
         expect(suite(`console.log(BASE);`, { E2E_PORT: '5321' }).last).toBe('http://localhost:5321');
         expect(suite(`console.log(BASE);`, { E2E_PORT: '' }).last).toBe('http://localhost:5199');
+    });
+
+    it('takes the server that is there only when it serves this checkout', async () => {
+        const port = await new Promise<number>((done) => { const s = createServer().listen(0, () => { const { port } = s.address() as { port: number }; s.close(() => done(port)); }); });
+        /** A server that is up and gives `answer` for the page every dev server hands out from its own source. */
+        const against = (answer: string) => suite(`
+            const { createServer } = await import('node:http'); const { readFileSync } = await import('node:fs');
+            const server = createServer((req, res) => { if (req.url === '/read') return res.end('<html>'); ${answer} });
+            await new Promise((r) => server.listen(${port}, r));
+            console.log(await ensureServer().then((s) => 'taken: ' + s, (e) => 'refused: ' + e.message)); process.exit();`, { E2E_PORT: String(port) }).last;
+        expect(against(`res.end(readFileSync(req.url.slice('/@fs'.length)));`)).toBe('taken: null');
+        // Vite does not give out the files of another checkout, and a preview answers everything with the app
+        expect(against(`res.writeHead(403).end();`)).toMatch(/^refused: the server on :\d+ does not serve /);
+        expect(against(`res.end('<html>');`)).toMatch(/^refused: /);
     });
 
     it('no suite writes the port itself, and every one says how many checks it has', () => {

@@ -5,7 +5,7 @@
  * persistent profile in .e2e/chrome-profile so IndexedDB seeding (1-2 min
  * on first run) is paid once, not per run. The dev service worker serves
  * stale modules, so it is always blocked. Starts the dev server on :5199
- * itself if nothing is listening.
+ * itself if nothing is listening, and refuses the server of another checkout.
  *
  * E2E_PORT and E2E_PROFILE=/abs/dir choose another port and profile. Suites
  * run side by side on one server started beforehand, with a profile each,
@@ -64,9 +64,16 @@ async function serverUp() {
     }
 }
 
-/** Returns the spawned dev-server process, or null if one was already running. It is stopped with the suite, however that ends. */
+/** A page every dev server of this checkout hands out as it is written. */
+const APP_PAGE = fs.realpathSync(fileURLToPath(new URL('../../src/app.html', import.meta.url)));
+
+/** Returns the spawned dev-server process, or null if this checkout's was already running. It is stopped with the suite, however that ends. */
 export async function ensureServer() {
-    if (await serverUp()) return null;
+    if (await serverUp()) {
+        const page = await fetch(`${BASE}/@fs${APP_PAGE}`).then((res) => (res.ok ? res.text() : ''));
+        if (page !== fs.readFileSync(APP_PAGE, 'utf8')) throw new Error(`the server on :${PORT} does not serve ${path.dirname(path.dirname(APP_PAGE))}, so the suite would test other code. Stop it, or set E2E_PORT to a free port`);
+        return null;
+    }
     const proc = spawn('pnpm', ['dev', '--port', String(PORT), '--strictPort'], {
         stdio: 'ignore',
         detached: true,
