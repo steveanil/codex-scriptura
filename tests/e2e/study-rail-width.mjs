@@ -10,7 +10,7 @@
  * override). Desktop sizes only; the phone sheet is
  * covered by the commentary suites.
  */
-import { atRest, BASE, ensureServer, launch, makeChecker, openReader } from './harness.mjs';
+import { atRest, BASE, ensureServer, launch, makeChecker, openReader, settingsSaved } from './harness.mjs';
 
 const server = await ensureServer();
 const { check, finish } = makeChecker({ plan: 396 });
@@ -168,6 +168,7 @@ try {
             }
         }
         await setPanes(1);
+        await settingsSaved(page);
         check(`rail ${railWidth}: the narrow splits left the saved width as it was`, (await savedWidth()) === railWidth, `${await savedWidth()}`);
         await page.setViewportSize({ width: 1440, height: 900 });
         await settle();
@@ -216,6 +217,7 @@ try {
             seen.push(`${w}: ${Math.abs(m.rail.width - m.body.width) < 1 ? 'over the text' : `${r0(m.rail.width)}px beside it`}`);
         }
         const m = await measure(0);
+        await settingsSaved(page);
         check('window narrowed past the threshold and widened again: the saved width is unchanged and shown again', (await savedWidth()) === before && Math.abs(m.rail.width - before) < 1, `${seen.join(', ')}; saved ${await savedWidth()}`);
         await clickClose(0);
     }
