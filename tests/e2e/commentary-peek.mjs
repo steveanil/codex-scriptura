@@ -95,8 +95,8 @@ async function load(book, ch) {
 async function openRail() {
     if (await page.locator('.study-rail').count() === 0) await tap('.rail-toggle-btn');
     await page.waitForSelector('.study-rail');
-    // The empty rail's list moves once more when the chapter's people and places have been read, and until then "Who's here" takes no tap
-    if (await page.locator('.rail-empty').count()) await page.locator('.rail-empty-item:enabled', { hasText: "Who's here" }).waitFor({ timeout: 15000 }).catch(() => { throw new Error(`the chapter's people and places had not reached the rail within 15 s; the app said ${said.at(-1) ?? 'nothing'}`); });
+    // The empty rail's list moves once more when the chapter's people and places have been read and it gives their number
+    if (await page.locator('.rail-empty').count()) await page.locator('.rail-empty-item', { hasText: /\d+ people, places and events in this chapter/ }).waitFor({ timeout: 15000 }).catch(() => { throw new Error(`the chapter's people and places had not reached the rail within 15 s; the app said ${said.at(-1) ?? 'nothing'}`); });
     await rest();
 }
 /** A tap on the scrim above the sheet hides the rail and keeps its tabs. */
