@@ -20,13 +20,11 @@
     let hexInvalid = $state(false);
     $effect(() => { hexDraft = prefs?.accentColor ?? ''; hexInvalid = false; });
 
-    // Theme backgrounds come from app.css at runtime, not from constants
-    // that could drift from it.
-    let darkBg = $state(themeBackground('dark'));
+    const darkBg = themeBackground('dark');
     // Light is measured on the surface the resolver darkens against (a hovered
     // row), so a stored light accent that only passes on the page reads as failing.
     let lightSurface = $state(lightAccentSurface());
-    onMount(() => { darkBg = themeBackground('dark'); lightSurface = lightAccentSurface(); });
+    onMount(() => { lightSurface = lightAccentSurface(); });
     // Same resolver as the layout, so the readout is what the light theme renders.
     const lightAccent = $derived(resolveAccent({ accentColor: prefs?.accentColor ?? '#5e9ed6', accentColorLight: prefs?.accentColorLight }, 'light'));
     const darkRatio = $derived(contrastRatio(prefs?.accentColor ?? '#5e9ed6', darkBg));
@@ -102,7 +100,7 @@
         <SegmentedControl label="Theme" options={THEME_OPTIONS} value={prefs.theme} onchange={(t) => preferences.update({ theme: t })} />
     </SettingRow>
 
-    <SettingRow label="Accent color" hint="One hue; hover, washes, highlight and button text are derived from it. The light theme darkens it just enough for readable text unless you choose one hue for both. The figures are for the accent itself, as text on each theme's background. They do not cover the tints made from it: with a very bright accent, text on a selected or shaded verse gets harder to read." stack>
+    <SettingRow label="Accent color" hint="One hue; hover, washes, highlight and button text are derived from it. The light theme darkens it just enough for readable text unless you choose one hue for both. The figures are for the accent itself as text, not for text on its tints: a very bright accent makes a selected or shaded verse harder to read." stack>
         <div class="swatches" role="radiogroup" aria-label="Accent presets">
             {#each ACCENT_PRESETS as p (p.hex)}
                 <button

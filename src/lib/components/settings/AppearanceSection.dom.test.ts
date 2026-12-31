@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { preferences } from '$lib/stores/preferences.svelte';
@@ -68,5 +69,21 @@ it('the figures say what they measure: the accent as text, not text on the tints
     preferences.update({ accentColor: '#ffff00' });
     const { getByText } = render(AppearanceSection);
     expect(document.querySelector('.contrast')!.textContent).toMatch(/^\s*Accent as text:\s*AA 1\d\.\d:1 on dark/);
-    expect(getByText(/The figures are for the accent itself.*They do not cover the tints made from it/)).toBeTruthy();
+    expect(getByText(/The figures are for the accent itself as text, not for text on its tints/)).toBeTruthy();
+});
+
+it.each(['light', 'dark'])('both figures are right while the page is in the %s theme', (theme) => {
+    const css = readFileSync('src/app.css', 'utf8');
+    const block = (selector: string) => css.slice(css.indexOf(`\n${selector} {`)).split('\n}')[0] + '\n}';
+    const style = document.head.appendChild(document.createElement('style'));
+    style.textContent = block(':root') + block('[data-theme="light"]');
+    document.documentElement.dataset.theme = theme;
+    try {
+        render(AppearanceSection);
+        const figures = [...document.querySelectorAll('.contrast b')].map((b) => b.textContent);
+        expect(figures).toEqual(['AA 6.5:1 on dark', 'AA 4.6:1 on light (#426f96)']);
+    } finally {
+        style.remove();
+        delete document.documentElement.dataset.theme;
+    }
 });
