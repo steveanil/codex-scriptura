@@ -55,7 +55,7 @@
     }
 
     // ── Fonts ─────────────────────────────────────────────
-    // Newsreader and Instrument Sans are the bundled defaults (app.css @import);
+    // Newsreader and Instrument Sans are the bundled defaults (web fonts, asked for in app.html);
     // the rest are common system fonts. If the saved value isn't listed (e.g. a
     // legacy pref), append it so the select still displays the current choice.
     const READER_FONTS = [
