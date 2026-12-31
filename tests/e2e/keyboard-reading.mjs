@@ -353,8 +353,10 @@ await listen();
     await heard();
     await press('Tab', 'Enter');
     await inText(5);
-    a = await at();
+    // The focus is back at once; the message comes when the highlight is written, however long that takes
+    await page.waitForFunction(() => window.__heard.length > 0, null, { timeout: 5000 }).catch(() => {});
     let said = await heard();
+    a = await at();
     check('a highlight is said, and nothing else', said.join('|') === 'Verse 5 highlighted', said.join('|'));
     check('and the verse says that it has one', a.name === 'Verse 5, highlighted', a.name);
     const tint = await page.locator('.verse[data-verse="5"]').getAttribute('style');
@@ -982,6 +984,7 @@ await ensureTranslationInstalled(page, 'WEB');
     await page.setViewportSize({ width: 2300, height: 900 });
     const rail = (i) => pane(i).locator('.study-rail');
     const kinds = new Set();
+    const shows = { entities: '.section-header', entity: '.facts', commentary: '.commentary-panel', lookup: '.word-lookup-panel', lineage: '.lineage-rail' };
     const openTab = async (i, kind, how) => {
         if (await rail(i).count() === 0) await pane(i).locator('.rail-toggle-btn').click();
         await how();
@@ -989,7 +992,7 @@ await ensureTranslationInstalled(page, 'WEB');
         kinds.add(kind);
         const twice = await duplicateIds();
         const title = (await rail(i).locator('.rail-title').textContent()).trim();
-        check(`pane ${i + 1} with ${kind} open: no id occurs twice`, twice.length === 0, twice.join() || title);
+        check(`pane ${i + 1} with ${kind} open: no id occurs twice`, twice.length === 0 && await rail(i).locator(shows[kind]).count() > 0, twice.join() || title);
     };
     const commentary = (i) => async () => {
         if (await rail(i).locator('.rail-empty').count()) return rail(i).locator('.rail-empty-item', { hasText: 'Commentary' }).click();
