@@ -25,6 +25,7 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { dataDir } from './core/paths.js';
 import { verifyChecksum } from './core/checksums.js';
+import { fetchWhole, putInPlace } from './core/download.js';
 
 // a.openbible.info serves only the latest build - no commit pinning possible.
 // The import-runs audit records when it was consumed.
@@ -48,38 +49,35 @@ async function main(): Promise<void> {
         return;
     }
 
-    // Download zip
-    if (FORCE || !fs.existsSync(zipPath)) {
-        console.log('[fetch-crossrefs] Downloading cross-references.zip ...');
-        const res = await fetch(ZIP_URL);
+    // The accepted sum is that of the text, so the zip is unpacked aside and
+    // neither file is replaced before the text has passed it.
+    const work = fs.mkdtempSync(path.join(outDir, 'unpack-'));
+    try {
+        let zip = zipPath;
+        if (FORCE || !fs.existsSync(zipPath)) {
+            console.log('[fetch-crossrefs] Downloading cross-references.zip ...');
+            zip = path.join(work, 'cross-references.zip');
+            fs.writeFileSync(zip, await fetchWhole(ZIP_URL));
+        }
 
-        if (!res.ok) {
+        console.log('[fetch-crossrefs] Extracting ...');
+        execSync(`unzip -o "${zip}" -d "${work}"`, { stdio: 'pipe' });
+
+        const extracted = path.join(work, 'cross_references.txt');
+        if (!fs.existsSync(extracted)) {
             throw new Error(
-                `HTTP ${res.status} fetching ${ZIP_URL}\n` +
-                `Download manually and place cross_references.txt in data/texts/openbible/`
+                `Expected cross_references.txt after extraction but file not found.\n` +
+                `Check the zip contents and update the extraction path.`
             );
         }
 
-        const buffer = Buffer.from(await res.arrayBuffer());
-        fs.writeFileSync(zipPath, buffer);
-        const kb = (buffer.length / 1024).toFixed(1);
-        console.log(`[fetch-crossrefs] Saved: cross-references.zip (${kb} KB)`);
+        // a.openbible.info serves only the latest build (no pin possible) -
+        // refuse silent upstream changes (issue #30).
+        putInPlace(extracted, txtPath, (file) => verifyChecksum('openbible/cross_references.txt', file));
+        if (zip !== zipPath) fs.renameSync(zip, zipPath);
+    } finally {
+        fs.rmSync(work, { recursive: true, force: true });
     }
-
-    // Extract
-    console.log('[fetch-crossrefs] Extracting ...');
-    execSync(`unzip -o "${zipPath}" -d "${outDir}"`, { stdio: 'pipe' });
-
-    if (!fs.existsSync(txtPath)) {
-        throw new Error(
-            `Expected cross_references.txt after extraction but file not found.\n` +
-            `Check the zip contents and update the extraction path.`
-        );
-    }
-
-    // a.openbible.info serves only the latest build (no pin possible) -
-    // refuse silent upstream changes (issue #30).
-    verifyChecksum('openbible/cross_references.txt', txtPath);
 
     const lines = fs.readFileSync(txtPath, 'utf-8').split('\n').length;
     console.log(`[fetch-crossrefs] Extracted: cross_references.txt (${lines} lines)`);

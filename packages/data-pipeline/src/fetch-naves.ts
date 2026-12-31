@@ -22,6 +22,7 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { dataDir } from './core/paths.js';
 import { verifyChecksum } from './core/checksums.js';
+import { fetchWhole, saveDownload } from './core/download.js';
 
 const ZIP_URL = 'https://crosswire.org/ftpmirror/pub/sword/packages/rawzip/Nave.zip';
 const outDir = path.join(dataDir, 'texts', 'naves');
@@ -45,21 +46,14 @@ async function main(): Promise<void> {
 
     if (FORCE || !fs.existsSync(zipPath)) {
         console.log('[fetch-naves] Downloading Nave.zip ...');
-        const res = await fetch(ZIP_URL);
-        if (!res.ok) {
-            throw new Error(
-                `HTTP ${res.status} fetching ${ZIP_URL}\n` +
-                `Download manually and place Nave.zip in data/texts/naves/`
-            );
-        }
-        const buffer = Buffer.from(await res.arrayBuffer());
-        fs.writeFileSync(zipPath, buffer);
+        const buffer = await fetchWhole(ZIP_URL);
+        // CrossWire publishes in place (no pin possible) - refuse silent
+        // upstream changes (issue #30).
+        saveDownload(zipPath, buffer, (file) => verifyChecksum('naves/Nave.zip', file));
         console.log(`[fetch-naves] Saved: Nave.zip (${(buffer.length / 1024).toFixed(1)} KB)`);
+    } else {
+        verifyChecksum('naves/Nave.zip', zipPath);
     }
-
-    // CrossWire publishes in place (no pin possible) - refuse silent
-    // upstream changes (issue #30).
-    verifyChecksum('naves/Nave.zip', zipPath);
 
     console.log('[fetch-naves] Extracting ...');
     execSync(`unzip -o "${zipPath}" -d "${outDir}"`, { stdio: 'pipe' });

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { dataDir } from './core/paths.js';
 import { verifyChecksum } from './core/checksums.js';
+import { fetchWhole, saveDownload } from './core/download.js';
 
 /**
  * Downloads Bible translation source XML files from public repositories.
@@ -93,19 +94,9 @@ const FILES: Array<{ url: string; local: string; note: string; checksumKey?: str
 
 const outDir = path.join(dataDir, 'texts');
 
-async function downloadFile(url: string, localPath: string): Promise<void> {
-    const res = await fetch(url);
-    if (!res.ok) {
-        throw new Error(`HTTP ${res.status} fetching ${url}`);
-    }
-    const buffer = Buffer.from(await res.arrayBuffer());
-    fs.writeFileSync(localPath, buffer);
-    return;
-}
-
-async function downloadAndExtractZip(url: string, localPath: string): Promise<void> {
+async function downloadAndExtractZip(url: string, localPath: string): Promise<Buffer> {
     const zipPath = localPath + '.zip';
-    await downloadFile(url, zipPath);
+    fs.writeFileSync(zipPath, await fetchWhole(url));
 
     // Extract the USFX XML from the zip - look for the *_usfx.xml file
     const tmpDir = localPath + '_tmp';
@@ -126,7 +117,7 @@ async function downloadAndExtractZip(url: string, localPath: string): Promise<vo
             );
         }
 
-        fs.copyFileSync(path.join(tmpDir, usfxFile), localPath);
+        return fs.readFileSync(path.join(tmpDir, usfxFile));
     } finally {
         // Clean up temp files
         fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -150,14 +141,8 @@ async function download(
 
     console.log(`[fetch] Downloading ${note} ...`);
 
-    const isZip = url.endsWith('.zip');
-    if (isZip) {
-        await downloadAndExtractZip(url, localPath);
-    } else {
-        await downloadFile(url, localPath);
-    }
-
-    if (checksumKey) verifyChecksum(checksumKey, localPath);
+    const text = url.endsWith('.zip') ? await downloadAndExtractZip(url, localPath) : await fetchWhole(url);
+    saveDownload(localPath, text, checksumKey ? (file) => verifyChecksum(checksumKey, file) : undefined);
 
     const kb = (fs.statSync(localPath).size / 1024).toFixed(1);
     console.log(`[fetch] Saved: ${path.basename(localPath)} (${kb} KB)`);

@@ -13,6 +13,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir } from './core/paths.js';
+import { fetchWhole, saveDownload } from './core/download.js';
+import { parsePinnedPlaces } from './importers/enrich-places.js';
 
 const outputDir = path.join(dataDir, 'texts', 'openbible');
 
@@ -24,10 +26,11 @@ const GEOCODING_COMMIT = '7eb18a5ee62f27b9b93bd6689ea272d76dd23b8f';
 /** Pass --force to re-download files that are already present. */
 const FORCE = process.argv.includes('--force');
 
-const FILES = [
+const FILES: Array<{ url: string; dest: string; check?: (file: string) => void }> = [
     {
         url: `https://raw.githubusercontent.com/openbibleinfo/Bible-Geocoding-Data/${GEOCODING_COMMIT}/data/ancient.jsonl`,
         dest: 'ancient.jsonl',
+        check: (file) => void parsePinnedPlaces(fs.readFileSync(file, 'utf-8')),
     },
     {
         url: `https://raw.githubusercontent.com/openbibleinfo/Bible-Geocoding-Data/${GEOCODING_COMMIT}/license.txt`,
@@ -35,7 +38,7 @@ const FILES = [
     },
 ];
 
-async function download(url: string, destPath: string): Promise<void> {
+async function download(url: string, destPath: string, check?: (file: string) => void): Promise<void> {
     const file = path.basename(destPath);
     if (!FORCE && fs.existsSync(destPath)) {
         const kb = (fs.statSync(destPath).size / 1024).toFixed(0);
@@ -44,20 +47,15 @@ async function download(url: string, destPath: string): Promise<void> {
     }
 
     console.log(`[fetch-openbible] Downloading: ${file} ...`);
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-    // Named only once complete: a file that is there is not downloaded again (issue #598)
-    const partial = `${destPath}.part`;
-    fs.writeFileSync(partial, Buffer.from(await res.arrayBuffer()));
-    fs.renameSync(partial, destPath);
+    saveDownload(destPath, await fetchWhole(url), check);
     const kb = (fs.statSync(destPath).size / 1024).toFixed(0);
     console.log(`[fetch-openbible] Saved: ${file} (${kb} KB)`);
 }
 
 async function run(): Promise<void> {
     fs.mkdirSync(outputDir, { recursive: true });
-    for (const { url, dest } of FILES) {
-        await download(url, path.join(outputDir, dest));
+    for (const { url, dest, check } of FILES) {
+        await download(url, path.join(outputDir, dest), check);
     }
     console.log('[fetch-openbible] Done.');
 }

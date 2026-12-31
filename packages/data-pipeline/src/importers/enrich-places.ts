@@ -210,6 +210,17 @@ export function parseOpenBibleJsonl(content: string): OpenBibleRow[] {
     return results;
 }
 
+/** The places of the pinned file, or an error when `content` gives fewer. */
+export function parsePinnedPlaces(content: string): OpenBibleRow[] {
+    const rows = parseOpenBibleJsonl(content);
+    if (rows.length < PINNED_PLACES) {
+        throw new Error(
+            `[enrich-places] ancient.jsonl gives ${rows.length} places with coordinates and the pinned file has ${PINNED_PLACES}: it is empty, cut off or not the file.\n${DOWNLOAD_AGAIN}`
+        );
+    }
+    return rows;
+}
+
 function isJson(text: string): boolean {
     try {
         JSON.parse(text);
@@ -579,12 +590,7 @@ export function runEnrichPlaces(paths: EnrichPlacesPaths): void {
     }
 
     const places: Place[] = JSON.parse(fs.readFileSync(paths.placesJson, 'utf-8'));
-    const obRows = parseOpenBibleJsonl(fs.readFileSync(paths.openBibleJsonl, 'utf-8'));
-    if (obRows.length < PINNED_PLACES) {
-        throw new Error(
-            `[enrich-places] ancient.jsonl gives ${obRows.length} places with coordinates and the pinned file has ${PINNED_PLACES}: it is empty, cut off or not the file.\n${DOWNLOAD_AGAIN}`
-        );
-    }
+    const obRows = parsePinnedPlaces(fs.readFileSync(paths.openBibleJsonl, 'utf-8'));
 
     console.log(`[enrich-places] Loaded ${places.length} Theographic places`);
     console.log(`[enrich-places] Loaded ${obRows.length} OpenBible records from ancient.jsonl`);
