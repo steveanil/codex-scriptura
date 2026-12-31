@@ -16,7 +16,7 @@
 import { BASE, ensureServer, ensureTranslationInstalled, launch, makeChecker, openReader } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish } = makeChecker();
+const { check, finish } = makeChecker({ plan: 157 });
 
 const ctx = await launch();
 const page = await ctx.newPage();
@@ -59,15 +59,18 @@ async function goToVerse(n) {
     for (let i = 1; i < n; i++) await press('ArrowDown');
 }
 
-/** Everything put in the live region from now on. */
+/** Everything put in the live regions from now on: the app's log and its toasts. */
 async function listen() {
     await page.evaluate(() => {
         window.__heard ??= [];
         window.__heard.length = 0;
         if (window.__listening) return;
         window.__listening = true;
-        new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.textContent?.trim()) window.__heard.push(n.textContent.trim()); })
-            .observe(document.querySelector('[role="log"]'), { childList: true, subtree: true });
+        const hear = new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) {
+            const words = (n.querySelector?.('.toast-message') ?? n).textContent?.trim();
+            if (words) window.__heard.push(words);
+        } });
+        for (const region of document.querySelectorAll('[role="log"], .toaster')) hear.observe(region, { childList: true, subtree: true });
     });
 }
 const heard = async () => { await settle(900); return page.evaluate(() => window.__heard.splice(0)); };
@@ -86,6 +89,7 @@ async function open(book, chapter) {
     await page.goto(`${BASE}/read?book=${book}&chapter=${chapter}`);
     await page.waitForSelector(`.verse[data-osis="${book}.${chapter}.1"]`, { timeout: 30000 });
     await settle(500);
+    await listen();
 }
 async function setLayer(label, on) {
     await page.click('.layers-btn');
@@ -110,6 +114,30 @@ async function clickVerse(n, { shift = false, scope = pane(0) } = {}) {
     if (shift) await page.keyboard.up('Shift');
     await settle(100);
 }
+/** The middle of a word in verse n, for the mouse. */
+const wordIn = (n, word, scope = pane(0)) => scope.locator(`.verse[data-verse="${n}"]`).evaluate((el, word) => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let t = w.nextNode(); t; t = w.nextNode()) {
+        const k = t.textContent.indexOf(word);
+        if (k < 0) continue;
+        const r = document.createRange(); r.setStart(t, k); r.setEnd(t, k + word.length);
+        const b = r.getBoundingClientRect();
+        return { x: b.left + b.width / 2, y: b.top + b.height / 2, inName: !!t.parentElement.closest('mark') };
+    }
+    throw new Error(`no "${word}" in the verse`);
+}, word);
+/** Press at one point, move to another, let go, as a hand does. */
+async function dragFrom(a, b) {
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.waitForTimeout(60);
+    await page.mouse.move(a.x + 12, a.y + 6, { steps: 4 });
+    await page.mouse.move(b.x, b.y, { steps: 12 });
+    await page.mouse.up();
+    await settle(400);
+}
+const takeSelection = () => page.evaluate(() => { const t = getSelection().toString(); getSelection().removeAllRanges(); return t; });
+const scrolled = (i = 0) => pane(i).locator('.reader-content').evaluate((e) => Math.round(e.scrollTop));
 const duplicateIds = () => page.evaluate(() => {
     const seen = new Map();
     for (const e of document.querySelectorAll('[id]')) seen.set(e.id, (seen.get(e.id) ?? 0) + 1);
@@ -210,6 +238,73 @@ await listen();
     await press('Escape');
 }
 
+{
+    // A toolbar button pressed with the mouse, then a key
+    await clickVerse(4);
+    const copy = await page.locator('.selection-toolbar .action-btn', { hasText: 'Copy' }).evaluate((e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+    await page.mouse.click(...copy);
+    await press('Escape');
+    await settle();
+    const top = await scrolled();
+    await press('ArrowDown', 'ArrowDown');
+    await settle(400);
+    const a = await at();
+    check('a mouse reader who presses Copy and then Escape is not put into the text: the arrows scroll', (await selected()).length === 0 && a.place === 'page' && await scrolled() > top, `${top} to ${await scrolled()}; ${say(a)}`);
+}
+{
+    // Dragging: a number to the scratch pad, and a text selection that starts on a name
+    await page.click('#scratch-pad-toggle');
+    await page.waitForSelector('.scratch-pad.open');
+    await settle(500);
+    const pad = page.locator('#scratch-pad-text');
+    const before = await pad.inputValue();
+    const into = await pad.evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 80 }; });
+    const numberOf = (n) => pane(0).locator(`.verse[data-verse="${n}"] .verse-num`).evaluate((e) => { e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    await pad.fill('');
+    await page.evaluate(() => document.activeElement.blur());
+    await dragFrom(await numberOf(2), into);
+    check('a verse number is dragged to the scratch pad', /Gen 1:2 /.test(await pad.inputValue()), JSON.stringify((await pad.inputValue()).slice(-30)));
+    await pad.fill('');
+    await goToVerse(5);
+    await dragFrom(await numberOf(5), into);
+    let a = await at();
+    check('and the number of the verse the keyboard is on', /Gen 1:5 /.test(await pad.inputValue()), JSON.stringify((await pad.inputValue()).slice(-30)));
+    check('a drag leaves the text its one Tab stop', await page.locator('.verse-flow [tabindex="0"]').count() === 1 && await page.locator('.verse-num:not([tabindex])').count() === 0, say(a));
+    await pad.fill(before);
+    await press('Control+Shift+KeyP');
+    await page.waitForSelector('.scratch-pad.open', { state: 'detached', timeout: 5000 }).catch(() => {});
+    await page.evaluate(() => document.activeElement.blur());
+
+    const lookedUp = async (n, word) => {
+        const p = await wordIn(n, word);
+        await page.mouse.dblclick(p.x, p.y);
+        await page.waitForSelector('.study-rail .rail-title', { timeout: 5000 }).catch(() => {});
+        await settle(400);
+        const title = await page.locator('.study-rail .rail-title').textContent({ timeout: 500 }).catch(() => 'no rail');
+        if (await page.locator('.study-rail .rail-close').count()) await page.click('.study-rail .rail-close');
+        await page.evaluate(() => getSelection().removeAllRanges());
+        return title.trim();
+    };
+    const plain = await lookedUp(3, 'God');
+    check('a double-click on a name looks it up', plain === 'God', plain);
+    await setLayer('Entities', true);
+    await clickVerse(1);
+    await press('Escape');
+    let from = await wordIn(3, 'God');
+    await dragFrom(from, await wordIn(4, 'light'));
+    let text = await takeSelection();
+    check('a text selection can start on a name with the Entities layer on', from.inName && text.length > 20 && await page.locator('.study-rail').count() === 0 && (await selected()).length === 0, JSON.stringify(text.slice(0, 50)));
+    const named = await lookedUp(3, 'God');
+    check('and a double-click there still opens it', named === 'God', named);
+    await setLayer('Entities', false);
+    await open('Gen', 10);
+    from = await wordIn(2, 'Japheth');
+    await dragFrom(from, await wordIn(3, 'Gomer'));
+    text = await takeSelection();
+    check('and on a name of the Table of Nations with no layer on', from.inName && text.length > 15, JSON.stringify(text.slice(0, 50)));
+    await open('Gen', 1);
+}
+
 // ─── The toolbar ──────────────────────────────────────────────
 {
     await goToVerse(5);
@@ -234,17 +329,27 @@ await listen();
     a = await at();
     check('Clear gives the focus back to the verse', (await selected()).length === 0 && onVerse(a, 5) && a.ring, say(a));
 
-    await press('Space', 'Tab', 'Enter');
+    await heard();
+    await press('Space');
+    await heard();
+    await press('Tab', 'Enter');
     await inText(5);
     a = await at();
+    let said = await heard();
+    check('a highlight is said, and nothing else', said.join('|') === 'Verse 5 highlighted', said.join('|'));
+    check('and the verse says that it has one', a.name === 'Verse 5, highlighted', a.name);
     const tint = await page.locator('.verse[data-verse="5"]').getAttribute('style');
     check('a highlight is saved, and the focus goes back to the verse', /background-color/.test(tint ?? '') && onVerse(a, 5), `${tint}; ${say(a)}`);
-    await press('Space', 'Tab', 'ArrowRight');
+    await press('Space');
+    await heard();
+    await press('Tab', 'ArrowRight');
     await seek('ArrowRight', (a) => a.name === 'Remove highlight');
     await press('Enter');
     await inText(5);
     await page.waitForFunction(() => !/background/.test(document.querySelector('.verse[data-verse="5"]').getAttribute('style') ?? ''), null, { timeout: 5000 }).catch(() => {});
     check('and taken off again from the keyboard', !/background/.test(await page.locator('.verse[data-verse="5"]').getAttribute('style') ?? '') && onVerse(await at(), 5), say(await at()));
+    said = await heard();
+    check('that is one message too, and the verse is "Verse 5" again', said.join('|') === 'Highlight deleted' && (await at()).name === 'Verse 5', `${said.join('|')}; ${(await at()).name}`);
 
     await press('Space', 'Tab');
     await seek('ArrowRight', (a) => a.name === 'Theme');
@@ -273,15 +378,18 @@ await listen();
     await page.keyboard.type('Keyboard suite note');
     await press('Escape');
     check('Escape in the drawer leaves the selection and the draft', (await selected()).join() === '2' && await page.inputValue('.annotation-sidebar textarea') === 'Keyboard suite note');
+    await heard();
     await press('Control+Enter');
     await page.waitForSelector('.verse[data-verse="2"] .verse-num.has-note', { timeout: 5000 });
-    await settle();
+    const saved = await heard();
+    check('a saved note is one message', saved.join('|') === 'Note saved', saved.join('|'));
     a = await at();
     check('once saved the focus is still in the drawer', a.place === 'drawer', say(a));
     await press('Enter');
     await inText(2);
     a = await at();
     check('closing the drawer goes back to the verse', await page.locator('.annotation-sidebar').count() === 0 && onVerse(a, 2) && a.ring, say(a));
+    check('which says that it has a note', a.name === 'Verse 2, has a note', a.name);
     await press('Space', 'Tab');
     await seek('ArrowRight', (a) => a.name === 'Edit note');
     await press('Enter');
@@ -383,9 +491,11 @@ await listen();
     let a = await at();
     const name = a.name;
     check('with it on, Right goes to a name', a.kind === 'entity' && a.verse === named, say(a));
+    await heard();
     await press('Enter');
     await page.waitForSelector('.study-rail');
-    await settle(400);
+    let said = await heard();
+    check('opening a name says what opened', said.join('|') === `${(await page.locator('.rail-title').textContent()).trim()} opened in the study rail`, said.join('|'));
     a = await at();
     check('Enter opens the name in the rail, the focus stays on it', a.kind === 'entity' && a.name === name && (await page.locator('.rail-title').textContent()) !== '', say(a));
     await press('Tab');
@@ -394,16 +504,29 @@ await listen();
     await inText(named);
     a = await at();
     check('closing the rail goes back to the name', await page.locator('.study-rail').count() === 0 && a.kind === 'entity' && a.name === name && a.ring, say(a));
+    // With the layer off a name is a control only while its own tab is in front: pressing it closes the tab
+    await press('Enter');
+    await page.waitForSelector('.study-rail');
     await setLayer('Entities', false);
+    await goToVerse(named);
+    await seek('ArrowRight', (a) => a.kind === 'entity', 5);
+    await heard();
+    await press('Enter');
+    await page.waitForSelector('.study-rail', { state: 'detached', timeout: 5000 }).catch(() => {});
+    said = await heard();
+    a = await at();
+    check('pressing it again closes it, says so, and leaves the focus on its verse', await page.locator('.study-rail').count() === 0 && a.place === 'text' && a.verse === named && said.join('|') === `${name} closed`, `${say(a)}; ${said.join('|')}`);
 
     await open('Gen', 10);
     await goToVerse(1);
     await press('ArrowRight');
     a = await at();
     check('a name of the Table of Nations is a control with the layer off', a.kind === 'entity' && a.verse === 1, say(a));
+    await heard();
     await press('Enter');
     await page.waitForSelector('.lineage-active');
-    await settle(400);
+    said = await heard();
+    check('its lineage is said too', said.join('|') === `Lineage of ${a.name} opened in the study rail`, said.join('|'));
     const b = await at();
     check('its verse is drawn again and the focus is still on it', b.kind === 'entity' && b.name === a.name && b.ring, say(b));
     await page.click('.study-rail .rail-close');
@@ -445,6 +568,160 @@ await listen();
     a = await at();
     check('closing the commentary goes back to the verse, still selected', onVerse(a, 5) && (await selected()).join() === '5' && a.ring, say(a));
     await press('Escape');
+}
+
+// ─── Coming back ──────────────────────────────────────────────
+{
+    await open('Ps', 119);
+    await setLayer('Cross-references', true);
+    /** From verse n with the keys: its badge, its first passage, and there. */
+    const follow = async (n) => {
+        await goToVerse(n);
+        await seek('ArrowRight', (a) => a.kind === 'xref-indicator', 10);
+        await press('Enter');
+        await page.waitForSelector('.xref-row');
+        await press('ArrowRight', 'Enter');
+        await page.waitForFunction(() => !document.querySelector('.verse[data-osis="Ps.119.1"]'), null, { timeout: 10000 });
+        await settle(600);
+    };
+    const cameBack = async () => { await page.waitForSelector('.verse[data-osis="Ps.119.1"]', { timeout: 10000 }); await settle(900); };
+    await follow(100);
+    check('a passage followed from Psalm 119:100 has the focus', (await at()).place === 'text', say(await at()));
+    await press('Alt+ArrowLeft');
+    await cameBack();
+    let a = await at();
+    check('Back is on verse 100 again, on screen, with its ring', onVerse(a, 100) && (await verseSeen()).ok && (await verseSeen()).ring, `${say(a)}; ${(await verseSeen()).detail}`);
+    await press('ArrowDown');
+    check('and Down goes on from there', onVerse(await at(), 101), say(await at()));
+
+    // The keyboard's verse was scrolled away with the wheel before leaving
+    await goToVerse(3);
+    await page.mouse.move(500, 500);
+    await page.mouse.wheel(0, 5000);
+    await settle(600);
+    let place = await scrolled();
+    await press('Control+k');
+    await page.waitForFunction(() => document.activeElement?.closest('.palette'), null, { timeout: 5000 });
+    await page.keyboard.type('John 3');
+    await page.waitForFunction(() => /Jump to reference/.test(document.querySelector('.palette')?.textContent ?? ''), null, { timeout: 5000 });
+    await press('Enter');
+    await page.waitForSelector('.verse[data-osis="John.3.1"]', { timeout: 10000 });
+    await settle(600);
+    await tabIntoText();
+    await press('Alt+ArrowLeft');
+    await cameBack();
+    a = await at();
+    check('a verse scrolled away before leaving is not jumped to: the old place, on a verse on screen', Math.abs(await scrolled() - place) < 200 && a.place === 'text' && a.verse > 20 && (await verseSeen()).ok, `${place}, then ${await scrolled()}; ${say(a)}; ${(await verseSeen()).detail}`);
+    await setLayer('Cross-references', false);
+
+    // A mouse reader comes back to the scroll place, and the focus stays on the page
+    const middleOf = (loc) => loc.evaluate((e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+    await page.evaluate(() => document.activeElement.blur());
+    await clickVerse(await page.evaluate(() => { const c = document.querySelector('.reader-content').getBoundingClientRect(); return Number([...document.querySelectorAll('.verse')].find((v) => v.getBoundingClientRect().top > c.top + 100)?.dataset.verse); }));
+    await page.mouse.move(500, 500);
+    await page.mouse.wheel(0, -1500);
+    await settle(600);
+    place = await scrolled();
+    await page.mouse.click(...await middleOf(page.locator('#next-chapter')));
+    await page.waitForSelector('.verse[data-osis="Ps.120.1"]', { timeout: 10000 });
+    await settle(600);
+    await page.mouse.click(...await middleOf(page.locator('.breadcrumb-back-btn')));
+    await cameBack();
+    a = await at();
+    check('a mouse reader comes back to the same scroll place, not into the text', place > 1000 && await scrolled() === place && a.place !== 'text' && await page.locator('.verse.in-use').count() === 0, `${place}, then ${await scrolled()}; ${say(a)}`);
+
+    // A crumb: the focus stays outside the text, and Tab goes in at the verse
+    await open('John', 3);
+    await goToVerse(4);
+    await page.focus('#next-chapter');
+    await press('Enter');
+    await page.waitForSelector('.verse[data-osis="John.4.1"]', { timeout: 10000 });
+    await settle(400);
+    await page.locator('.breadcrumb-item', { hasText: 'John 3' }).focus();
+    await press('Enter');
+    await page.waitForSelector('.verse[data-osis="John.3.1"]', { timeout: 10000 });
+    await settle(600);
+    a = await at();
+    await tabIntoText();
+    check('back by the trail, Tab goes in at the verse left', a.place !== 'text' && onVerse(await at(), 4), `${say(a)}, then ${say(await at())}`);
+
+    // A trail saved by a build that kept no verse
+    await page.goto(`${BASE}/robots.txt`);
+    await page.evaluate(async () => {
+        const db = await new Promise((res, rej) => { const r = indexedDB.open('codex-scriptura'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+        const tx = db.transaction('kv', 'readwrite');
+        tx.objectStore('kv').put({ id: 'navHistory', value: { entries: [{ book: 'Ps', chapter: 119, scrollTop: 2400 }, { book: 'John', chapter: 3, scrollTop: 0 }], backStack: ['Ps.119', 'John.3'] } });
+        await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+        db.close();
+    });
+    await open('John', 3);
+    await page.waitForSelector('.breadcrumb-back-btn:not([disabled]):not([aria-disabled="true"])', { timeout: 5000 });
+    await tabIntoText();
+    await press('Alt+ArrowLeft');
+    await cameBack();
+    a = await at();
+    check('a trail from an older session still goes back to its place, on a verse on screen', Math.abs(await scrolled() - 2400) < 60 && a.place === 'text' && (await verseSeen()).ok, `${await scrolled()}; ${say(a)}; ${(await verseSeen()).detail}`);
+}
+{
+    // What closes gives the focus back
+    await open('John', 3);
+    await goToVerse(21);
+    for (const key of ['Escape', 'Control+k']) {
+        await press('Control+k');
+        await page.waitForFunction(() => document.activeElement?.closest('.palette'), null, { timeout: 5000 });
+        await press(key);
+        await settle();
+        const a = await at();
+        check(`the palette closed with ${key} goes back to the verse`, await page.locator('.palette').count() === 0 && onVerse(a, 21) && a.ring, say(a));
+        if (a.place !== 'text') await goToVerse(21);
+    }
+    await page.focus('.search-affordance');
+    await press('Enter');
+    await page.waitForFunction(() => document.activeElement?.closest('.palette'), null, { timeout: 5000 });
+    await press('Escape');
+    await settle();
+    let a = await at();
+    check('opened from the Search button it goes back to that', a.kind === 'search-affordance', say(a));
+
+    await page.focus('.layers-btn');
+    await press('Enter');
+    await page.waitForSelector('.layers-menu');
+    await seek('Tab', (a) => a.kind === 'layer-row', 5);
+    await press('Escape');
+    await settle();
+    a = await at();
+    check('Escape in the Layers menu goes back to its button', await page.locator('.layers-menu').count() === 0 && a.kind === 'layers-btn', say(a));
+
+    const emptyRail = async (name) => {
+        await page.focus('#study-rail-toggle');
+        await press('Enter');
+        await page.waitForSelector('.rail-empty');
+        await seek('Tab', (a) => a.name?.startsWith(name), 30);
+        await press('Enter');
+    };
+    await emptyRail('Commentary');
+    await page.waitForFunction(() => document.activeElement?.classList.contains('passage-ref'), null, { timeout: 15000 }).catch(() => {});
+    a = await at();
+    check('Commentary in the empty rail takes the focus to the commentary', a.place === 'rail' && a.kind === 'passage-ref', say(a));
+    await page.focus('[aria-label="Rail options"]');
+    await press('Enter');
+    await page.waitForSelector('.rail-menu');
+    await seek('Tab', (a) => /tabs|rail, keep/i.test(a.name ?? ''), 5);
+    await press('Escape');
+    await settle();
+    a = await at();
+    check('Escape in the rail\'s menu goes back to its button', await page.locator('.rail-menu').count() === 0 && a.name === 'Rail options', say(a));
+    await page.focus('.study-rail .rail-close');
+    await press('Enter');
+    await page.waitForSelector('.study-rail', { state: 'detached' });
+    await emptyRail("Who's here");
+    await page.waitForSelector('.study-rail .section-header', { timeout: 15000 });
+    await settle();
+    a = await at();
+    check('Who\'s here in the empty rail keeps the focus in the rail', a.place === 'rail', say(a));
+    await page.focus('.study-rail .rail-close');
+    await press('Enter');
+    await page.waitForSelector('.study-rail', { state: 'detached' });
 }
 
 // ─── Other ways the text can be drawn ─────────────────────────
@@ -628,6 +905,46 @@ await ensureTranslationInstalled(page, 'WEB');
     a = await at();
     check('closing it goes back to the verse in that pane', from.verse === 2 && onVerse(a, 2, 1), `${say(a)} pane ${a.pane}`);
     await press('Escape');
+}
+{
+    // Back belongs to the first pane: the focus stays in the pane it is in
+    await pane(0).locator('.pane-nav-left .nav-btn').nth(1).click();
+    await pane(0).locator('.verse[data-osis="Gen.2.1"]').waitFor({ timeout: 15000 });
+    await settle(400);
+    await pane(1).locator('.verse-num[tabindex="0"]').focus();
+    await press('Home', 'ArrowDown', 'Alt+ArrowLeft');
+    await pane(0).locator('.verse[data-osis="Gen.1.1"]').waitFor({ timeout: 15000 });
+    await settle(600);
+    let a = await at();
+    check('Alt+Left in the second pane moves the first and leaves the focus where it is', onVerse(a, 2, 1), `${say(a)} pane ${a.pane}`);
+
+    await pane(2).locator('.pane-header [aria-label="Close pane"], .pane-header .pane-close').first().focus();
+    await press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('.pane-extra').length === 1);
+    await settle(400);
+    a = await at();
+    check('closing a pane goes to the text beside it', a.place === 'text' && a.pane === 1, `${say(a)} pane ${a.pane}`);
+    await page.focus('#split-pane-btn');
+    await press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('.pane-extra .verse[data-verse="1"]').length === 2, null, { timeout: 15000 });
+    await settle(400);
+    a = await at();
+    check('adding the third pane, which takes the button away, goes to its text', a.place === 'text' && a.pane === 2, `${say(a)} pane ${a.pane}`);
+    await press('Control+\\');
+    await page.waitForFunction(() => document.querySelectorAll('.pane-extra').length === 0);
+    await settle(400);
+    a = await at();
+    check('closing the split from inside another pane goes to the first pane\'s text', a.place === 'text' && a.pane === 0, `${say(a)} pane ${a.pane}`);
+    await page.evaluate(() => document.activeElement.blur());
+    await press('Control+\\');
+    await page.waitForSelector('.pane-extra .verse');
+    await press('Control+\\');
+    await page.waitForFunction(() => document.querySelectorAll('.pane-extra').length === 0);
+    await settle(400);
+    a = await at();
+    check('with nothing focused it goes nowhere', a.place === 'page', say(a));
+    for (const n of [1, 2]) { await page.click('#split-pane-btn'); await page.waitForFunction((n) => document.querySelectorAll('.pane-extra .verse[data-verse="1"]').length === n, n, { timeout: 15000 }); }
+    await settle(400);
 }
 {
     // Every kind of rail tab, over three panes with room for text and rail
