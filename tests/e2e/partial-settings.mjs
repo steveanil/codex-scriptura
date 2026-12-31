@@ -43,6 +43,7 @@ await page.goto(`${BASE}/robots.txt`);
 const original = await settingsRecord(page);
 try {
     await settingsRecord(page, { id: 'default', activeTranslation: 'KJV' });
+    if (Object.keys(await settingsRecord(page)).length !== 2) throw new Error('the partial record is not on the device');
 
     await page.goto(`${BASE}/read?book=Gen&chapter=1`);
     const opened = await page.waitForSelector('.verse[data-osis="Gen.1.1"]', { timeout: 120000 }).then(() => true, () => false);

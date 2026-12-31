@@ -48,7 +48,7 @@ await page.waitForSelector('.reader-empty', { timeout: 60000 });
 const emptyText = (await page.locator('.reader-empty').textContent()).replace(/\s+/g, ' ').trim();
 check('empty state names the coverage gap', /OEB does not include Deuteronomy/.test(emptyText), emptyText.slice(0, 120));
 check('empty state shows the coverage note', /partial translation/.test(emptyText));
-check('the old generic line is gone', !/No verses found/.test(emptyText));
+check('no verse of another book stands there', await page.locator('.reader-content .verse').count() === 0);
 // The offers arrive after a per-translation book-list lookup
 const offer = page.locator('.reader-empty-actions button', { hasText: 'Open in KJV' });
 await offer.waitFor({ timeout: 10000 });

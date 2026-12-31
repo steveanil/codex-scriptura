@@ -44,10 +44,9 @@ check('pad starts closed', await page.locator('.scratch-pad.open').count() === 0
 await page.click('#scratch-pad-toggle');
 await padIs(true);
 check('header button opens the pad', await page.locator('.scratch-pad.open').count() === 1);
-if ((await padText().inputValue()).trim()) {
-    await page.click('#scratch-pad-clear');
-    await padHolds('');
-}
+await padText().fill('left over');
+await page.click('#scratch-pad-clear');
+await padHolds('');
 check('pad is empty after clear', (await padText().inputValue()) === '');
 
 // ── Keyboard toggle ──

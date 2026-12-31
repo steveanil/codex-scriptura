@@ -11,7 +11,7 @@
 import { atRest, BASE, ensureServer, forgetDataset, framesRun, launch, letTimersRun, makeChecker, openReader, textNow, waitForAsync, wheelOver } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish, abort } = makeChecker({ plan: 14 });
+const { check, finish, abort } = makeChecker({ plan: 15 });
 const ctx = await launch();
 const page = await ctx.newPage();
 const pageErrors = [];
@@ -158,7 +158,8 @@ try {
     for (const until = Date.now() + 60000; asked === 0 && Date.now() < until;) await page.waitForTimeout(50);
     await page.waitForSelector('#search-input');
     await letTimersRun(page, 500);
-    const early = await page.evaluate(() => ({ topic: document.querySelector('.topic-detail .topic-name')?.textContent ?? null, denied: /No topics match/.test(document.querySelector('main').innerText), search: location.search }));
+    const DENIED = 'No topics match';
+    const early = await page.evaluate((denied) => ({ topic: document.querySelector('.topic-detail .topic-name')?.textContent ?? null, denied: document.querySelector('main').innerText.includes(denied), search: location.search }), DENIED);
     check('with the topical index still downloading, the link opens no topic and the page does not say there is none', asked === 1 && early.topic === null && !early.denied && /topic=aaron/.test(early.search), `asked for ${asked} time(s), ${JSON.stringify(early)}`);
     arrive();
     const name = page.locator('.topic-detail .topic-name');
@@ -170,6 +171,9 @@ try {
     await lateRef.waitFor({ timeout: 10000 }).then(() => lateRef.click()).catch(() => {});
     await chapterShown('Exodus 28').catch(() => {});
     check('and its references open their chapters', new URL(page.url()).search === '?book=Exod&chapter=28', page.url());
+
+    await page.goto(`${BASE}/search?mode=topics&q=zzzz`);
+    check('a topic that no index has is denied in the words looked for above', await page.locator('main', { hasText: DENIED }).waitFor({ timeout: 20000 }).then(() => true, () => false));
 
     check('no page errors', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
 } catch (err) {
