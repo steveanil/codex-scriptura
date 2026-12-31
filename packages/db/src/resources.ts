@@ -10,6 +10,7 @@
 import { liveQuery, type Observable } from 'dexie';
 import type { DatasetManifest, ResourceDescriptor } from '@codex-scriptura/core';
 import { db } from './database.js';
+import { compareDataset } from './datasets.js';
 
 /**
  * Bring the catalog in line with the deploy's manifest: every descriptor
@@ -42,6 +43,30 @@ export async function syncResourceCatalog(manifest: DatasetManifest): Promise<bo
         if (stale.length > 0) await db.resources.bulkDelete(stale);
         if (changed.length > 0) await db.resources.bulkPut(changed);
         return stale.length > 0 || changed.length > 0;
+    });
+}
+
+/**
+ * Store what the manifest says of one dataset that was installed on its own,
+ * by a retry or a download, once the device holds it in that manifest's copy.
+ * The manifest is not the whole device's then: a resource held in another
+ * copy keeps its descriptor. One that has none, as on a device from before
+ * they were stored, gets it if everything held of it is this manifest's copy;
+ * otherwise it has to wait for a full run, which brings the copy as well.
+ */
+export async function describeInstalled(manifest: DatasetManifest, datasetId: string): Promise<void> {
+    await db.transaction('rw', [db.resources, db.datasets], async () => {
+        const receipts = new Map((await db.datasets.toArray()).map((r) => [r.id, r]));
+        const described = new Map((await db.resources.toArray()).map((r) => [r.id, r]));
+        const held = manifest.datasets.filter((d) => receipts.has(d.id));
+        const same = held.filter((d) => compareDataset(receipts.get(d.id), d) === 'current');
+        for (const d of same) {
+            if (receipts.get(d.id)!.resourceId !== d.resourceId) await db.datasets.update(d.id, { resourceId: d.resourceId });
+        }
+        const due = manifest.resources.filter(({ id }) => same.some((d) => d.id === datasetId && d.resourceId === id)
+            || (!described.has(id) && held.some((d) => d.resourceId === id) && held.every((d) => d.resourceId !== id || same.includes(d))));
+        const changed = due.filter((r) => JSON.stringify(r) !== JSON.stringify(described.get(r.id)));
+        if (changed.length > 0) await db.resources.bulkPut(changed);
     });
 }
 

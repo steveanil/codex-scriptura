@@ -1,5 +1,5 @@
 import { clearBookMatrixCache } from './engines/graph';
-import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, getInstalledDataset, listInstalledDatasets, installDatasetStream, wholeTablePlan, translationInstallPlan, strongsIndexPlan, removeStrongsIndex, syncResourceCatalog, commentaryPlan, type StreamInstallPlan, type DatasetTable } from '@codex-scriptura/db';
+import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, getInstalledDataset, listInstalledDatasets, installDatasetStream, wholeTablePlan, translationInstallPlan, strongsIndexPlan, removeStrongsIndex, syncResourceCatalog, describeInstalled, commentaryPlan, type StreamInstallPlan, type DatasetTable } from '@codex-scriptura/db';
 import type { VerseRecord, Translation, Person, Place, BibleEvent, DictionaryEntry, CrossReference, Relationship, LexiconEntry, Topic, RawVerse, RawCommentaryEntry, DatasetManifest, DatasetManifestEntry, BookMatrixEntry, VerseDegree, StrongsPosting } from '@codex-scriptura/core';
 import { strongsIndexDatasetId, COMMENTARY_CONTENT_FORMAT, toCommentaryEntry } from '@codex-scriptura/core';
 import { seedStatus } from './stores/seedStatus.svelte';
@@ -457,13 +457,13 @@ export async function installTranslation(id: string, onProgress?: (fraction: num
     if (!deploy) throw new Error('the library data could not be reached');
     const manifest = translationCatalog(deploy).find((m) => m.id === id);
     if (!manifest) throw new Error(`Unknown translation '${id}'`);
-    const installed = withLock(id, async (cancel) => {
+    await withLock(id, async (cancel) => {
         await seedTranslationLocked(deploy, manifest, cancel, onProgress);
         await addWantedTranslation(manifest);
         // The translation is usable without its postings; a failure is theirs alone and the next boot retries
         await run(strongsIndexLabel(manifest), strongsIndexDatasetId(manifest.id), () => seedStrongsIndexLocked(deploy, manifest, cancel));
     });
-    await Promise.all([syncDescriptors(deploy), installed]);
+    await describe(deploy, manifest.datasetId);
 }
 
 /** Take one translation off the list and leave the rest of it alone. */
@@ -528,25 +528,13 @@ async function run(label: string, id: string, task: () => Promise<void>): Promis
     }
 }
 
-/**
- * Bring the resource descriptors in line with the deploy. Every install
- * from a manifest comes with this, a retry by hand included, since that
- * manifest may be the first to reach this device: Credits is made of the
- * descriptors, and with no network a commentary is found through its own.
- *
- * A failure must not stop the content they describe, but the descriptors
- * on disk may then lag the catalog records, so surfaces prefer the latter.
- * Resolves to whether one changed.
- */
-async function syncDescriptors(manifest: DatasetManifest): Promise<boolean> {
+/** After an install of one dataset by hand: what this manifest says of it, and of nothing the device holds in another copy. */
+async function describe(manifest: DatasetManifest, id: string): Promise<void> {
     try {
-        const changed = await syncResourceCatalog(manifest);
-        datasetStatus.setResourceCatalogStale(false);
-        return changed;
+        await describeInstalled(manifest, id);
     } catch (err) {
-        console.error('[seed] Resource catalog sync failed:', err);
+        console.error(`[seed] What the catalog says of ${id} could not be stored:`, err);
         datasetStatus.setResourceCatalogStale(true);
-        return false;
     }
 }
 
@@ -560,8 +548,16 @@ async function planInstalls(manifest: DatasetManifest): Promise<InstallPlan> {
     const commentaries = commentaryCatalog(manifest);
     const active = (await getSettings().catch(() => undefined))?.activeTranslation;
     const { wanted, installed } = await reconcileWanted(catalog, active);
-    const recordsChanged = await upsertCatalog(manifest, catalog);
-    const catalogChanged = await syncDescriptors(manifest) || recordsChanged;
+    let catalogChanged = await upsertCatalog(manifest, catalog);
+    // Descriptors are metadata about content that installs below; a failure here must not stop that, but the
+    // descriptors on disk may now lag the catalog records just written, so surfaces prefer the latter
+    try {
+        if (await syncResourceCatalog(manifest)) catalogChanged = true;
+        datasetStatus.setResourceCatalogStale(false);
+    } catch (err) {
+        console.error('[seed] Resource catalog sync failed:', err);
+        datasetStatus.setResourceCatalogStale(true);
+    }
 
     const first = pickCriticalTranslation(installed.length > 0 ? installed : wanted.filter((id) => catalog.some((m) => m.id === id)), active);
     const translations = [...catalog.filter((m) => m.id === first), ...catalog.filter((m) => wanted.includes(m.id) && m.id !== first)];
@@ -656,8 +652,8 @@ export async function retryDataset(id: string, ask: () => Promise<DatasetManifes
         : id in SHARED_SEEDERS ? () => seedShared(manifest, id)
         : undefined;
     if (!task) return;
-    // Side by side: held up by the descriptors, it would get in line behind a removal asked for after it
-    await Promise.all([syncDescriptors(manifest), run(label, id, task)]);
+    await run(label, id, task);
+    await describe(manifest, id);
 }
 
 let updating: Promise<void> | null = null;

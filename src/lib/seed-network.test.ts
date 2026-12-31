@@ -436,12 +436,13 @@ function fullDeployOf(release: Release): Record<string, unknown> {
     const add = (id: string, of: ResourceDescriptor, record: object, rest: Partial<DatasetManifestEntry> = {}) => {
         const file = `${of.id}-${release}.json`;
         files[file] = [record];
-        manifest.resources.push({ ...of, version: `${of.id}-${release}` });
+        manifest.resources.push(of);
         manifest.datasets.push({ id, version, contentHash, bytes: 100, recordCount: 1, files: [file], resourceId: of.id, ...rest });
     };
     add('cross-references', resource('openbible', 'cross-references'), { id: 'x1', sourceVerse: 'Gen.1.1', targetVerse: 'John.1.1' });
     add('lexicon-greek', resource('strongs-greek', 'lexicon'), { id: 'G26', strongsNumber: 'G26', language: 'greek' });
     add(CATENA, resource('catena-aurea', 'commentary'), { id: 'john-1-1', startRef: 'John.1.1', endRef: 'John.1.2', content: `As of ${release}.` }, { contentFormat: 'codex-commentary-markdown/1' });
+    for (const of of manifest.resources) of.version = `${of.id}-${release}`;
     return files;
 }
 
@@ -483,11 +484,14 @@ describe('what a person installs by hand, after a start that got no manifest', (
         ['a lexicon', () => retryDataset('lexicon-greek'), 'strongs-greek'],
         ['a translation from the Library', async () => { await removeTranslation('ASV'); await installTranslation('ASV'); }, 'asv'],
         ['a translation whose update is tried again', () => retryDataset('translation:asv'), 'asv'],
-    ])('%s: credited after a restart with no network, and so is what was on the device before', async (_what, install, id) => {
-        await startedWithoutManifest(fullDeployOf('two'));
+    ])('%s: credited after a restart with no network, and so is what this deploy did not change, but not an older text', async (_what, install, id) => {
+        const deployed = fullDeployOf('two'), before = deployOf('one');
+        const manifest = deployed['manifest.json'] as DatasetManifest;
+        const unchanged = (d: DatasetManifestEntry) => (SHARED.includes(d.id) ? (before['manifest.json'] as DatasetManifest).datasets.find((b) => b.id === d.id)! : d);
+        await startedWithoutManifest({ ...before, ...deployed, 'manifest.json': { ...manifest, datasets: manifest.datasets.map(unchanged) } });
         await install();
         await restartOffline();
-        expect(await credited()).toEqual(expect.arrayContaining([id, 'kjv', 'theographic']));
+        expect(await credited()).toEqual([id, 'theographic'].sort());
     });
 
     it('a commentary whose descriptor cannot be stored is not installed either, says so, and can be tried again', async () => {
@@ -563,5 +567,61 @@ describe('what a person installs by hand, after a start that got no manifest', (
         await retryDataset(CATENA);
         await restartOffline();
         expect([await commentaries(), await reading()]).toEqual([[[CATENA, 'catena-aurea-three']], ['As of three.']]);
+    });
+});
+
+// The page may have been open since before a deploy, or hold an older
+// manifest than another tab. A run brings the whole device in line with one
+// manifest; what is installed by hand is one dataset, and everything else on
+// the device stays the copy it was.
+describe('what is said of the rest of the device, when one thing is installed by hand', () => {
+    const described = async () => Object.fromEntries((await getResources()).map((r) => [r.id, r.version.replace(`${r.id}-`, '')]));
+    const all = (release: Release, but: Record<string, Release> = {}) => ({ asv: release, kjv: release, theographic: release, openbible: release, 'strongs-greek': release, 'catena-aurea': release, ...but });
+
+    it.each<[string, () => Promise<void>, string]>([
+        ['a retry', () => retryDataset('events'), 'theographic'],
+        ['a download from the Library', async () => { await removeTranslation('ASV'); await installTranslation('ASV'); }, 'asv'],
+    ])('stays as it was after a deploy: %s', async (_what, install, id) => {
+        await deviceWith(fullDeployOf('one'));
+        deploy = fullDeployOf('two');
+        await install();
+        expect(await described()).toEqual(all('one', { [id]: 'two' }));
+        expect((await getInstalledDataset(CATENA))?.version).toBe(version('one'));
+    });
+
+    it('is not taken back to an older deploy by a tab that still holds its manifest', async () => {
+        await deviceWith(fullDeployOf('two'));
+        await removeTranslation('ASV');
+        resetDataManifest();
+        deploy = fullDeployOf('one');
+        await getDataManifest();
+        answers = { 'manifest.json': 'offline' };
+        await installTranslation('ASV');
+        expect(await described()).toEqual(all('two', { asv: 'one' }));
+    });
+
+    it('nor is a text whose update did not arrive given the words for the new one', async () => {
+        await deviceWith(fullDeployOf('one'));
+        deploy = fullDeployOf('two');
+        answers = { 'kjv-verses-two-part2.json': 'offline' };
+        await retryDataset('translation:kjv');
+        expect([await text('KJV'), await described()]).toEqual([['KJV one 1', 'KJV one 2'], all('one')]);
+    });
+
+    it('keeps the notice that the catalog may lag, which only a run that stored all of it takes away', async () => {
+        await deviceWith(fullDeployOf('one'));
+        await open(fullDeployOf('two'), { 'events-two.json': 'offline' });
+        const write = vi.spyOn(db.resources, 'bulkPut').mockRejectedValue(new Error('no'));
+        await seedEnhancements();
+        write.mockRestore();
+        expect(datasetStatus.resourceCatalogStale).toBe(true);
+        answers = {};
+        await retryDataset('events');
+        expect((await described()).theographic).toBe('two');
+        expect(datasetStatus.resourceCatalogStale).toBe(true);
+        await resumeEnhancements();
+        await open(deploy);
+        await seedEnhancements();
+        expect([datasetStatus.resourceCatalogStale, await described()]).toEqual([false, all('two')]);
     });
 });
