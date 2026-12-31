@@ -64,14 +64,27 @@ async function serverUp() {
     }
 }
 
+const CHECKOUT = fileURLToPath(new URL('../../', import.meta.url));
 /** A page every dev server of this checkout hands out as it is written. */
-const APP_PAGE = fs.realpathSync(fileURLToPath(new URL('../../src/app.html', import.meta.url)));
+const APP_PAGE = fs.realpathSync(path.join(CHECKOUT, 'src/app.html'));
+/** The version of the last build here. Every build has another, and `vite preview` serves it. */
+const BUILT = path.join(CHECKOUT, '.svelte-kit/output/client/_app/version.json');
 
-/** Returns the spawned dev-server process, or null if this checkout's was already running. It is stopped with the suite, however that ends. */
+/** Throw unless the server on the port is this checkout's, its dev server or a preview of its build: a suite on another one's tests other code. */
+async function isOwnServer() {
+    const text = (url) => fetch(`${BASE}${url}`).then((res) => (res.ok ? res.text() : ''));
+    if (await text(`/@fs${encodeURI(APP_PAGE)}`) === fs.readFileSync(APP_PAGE, 'utf8')) return;
+    if (fs.existsSync(BUILT) && await text('/_app/version.json') === fs.readFileSync(BUILT, 'utf8')) {
+        console.log('INFO  this is the production build in this checkout, not its source');
+        return;
+    }
+    throw new Error(`the server on :${PORT} is not of ${CHECKOUT}: it gives out neither this source nor the last build here, so the suite would test other code. Stop it, or set E2E_PORT to a free port`);
+}
+
+/** Returns the spawned dev-server process, or null if this checkout's server was already running. It is stopped with the suite, however that ends. */
 export async function ensureServer() {
     if (await serverUp()) {
-        const page = await fetch(`${BASE}/@fs${APP_PAGE}`).then((res) => (res.ok ? res.text() : ''));
-        if (page !== fs.readFileSync(APP_PAGE, 'utf8')) throw new Error(`the server on :${PORT} does not serve ${path.dirname(path.dirname(APP_PAGE))}, so the suite would test other code. Stop it, or set E2E_PORT to a free port`);
+        await isOwnServer();
         return null;
     }
     const proc = spawn('pnpm', ['dev', '--port', String(PORT), '--strictPort'], {
@@ -82,7 +95,10 @@ export async function ensureServer() {
     process.on('exit', () => { try { process.kill(-proc.pid); } catch { /* the suite stopped it itself */ } });
     for (let i = 0; i < 90; i++) {
         await new Promise((r) => setTimeout(r, 1000));
-        if (await serverUp()) return proc;
+        if (!await serverUp()) continue;
+        // Another checkout may have taken the port in the same moment, and then ours never started
+        await isOwnServer();
+        return proc;
     }
     throw new Error(`dev server did not come up on :${PORT}`);
 }
