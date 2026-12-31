@@ -12,21 +12,37 @@
  * since Chrome locks it; a second dev server in the same checkout reloads
  * every page of the first as it starts. An empty directory is a fresh
  * profile. The profile belongs to the suites: openReader clears its
- * annotations, saved searches, scratch pad and settings, so never name one
- * a person uses.
+ * annotations, saved searches, scratch pad and settings, so a directory
+ * that holds a profile no suite made is refused.
  *
  * What a suite starts from is a fixture (STUDY below). openReader makes it
  * and then checks it, so a result does not depend on what an earlier run
  * left behind (issue #481).
  */
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
 const PORT = Number(process.env.E2E_PORT || 5199);
 export const BASE = `http://localhost:${PORT}`;
 
-const PROFILE_DIR = process.env.E2E_PROFILE || fileURLToPath(new URL('../../.e2e/chrome-profile', import.meta.url));
+const OWN_PROFILE = fileURLToPath(new URL('../../.e2e/chrome-profile', import.meta.url));
+const PROFILE_DIR = process.env.E2E_PROFILE || OWN_PROFILE;
+/** Left in every profile the suites make, and copied along with it. */
+const PROFILE_MARK = 'made-by-the-e2e-suites';
+
+/** Make sure `profile` is the suites' to clear: their own directory, one they made before or an empty one. */
+function claimProfile(profile) {
+    const mark = path.join(profile, PROFILE_MARK);
+    if (fs.existsSync(mark)) return;
+    if (path.resolve(profile) !== OWN_PROFILE && fs.existsSync(profile) && fs.readdirSync(profile).length > 0) {
+        throw new Error(`${profile} is not a profile of the browser suites, and they clear the notes and settings of the one they run on. Name a new or empty directory`);
+    }
+    fs.mkdirSync(profile, { recursive: true });
+    fs.writeFileSync(mark, '');
+}
 
 /**
  * The state the suites are written against: exactly these translations
@@ -66,6 +82,7 @@ export async function ensureServer() {
 
 /** `options` adds context options, such as `{ hasTouch: true, isMobile: true }` for a touch phone. `profile` names another profile directory than the suites' own. */
 export async function launch(options = {}, profile = PROFILE_DIR) {
+    claimProfile(profile);
     const ctx = await chromium.launchPersistentContext(profile, {
         executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
         headless: true,

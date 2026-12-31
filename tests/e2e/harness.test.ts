@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 
 // What a browser suite may claim (issue #481): "ALL PASS" and exit 0 only
 // when everything it planned was checked and passed. Each case is a small
@@ -9,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 const HARNESS = new URL('./harness.mjs', import.meta.url).href;
 
 function suite(body: string, env: Record<string, string> = {}) {
-    const run = spawnSync(process.execPath, ['--input-type=module', '-e', `import { BASE, makeChecker } from ${JSON.stringify(HARNESS)};\n${body}`], { encoding: 'utf8', env: { ...process.env, ...env } });
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', `import { BASE, launch, makeChecker } from ${JSON.stringify(HARNESS)};\n${body}`], { encoding: 'utf8', env: { ...process.env, ...env } });
     return { code: run.status, out: run.stdout, last: run.stdout.trim().split('\n').at(-1) };
 }
 
@@ -68,6 +70,41 @@ describe('the browser suites\' checker', () => {
     it('what was not measured does not stand in for a failure or for a part that did not run', () => {
         expect(suite(`const { check, notMeasured, finish } = makeChecker({ plan: 5 }); check('one', false); notMeasured('the notice', 'why', 4); finish();`).code).toBe(1);
         expect(suite(`const { check, notMeasured, finish } = makeChecker({ plan: 5 }); check('one', true); notMeasured('the notice', 'why', 2); finish();`).code).toBe(1);
+    });
+});
+
+// openReader clears the settings, annotations and scratch pad of the profile it is given
+describe('the profile a suite runs on', () => {
+    const root = mkdtempSync(join(tmpdir(), 'codex-e2e-test-'));
+    afterEach(() => rmSync(root, { recursive: true, force: true }));
+    const browser = join(root, 'browser-started');
+    /** Launch on `profile` with a stand-in for Chrome that only says it was started. */
+    function launchOn(profile: string) {
+        mkdirSync(root, { recursive: true });
+        writeFileSync(join(root, 'chrome'), `#!/bin/sh\ntouch '${browser}'\n`, { mode: 0o755 });
+        const r = suite(`await launch().catch((e) => { console.log(e.message.split('\\n')[0]); });`, { E2E_PROFILE: profile, CHROME_PATH: join(root, 'chrome') });
+        return { said: r.last, started: existsSync(browser) };
+    }
+
+    it('is never one that somebody else made', () => {
+        const mine = join(root, 'mine');
+        mkdirSync(join(mine, 'Default'), { recursive: true });
+        const r = launchOn(mine);
+        expect(r.started).toBe(false);
+        expect(r.said).toContain(`${mine} is not a profile of the browser suites`);
+        expect(readdirSync(mine)).toEqual(['Default']);
+    });
+
+    it('may be a new one, an empty one, one a suite has made and a copy of that', () => {
+        const made = join(root, 'made'), empty = join(root, 'empty'), copy = join(root, 'copy');
+        expect(launchOn(made).started).toBe(true);
+        mkdirSync(empty, { recursive: true });
+        rmSync(browser);
+        expect(launchOn(empty).started).toBe(true);
+        mkdirSync(join(empty, 'Default'), { recursive: true });
+        cpSync(empty, copy, { recursive: true });
+        rmSync(browser);
+        expect(launchOn(copy).started).toBe(true);
     });
 });
 

@@ -79,7 +79,7 @@ A dataset you regenerate with the pipeline reinstalls on its own at the next loa
 
 `tests/e2e/*.mjs` drive the app in headless system Chrome (`CHROME_PATH` to name another); each has a `pnpm test:e2e:...` script. They need `static/data/` and do not run in CI. The suite that checks reading offline serves a production build: run `pnpm build` first.
 
-Each suite makes the state it starts from and checks it before its first assertion: KJV, WEB and OEB installed and nothing else, factory settings, one pane on Genesis 1, no annotations. The first run on a new profile installs the library, which takes a minute or two. The profile, `.e2e/chrome-profile` by default, belongs to the suites and is cleared each time, so never name one you read with.
+Each suite makes the state it starts from and checks it before its first assertion: KJV, WEB and OEB installed and nothing else, factory settings, one pane on Genesis 1, no annotations. The first run on a new profile installs the library, which takes a minute or two. The profile, `.e2e/chrome-profile` by default, belongs to the suites and is cleared each time. A directory that holds a profile they did not make is refused.
 
 To run suites side by side, start one dev server and give each suite its own profile; an empty directory is a new one:
 
