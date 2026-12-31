@@ -264,6 +264,7 @@ describe('reconciliation', () => {
                 ['nothing arrives', () => m.installDatasetStream(e(k, 'a1', 2), k.plan(), (async function* () { throw new Error('HTTP 503'); })()), /HTTP 503/],
                 ['it is a record short', () => m.installDatasetStream(e(k, 'a1', k.next.length + 1), k.plan(), inParts(k.next)), /was refused.*manifest says/],
                 ['it arrives empty', () => m.installDatasetStream(e(k, 'a1', k.next.length), k.plan(), inParts([])), /was refused.*holds 0 records/],
+                ['a record comes twice', () => m.installDatasetStream(e(k, 'a1', 2), k.plan(), inParts([k.next[0], { ...k.next[0] }])), /was refused and the installed copy kept.*f1\.json: .* is in it twice/],
             ])('stays in use, receipt and all, when %s', async (_what, update, reason) => {
                 await expect(update()).rejects.toThrow(reason);
                 expect(await held(k)).toEqual(before);
