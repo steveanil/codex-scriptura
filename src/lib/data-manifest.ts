@@ -33,12 +33,30 @@ export class SilentDownloadError extends Error {
     }
 }
 
+/** A file that arrived whole and is not the one it was asked to be. */
+export class WrongFileError extends Error {
+    constructor(file: string) {
+        super(`${file} is not the file the manifest describes`);
+        this.name = 'WrongFileError';
+    }
+}
+
+/**
+ * Whether these bytes have this SHA-256. A page served without https has no
+ * `crypto.subtle`; there every file passes, as it does without a hash.
+ */
+async function hasHash(bytes: Uint8Array<ArrayBuffer>, sha256: string): Promise<boolean> {
+    if (!globalThis.crypto?.subtle) return true;
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('') === sha256;
+}
+
 /**
  * Fetch a data file and read it to the end, for as long as it keeps coming.
  * Rejects when the headers or the next bytes stay away too long, and with
  * its reason when `cancel` aborts; the request is dropped in both cases.
  */
-async function downloadAsset(file: string, fetchFn: typeof fetch, cancel?: AbortSignal): Promise<{ status: number; ok: boolean; bytes: Uint8Array }> {
+async function downloadAsset(file: string, fetchFn: typeof fetch, cancel?: AbortSignal): Promise<{ status: number; ok: boolean; bytes: Uint8Array<ArrayBuffer> }> {
     cancel?.throwIfAborted();
     const request = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -86,6 +104,17 @@ async function downloadAsset(file: string, fetchFn: typeof fetch, cancel?: Abort
     }
 }
 
+/** A data file as text, or null when the server does not have it. The bytes are let go here, before the text is parsed. */
+async function downloadText(file: string, fetchFn: typeof fetch, cancel?: AbortSignal, sha256?: string): Promise<string | null> {
+    const { status, ok, bytes } = await downloadAsset(file, fetchFn, cancel);
+    if (!ok) {
+        console.warn(`[seed] Data file not found: ${file} (HTTP ${status}) - skipping`);
+        return null;
+    }
+    if (sha256 && !(await hasHash(bytes, sha256))) throw new WrongFileError(file);
+    return new TextDecoder().decode(bytes);
+}
+
 /**
  * Fetch a JSON data asset, tolerating broken deployments.
  *
@@ -93,23 +122,21 @@ async function downloadAsset(file: string, fetchFn: typeof fetch, cancel?: Abort
  * fails, or the body isn't valid JSON. The parse check matters because SPA
  * hosts serve index.html with HTTP 200 for unknown paths - `res.ok` alone
  * cannot detect a missing data file there. Throws when the download went
- * silent or was cancelled, so that the caller can say so.
+ * silent or was cancelled, or when its bytes do not have the SHA-256 given,
+ * so that the caller can say so.
  */
-export async function fetchJsonAsset<T>(file: string, fetchFn: typeof fetch = fetch, cancel?: AbortSignal): Promise<T | null> {
+export async function fetchJsonAsset<T>(file: string, fetchFn: typeof fetch = fetch, cancel?: AbortSignal, sha256?: string): Promise<T | null> {
     try {
-        const { status, ok, bytes } = await downloadAsset(file, fetchFn, cancel);
-        if (!ok) {
-            console.warn(`[seed] Data file not found: ${file} (HTTP ${status}) - skipping`);
-            return null;
-        }
+        const text = await downloadText(file, fetchFn, cancel, sha256);
+        if (text === null) return null;
         try {
-            return JSON.parse(new TextDecoder().decode(bytes)) as T;
+            return JSON.parse(text) as T;
         } catch {
             console.warn(`[seed] Data file ${file} is not valid JSON (SPA fallback page?) - skipping`);
             return null;
         }
     } catch (err) {
-        if (err instanceof SilentDownloadError || cancel?.aborted) throw err;
+        if (err instanceof SilentDownloadError || err instanceof WrongFileError || cancel?.aborted) throw err;
         console.warn(`[seed] Failed to fetch ${file}:`, err);
         return null;
     }
@@ -132,6 +159,7 @@ export function isDatasetManifestEntry(value: unknown): value is DatasetManifest
     if (!Number.isInteger(d.recordCount) || (d.recordCount as number) < 0) return false;
     if (d.bytes !== undefined && (!Number.isInteger(d.bytes) || (d.bytes as number) < 0)) return false;
     if (!Array.isArray(d.files) || d.files.length === 0 || !d.files.every(nonEmptyString)) return false;
+    if (d.fileHashes !== undefined && !(Array.isArray(d.fileHashes) && d.fileHashes.length === d.files.length && d.fileHashes.every((h) => typeof h === 'string' && SHA256_HEX.test(h)))) return false;
     // A text without verses would be installed over a good one, and match its own manifest while doing it (issue #441)
     if (d.translation !== undefined && (!nonEmptyString((d.translation as Partial<TranslationMeta>)?.id) || d.recordCount === 0)) return false;
     if (d.derivedFrom !== undefined && (!nonEmptyString(d.derivedFrom?.id) || typeof d.derivedFrom.contentHash !== 'string' || !SHA256_HEX.test(d.derivedFrom.contentHash))) return false;

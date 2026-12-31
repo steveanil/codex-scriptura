@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { DatasetManifestEntry } from '@codex-scriptura/core';
 import { manifestSource, mapParts, hasShape, DatasetPartError } from './dataset-stream';
 
@@ -117,6 +118,41 @@ describe('manifestSource', () => {
 
     it('yields nothing for an entry with no files', async () => {
         expect(await collect(manifestSource({ ...entry, files: [], recordCount: 0 }, { fetchFn: fakeFetch({}) }))).toEqual([]);
+    });
+});
+
+describe('a manifest with the hash of every file (issue #441)', () => {
+    const parts = ['[{"id":"a"},{"id":"b"}]', '[{"id":"c"}]'];
+    const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+    const hashed = { ...entry, fileHashes: parts.map(sha256) };
+    /** A server that has these bytes under the names of the two parts. */
+    const serving = (...bodies: string[]) => vi.fn(async (url: string) => new Response(bodies[url.includes('part1') ? 0 : 1])) as unknown as typeof fetch;
+    const read = (e: DatasetManifestEntry, ...bodies: string[]) => collect(manifestSource<{ id: string }>(e, { fetchFn: serving(...bodies), shape: ['id'] }));
+    const ids = (all: Array<{ records: Array<{ id: string }> }>) => all.map((p) => p.records.map((r) => r.id).join(''));
+    afterEach(() => { vi.unstubAllGlobals(); });
+
+    it('yields the files that are the ones it describes', async () => {
+        expect(ids(await read(hashed, ...parts))).toEqual(['ab', 'c']);
+    });
+
+    it.each<[string, string[], number]>([
+        ['another record in its place', [parts[0], '[{"id":"d"}]'], 2],
+        ['one byte more, though it reads the same', [`${parts[0]} `, parts[1]], 1],
+        ['the two parts in each other\'s place', [parts[1], parts[0]], 1],
+        ['the app page of a host that does not have the file', ['<!doctype html>', parts[1]], 1],
+    ])('refuses %s', async (_what, bodies, part) => {
+        const failed = read(hashed, ...bodies);
+        await expect(failed).rejects.toBeInstanceOf(DatasetPartError);
+        await expect(failed).rejects.toThrow(`cross-references: cross-references-part${part}.json is not the file the manifest describes`);
+    });
+
+    it('takes any file when the manifest has no hashes, as one from an older deploy', async () => {
+        expect(ids(await read(entry, parts[0], '[{"id":"d"}]'))).toEqual(['ab', 'd']);
+    });
+
+    it('takes any file where the browser offers no crypto.subtle, as on a page without https', async () => {
+        vi.stubGlobal('crypto', {});
+        expect(ids(await read(hashed, parts[0], '[{"id":"d"}]'))).toEqual(['ab', 'd']);
     });
 });
 

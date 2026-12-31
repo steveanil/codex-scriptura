@@ -319,6 +319,14 @@ describe('isDatasetManifestEntry', () => {
         expect(isDatasetManifestEntry({ ...good, id: 'genealogy', recordCount: 0 })).toBe(true);
     });
 
+    it('takes the hashes of the files as optional, and then wants one SHA-256 for each (issue #441)', () => {
+        const [a, b] = ['a', 'b'].map((c) => c.repeat(64));
+        expect(isDatasetManifestEntry({ ...good, fileHashes: [a, b] })).toBe(true);
+        for (const fileHashes of [[a], [a, b, a], [], [a, 'B'.repeat(64)], [a, null], a, null]) {
+            expect(isDatasetManifestEntry({ ...good, fileHashes }), JSON.stringify(fileHashes)).toBe(false);
+        }
+    });
+
     it('accepts an absent or non-negative integer byte count only', () => {
         expect(isDatasetManifestEntry({ ...good, bytes: 1024 })).toBe(true);
         expect(isDatasetManifestEntry({ ...good, bytes: -1 })).toBe(false);

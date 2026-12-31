@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatasetManifest, DatasetManifestEntry, RawVerse, ResourceDescriptor, StrongsPosting, TranslationMeta } from '@codex-scriptura/core';
 import { strongsIndexDatasetId, translationDatasetId } from '@codex-scriptura/core';
@@ -168,6 +169,11 @@ const corrected: Copy = { release: 'new', flags: { strongsWithdrawn: true }, par
 type Fault = { over?: (d: Deploy, id: string) => void; statuses?: (id: string) => Record<string, number>; breakWrites?: () => () => void; reason: RegExp };
 const part = (id: string, n: number) => `${id.toLowerCase()}-verses-new-part${n}.json`;
 
+/** Write the hash of every file into the manifest, as the pipeline does. A file changed after this is not the one the manifest describes. */
+function hashFiles(d: Deploy): void {
+    for (const e of (d['manifest.json'] as DatasetManifest).datasets) e.fileHashes = e.files.map((f) => createHash('sha256').update(JSON.stringify(d[f])).digest('hex'));
+}
+
 /** Everything that can go wrong between a new manifest and a finished replacement. */
 const FAULTS: Record<string, Fault> = {
     'the second file answers HTTP 503': { statuses: (id) => ({ [part(id, 2)]: 503 }), reason: /part2\.json is missing or not JSON/ },
@@ -182,6 +188,8 @@ const FAULTS: Record<string, Fault> = {
     'a later verse is in no known book': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], { ...NEW_VERSES[3], osisId: 'Hez.1.4', book: 'Hez' }]; }, reason: /record 4 \(Hez\.1\.4\) is in the unknown book "Hez"/ },
     'a later verse is not the one its reference names': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], { ...NEW_VERSES[3], chapter: 2 }]; }, reason: /record 4 \(Gen\.1\.4\) contradicts itself: its fields say Gen\.2\.4/ },
     "the second file is another translation's": { over: (d, id) => { d[part(id, 2)] = NEW_VERSES.slice(2).map((v) => ({ ...v, translation: 'WEB' })); }, reason: /part2\.json holds verses of WEB/ },
+    // As many verses, each sound, with other words: only the hash of the file tells
+    'the second file is from another deploy': { over: (d, id) => { hashFiles(d); d[part(id, 2)] = [NEW_VERSES[2], { ...NEW_VERSES[3], text: 'And God saw the night.' }]; }, reason: /part2\.json is not the file the manifest describes/ },
     'the database fails half way through the swap': {
         breakWrites: () => {
             const write = db.verses.bulkPut.bind(db.verses) as (items: readonly unknown[]) => PromiseLike<unknown>;

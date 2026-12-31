@@ -302,8 +302,8 @@ The review listed seven failures a resource manager must survive and proposed an
 |---|---|---|
 | Download incomplete | The receipt is written last, so an incomplete install has none and reads as absent | built |
 | Browser closed mid-install | Same mechanism. The next boot reinstalls | built |
-| Checksum or record count wrong | Fail the install, write no receipt | planned, #441 |
-| A manifest and its parts from different deploys | Content-addressed part URLs | planned, #442 |
+| Checksum or record count wrong | Fail the install, write no receipt | built, #441 |
+| A manifest and its parts from different deploys | The file is refused by its hash and the next attempt works from a new manifest (built, #441). Content-addressed part URLs, so that the first attempt can finish | planned, #442 |
 | Storage runs out | Tested as a fault; staged update falls back to destructive when space is short, and says so | planned, #440, #444 |
 | A failed update takes the working copy with it | Keep the old copy until a verified replacement is ready | partly: every dataset but the cross-references, which keep the old copy only until the first part arrives, #440 |
 | Update incompatible with the app | Format, schema and minimum app version checked before install | planned, #52, #367 |

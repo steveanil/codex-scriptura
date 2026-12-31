@@ -1,5 +1,5 @@
 import { clearBookMatrixCache } from './engines/graph';
-import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, getInstalledDataset, installDatasetStream, wholeTablePlan, crossReferencePlan, translationInstallPlan, strongsIndexPlan, lexiconPlan, removeStrongsIndex, syncResourceCatalog, commentaryPlan, type StreamInstallPlan, type DatasetTable } from '@codex-scriptura/db';
+import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, getInstalledDataset, listInstalledDatasets, installDatasetStream, wholeTablePlan, crossReferencePlan, translationInstallPlan, strongsIndexPlan, lexiconPlan, removeStrongsIndex, syncResourceCatalog, commentaryPlan, type StreamInstallPlan, type DatasetTable } from '@codex-scriptura/db';
 import type { VerseRecord, Translation, Person, Place, BibleEvent, DictionaryEntry, CrossReference, Relationship, LexiconEntry, Topic, RawVerse, RawCommentaryEntry, DatasetManifest, DatasetManifestEntry, BookMatrixEntry, VerseDegree, StrongsPosting } from '@codex-scriptura/core';
 import { strongsIndexDatasetId, COMMENTARY_CONTENT_FORMAT, toCommentaryEntry } from '@codex-scriptura/core';
 import { seedStatus } from './stores/seedStatus.svelte';
@@ -260,8 +260,8 @@ const seedStrongsIndex = (deploy: DatasetManifest, manifest: TranslationCatalogE
 
 // ─── Shared datasets ───────────────────────────────────────
 
-async function seedWholeTable<T extends { id: string }>(id: string, table: DatasetTable<T>, plan = wholeTablePlan(table)): Promise<void> {
-    const entry = await pendingDataset(id);
+async function seedWholeTable<T extends { id: string }>(deploy: DatasetManifest, id: string, table: DatasetTable<T>, plan = wholeTablePlan(table)): Promise<void> {
+    const entry = await pendingDataset(deploy, id);
     if (!entry) return;
     const meta = SHARED_DATASETS[id];
     console.log(`[seed] Loading ${meta.label}...`);
@@ -310,18 +310,18 @@ async function withCacheCleared(clear: () => void, seed: () => Promise<void>): P
     }
 }
 
-const SHARED_SEEDERS: Record<string, () => Promise<void>> = {
-    'cross-references': () => seedWholeTable<CrossReference>('cross-references', db.crossReferences, crossReferencePlan()),
-    'book-matrix': () => withCacheCleared(clearBookMatrixCache, () => seedAggregate<BookMatrixEntry>('book-matrix')),
-    'verse-degrees': () => seedAggregate<VerseDegree>('verse-degrees'),
-    persons: () => seedWholeTable<Person>('persons', db.persons),
-    places: () => seedWholeTable<Place>('places', db.places),
-    events: () => seedWholeTable<BibleEvent>('events', db.events),
-    dictionary: () => seedWholeTable<DictionaryEntry>('dictionary', db.dictionary),
-    genealogy: () => seedWholeTable<Relationship>('genealogy', db.relationships),
-    'lexicon-hebrew': () => seedLexiconLanguage('hebrew'),
-    'lexicon-greek': () => seedLexiconLanguage('greek'),
-    'naves-topics': () => withCacheCleared(clearTopicIndexCache, () => seedWholeTable<Topic>('naves-topics', db.topics)),
+const SHARED_SEEDERS: Record<string, (deploy: DatasetManifest) => Promise<void>> = {
+    'cross-references': (deploy) => seedWholeTable<CrossReference>(deploy, 'cross-references', db.crossReferences, crossReferencePlan()),
+    'book-matrix': (deploy) => withCacheCleared(clearBookMatrixCache, () => seedAggregate<BookMatrixEntry>(deploy, 'book-matrix')),
+    'verse-degrees': (deploy) => seedAggregate<VerseDegree>(deploy, 'verse-degrees'),
+    persons: (deploy) => seedWholeTable<Person>(deploy, 'persons', db.persons),
+    places: (deploy) => seedWholeTable<Place>(deploy, 'places', db.places),
+    events: (deploy) => seedWholeTable<BibleEvent>(deploy, 'events', db.events),
+    dictionary: (deploy) => seedWholeTable<DictionaryEntry>(deploy, 'dictionary', db.dictionary),
+    genealogy: (deploy) => seedWholeTable<Relationship>(deploy, 'genealogy', db.relationships),
+    'lexicon-hebrew': (deploy) => seedLexiconLanguage(deploy, 'hebrew'),
+    'lexicon-greek': (deploy) => seedLexiconLanguage(deploy, 'greek'),
+    'naves-topics': (deploy) => withCacheCleared(clearTopicIndexCache, () => seedWholeTable<Topic>(deploy, 'naves-topics', db.topics)),
 };
 
 /** Under the dataset's lock, so a retry and a run that has come round to it do not both write its table. */
