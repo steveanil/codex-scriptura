@@ -257,19 +257,21 @@ try {
         await openRail(0);
         await pane(0).locator('.pane-header .rail-toggle-btn').focus();
         const covered = [];
+        let onControls = 0;
         for (let k = 0; k < 30; k++) {
             await page.keyboard.press('Tab');
             const bad = await page.evaluate(() => {
                 const e = document.activeElement;
-                if (!e || e === document.body) return null;
+                if (!e || e === document.body) return undefined;
                 const r = e.getBoundingClientRect();
                 const x = r.left + Math.min(r.width / 2, 4), y = r.top + Math.min(r.height / 2, 4);
                 const hit = document.elementFromPoint(x, y);
                 return hit && !e.contains(hit) && hit.closest('.study-rail') && !e.closest('.study-rail') ? (e.getAttribute('aria-label') || e.className || e.tagName) : null;
             });
+            if (bad !== undefined) onControls++;
             if (bad) covered.push(bad);
         }
-        check('overlay: thirty Tab presses from the rail toggle land on nothing the rail covers', covered.length === 0, covered.slice(0, 4).join(', '));
+        check('overlay: thirty Tab presses from the rail toggle land on nothing the rail covers', onControls > 15 && covered.length === 0, `${onControls} on a control; ${covered.slice(0, 4).join(', ') || 'none covered'}`);
         const c = await clickClose(0);
         const after = await pane(0).locator('.reader-content').evaluate((e) => e.scrollTop);
         check('overlay closed: the text is where it was scrolled to', c.closed && Math.abs(after - top) < 2, `scrollTop ${top} then ${after}`);
