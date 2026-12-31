@@ -58,8 +58,8 @@ async function start(name, ready) {
     const { ctx, page } = await start('a first start paints and runs', () => performance.getEntriesByName('first-contentful-paint').length > 0 && !!document.querySelector('.boot-datasets, .verse'));
     const worker = await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: LIMIT }).then(() => true, () => false);
     out('  and its service worker is in charge without waiting for the fonts', worker);
-    await page.waitForSelector('.verse[data-verse="1"]', { timeout: 120000 }).catch(() => {});
-    await page.waitForTimeout(2000);
+    // The reader opens once its translation is installed, which is all the next start needs
+    await page.waitForSelector('.verse[data-verse="1"]', { timeout: 120000 });
     await ctx.close();
 }
 {
