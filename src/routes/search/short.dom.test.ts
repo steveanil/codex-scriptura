@@ -83,3 +83,29 @@ describe('a number the KJV tags in a fraction of its verses', () => {
         expect(text('.lex-occ-btn')).toEqual(['Verses with H3605']);
     });
 });
+
+describe('a tagged translation whose index is not on the device (issue #628)', () => {
+    const LATE = strongsIndexDatasetId('LATE');
+    beforeAll(async () => {
+        await db.translations.put({ id: 'LATE', name: 'LATE', abbreviation: 'LATE', language: 'en', license: 'PD', description: '', verseCount: 1, strongs: true });
+        await db.verses.put(verse('LATE', 1, 'H430'));
+        await db.datasets.put(receipt(translationDatasetId('LATE')));
+    });
+
+    it('is not said to be installing when nothing is on its way', async () => {
+        open('H430', 'LATE');
+        await waitFor(() => expect(text('.strongs-note')[0]).toContain("The Strong's index for LATE is not on this device, so it was not searched."));
+        expect(text('.strongs-note')[0]).not.toContain('still installing');
+    });
+
+    it('is said to be installing while it is', async () => {
+        datasetStatus.begin(LATE, 'LATE index');
+        open('H430', 'LATE');
+        await waitFor(() => expect(text('.strongs-note')[0]).toContain("The Strong's index for LATE is still installing - search again in a moment."));
+        expect(text('.strongs-note')[0]).not.toContain('not on this device');
+        datasetStatus.fail(LATE, 'no connection');
+        cleanup();
+        open('H430', 'LATE');
+        await waitFor(() => expect(text('.strongs-note')[0]).toContain('is not on this device'));
+    });
+});
