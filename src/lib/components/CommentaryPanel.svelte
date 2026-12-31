@@ -118,6 +118,25 @@
         // The button goes away with the error
         focusRef();
     }
+    // Another copy of a listed commentary can land under this list: by the Retry in its place, which asks for a new
+    // manifest because a deploy renames the files, or by another tab. What is said of it is stored with the text
+    const copies = new Map<string, string | undefined>();
+    let listReads = 0;
+    $effect(() => {
+        let landed = false;
+        for (const { datasetId: id } of catalog ?? []) {
+            const copy = datasetStatus.copyOf(id);
+            if (copies.has(id) && copy && copy !== copies.get(id)) landed = true;
+            copies.set(id, copy);
+        }
+        if (!landed) return;
+        const read = ++listReads;
+        getInstalledCommentaries().then((held) => {
+            if (read !== listReads || !catalog) return;
+            const list = catalog.map((c) => held.find((h) => h.datasetId === c.datasetId) ?? c);
+            if (JSON.stringify(list) !== JSON.stringify(catalog)) catalog = list;
+        }, () => {});
+    });
     const resourceId = $derived(place.resourceId);
     const current = $derived(catalog?.find((c) => c.resource.id === resourceId) ?? catalog?.[0] ?? null);
     const title = $derived(catalog === null ? undefined : (current?.resource.title ?? null));
