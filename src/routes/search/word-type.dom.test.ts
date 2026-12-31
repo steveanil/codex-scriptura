@@ -31,6 +31,8 @@ beforeAll(async () => {
     await db.translations.bulkPut(ids.map((id) => ({ id, name: id, abbreviation: id, language: 'en', license: 'PD', description: '', verseCount: 1, strongs: true, aligned: true })));
     await db.verses.bulkPut(ids.map((id) => ({ id: `${id}.Gen.1.1`, translationId: id, book: 'Gen', chapter: 1, verse: 1, osisId: 'Gen.1.1', text: TEXT, ...verses[id] })));
     await db.strongsPostings.bulkPut(ids.flatMap((id) => verses[id].lemmas.split(' ').map((strongsId) => ({ translationId: id, strongsId, osisIds: ['Gen.1.1'] }))));
+    await db.verses.put({ id: 'DBY.Acts.8.3', translationId: 'DBY', book: 'Acts', chapter: 8, verse: 3, osisId: 'Acts.8.3', text: 'delivered them up to prison', lemmas: 'G3860 G1519 G5438', align: '[[0,9,"G3860"],[10,14,"G3860"],[15,17,"G1519"],[18,20,"G1519"],[21,27,"G5438"]]' });
+    await db.strongsPostings.put({ translationId: 'DBY', strongsId: 'G1519', osisIds: ['Acts.8.3'] });
     await db.datasets.bulkPut(ids.flatMap((id) => [receipt(translationDatasetId(id)), receipt(strongsIndexDatasetId(id))]));
     datasetStatus.watch();
 });
@@ -74,6 +76,18 @@ describe('an installed DBY whose stored record is from before its tagging was de
         expect(text('.group-hits')).toEqual(['1 verse']);
         expect(text('.group-surfaces')).toEqual(['god']);
         expect(text('.result-card .hit-badge')).toEqual([]);
+    });
+
+    it('a main word that carries the number of a small one is listed without an original', async () => {
+        open('up', 'DBY');
+        await waitFor(() => expect(text('.lex-card')).toHaveLength(1));
+        expect(text('.lex-strongs')).toEqual([]);
+        expect(text('.untagged-label')).toEqual(['No reliable number']);
+        expect(marks()).toEqual(['up']);
+        cleanup();
+        open('G1519', 'DBY');
+        await waitFor(() => expect(count()).toBe('1 verse'));
+        expect(marks()).toEqual([]);
     });
 
     it('the Library says what its numbers reach, and the record on the device is untouched', async () => {

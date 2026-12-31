@@ -1,5 +1,5 @@
 import type { VerseRecord, Translation, ConcordanceSearchResult, LexiconEntry, AlignedSpan, LemmaGroup, LemmaSearchResult, StrongsTagging } from '@codex-scriptura/core';
-import { UNMARKED_NUMBERS, WORD_PATTERN, findBook, compareCanonical, countsOccurrences, rendersNumber, strongsIndexDatasetId } from '@codex-scriptura/core';
+import { WORD_PATTERN, findBook, compareCanonical, countsOccurrences, rendersNumber, strongsIndexDatasetId } from '@codex-scriptura/core';
 import { db } from './database.js';
 import { getVerse } from './verses.js';
 
@@ -61,8 +61,7 @@ export async function strongsSearch(
         // true occurrence count (the verse-level lemma bag is deduplicated,
         // so `count` under-reports repeats within a verse).
         const counted = countsOccurrences(tagging);
-        const unmarked = !counted && UNMARKED_NUMBERS.has(id);
-        const spans = unmarked ? [] : renderingSpans(verse, tagging).filter(s => s.strongs.includes(id));
+        const spans = renderingSpans(verse, tagging).filter(s => s.strongs.includes(id));
         if (spans.length > 0 || !counted) {
             const surfaceMap = new Map<string, number>();
             for (const s of spans) {
@@ -151,14 +150,19 @@ export function parseAlignment(align: string | undefined): AlignedSpan[] {
 }
 
 /**
- * The alignment spans that may be shown as renderings of their numbers. A
- * `word-type` tagging (issue #576) puts a neighbour's number on most
- * function words, and the riders' numbers on words that do not render them.
+ * The alignment spans that may be shown as renderings of their numbers, each
+ * with those numbers only. Every view of the originals (number search, Word
+ * Study, comparison) reads them from here, so that none shows what another
+ * leaves out. A `word-type` tagging (issue #576) puts a neighbour's number on
+ * most function words, and the number of a function word on its neighbours.
  */
-export function renderingSpans(verse: Pick<VerseRecord, 'text' | 'align'>, tagging?: StrongsTagging): AlignedSpan[] {
+export function renderingSpans(verse: Pick<VerseRecord, 'text' | 'align'>, tagging: StrongsTagging | undefined): AlignedSpan[] {
     const spans = parseAlignment(verse.align);
     if (countsOccurrences(tagging)) return spans;
-    return spans.filter(s => rendersNumber(verse.text.slice(s.start, s.end), s.strongs) && !s.strongs.every(sid => RIDER_RENDERINGS.has(sid)));
+    return spans.flatMap(s => {
+        const strongs = s.strongs.filter(id => rendersNumber(verse.text.slice(s.start, s.end), id));
+        return strongs.length > 0 ? [{ ...s, strongs }] : [];
+    });
 }
 
 /**
