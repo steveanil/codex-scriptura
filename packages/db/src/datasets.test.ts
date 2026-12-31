@@ -94,8 +94,8 @@ describe('compareDataset', () => {
         expect(m.compareDataset(current, e)).toBe('current');
         expect(m.compareDataset({ ...current, version: 'other' }, e)).toBe('stale');
         expect(m.compareDataset({ ...current, contentHash: hash('zzz') }, e)).toBe('stale');
-        // Record count is a sanity check, never identity
-        expect(m.compareDataset({ ...current, recordCount: 999 }, e)).toBe('current');
+        // The identity alone is not believed: v0.4.3 wrote it over whatever number of records had arrived
+        expect(m.compareDataset({ ...current, recordCount: 999 }, e)).toBe('stale');
     });
 });
 

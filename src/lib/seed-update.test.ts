@@ -231,6 +231,39 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s, when its update goe
     });
 });
 
+// v0.4.3 warned about a wrong number of records, installed them all the same, and wrote the identity of the manifest over them
+describe('a device whose receipt has the identity of the deploy and another number of verses', () => {
+    async function installShort() {
+        await installOnly('KJV');
+        await db.verses.delete('KJV.Gen.1.3');
+        await db.datasets.update('translation:kjv', { recordCount: 2 });
+        return held('KJV');
+    }
+
+    it('gets the text again, with its postings, and is then left alone', async () => {
+        await installShort();
+        await start(deployOf('KJV', tagged));
+        await seedEnhancements();
+        const after = await held('KJV');
+        expect([after.verses.length, after.receipt?.recordCount, after.postings.length]).toEqual([3, 3, 2]);
+        expect(seedStatus.failures).toEqual([]);
+
+        fakeFetch.mockClear();
+        await start(deployOf('KJV', tagged));
+        await seedEnhancements();
+        expect(fakeFetch.mock.calls.map(([url]) => String(url))).toEqual(['/data/manifest.json']);
+    });
+
+    it('keeps what it has when the text cannot be had, and gets no postings made for the whole text', async () => {
+        const before = await installShort();
+        await db.transaction('rw', db.strongsPostings, db.datasets, async () => { await db.strongsPostings.clear(); await db.datasets.delete('strongs-index:kjv'); });
+        await start(deployOf('KJV', tagged), { 'kjv-verses-old-part1.json': 503 });
+        await seedEnhancements();
+        expect(await held('KJV')).toEqual({ ...before, postings: [], postingsReceipt: undefined });
+        expect(seedStatus.failures).toEqual([expect.objectContaining({ dataset: 'KJV text', kept: true })]);
+    });
+});
+
 describe.each(['ASV', 'BSB'])('a device holding only the %s, when the deploy says that text has no verses (issue #441)', (id) => {
     it('the manifest is refused and the text stays as it is, until a manifest that can be believed', async () => {
         await installOnly(id);

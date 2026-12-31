@@ -1,5 +1,5 @@
 import { clearBookMatrixCache } from './engines/graph';
-import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, getInstalledDataset, installDatasetStream, wholeTablePlan, translationInstallPlan, strongsIndexPlan, removeStrongsIndex, syncResourceCatalog, commentaryPlan, type StreamInstallPlan, type DatasetTable } from '@codex-scriptura/db';
+import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, compareDataset, getInstalledDataset, installDatasetStream, wholeTablePlan, translationInstallPlan, strongsIndexPlan, removeStrongsIndex, syncResourceCatalog, commentaryPlan, type StreamInstallPlan, type DatasetTable } from '@codex-scriptura/db';
 import type { VerseRecord, Translation, Person, Place, BibleEvent, DictionaryEntry, CrossReference, Relationship, LexiconEntry, Topic, RawVerse, RawCommentaryEntry, DatasetManifest, DatasetManifestEntry, BookMatrixEntry, VerseDegree, StrongsPosting } from '@codex-scriptura/core';
 import { strongsIndexDatasetId, COMMENTARY_CONTENT_FORMAT, toCommentaryEntry } from '@codex-scriptura/core';
 import { seedStatus } from './stores/seedStatus.svelte';
@@ -206,8 +206,8 @@ function seedWantedTranslation(manifest: TranslationCatalogEntry): Promise<void>
  * inside the translation's lock, after its verses.
  *
  * The postings are derived from one exact copy of the verses, so they are
- * installed only beside that copy: the installed translation's content
- * hash must be the one the manifest says they were built from. Replacing
+ * installed only beside that copy: the installed translation must be the
+ * manifest's, and the one it says they were built from. Replacing
  * or removing the translation has already deleted the previous postings
  * with the old verses, so a failed install here leaves Strong's search
  * empty for this translation, never answering from another text. A
@@ -224,7 +224,8 @@ async function seedStrongsIndexLocked(manifest: TranslationCatalogEntry): Promis
     const id = strongsIndexDatasetId(manifest.id);
     const parent = await getInstalledDataset(manifest.datasetId);
     const entry = parent ? await pendingDataset(id) : null;
-    if (!parent || (entry && parent.contentHash !== entry.derivedFrom?.contentHash)) {
+    const verses = findDataset(await getDataManifest(), manifest.datasetId)!;
+    if (!parent || (entry && (compareDataset(parent, verses) !== 'current' || verses.contentHash !== entry.derivedFrom?.contentHash))) {
         datasetStatus.drop(id);
         return;
     }

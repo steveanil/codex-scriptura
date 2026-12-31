@@ -2,7 +2,8 @@
  * Installed-dataset identity (issue #310, decision D1).
  *
  * One `datasets` row per manifest id the profile holds. Identity is
- * id + version + contentHash; recordCount is a sanity check. The Dexie
+ * id + version + contentHash; a receipt with another recordCount than the
+ * manifest's is not that copy, whatever it says. The Dexie
  * schema version no longer decides when a dataset re-seeds: on every boot
  * each row is compared with the deploy manifest and only mismatches are
  * replaced. Schema versions move only when the storage shape changes.
@@ -20,6 +21,8 @@ export function compareDataset(installed: InstalledDataset | undefined, entry: D
     if (!installed) return 'missing';
     if (installed.version === LEGACY_DATASET_VERSION || installed.contentHash === null) return 'legacy';
     if (installed.version !== entry.version || installed.contentHash !== entry.contentHash) return 'stale';
+    // v0.4.3 wrote the manifest's identity over whatever number of records had arrived
+    if (installed.recordCount !== entry.recordCount) return 'stale';
     return 'current';
 }
 
