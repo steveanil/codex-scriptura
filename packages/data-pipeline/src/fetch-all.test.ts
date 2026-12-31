@@ -28,6 +28,7 @@ describe('fetch:all, the uncached source check', () => {
                 const name = process.argv[2];
                 fs.appendFileSync('ran.txt', name + '\\n');
                 if (name === 'fetch:texts') { console.error('[fetch] FAILED: eng-asv.usfx.xml\\n  [checksums] "eng-asv.usfx.xml" does not match the checksum accepted on 2026-12-12.'); process.exit(1); }
+                if (name === 'fetch:theographic') { console.error('[fetch] FAILED: People.csv\\n  fetch failed\\n[fetch] FAILED: Places.csv\\n  Empty answer for https://publisher.example/Places.csv\\n\\n[fetch] 2 file(s) failed'); process.exit(1); }
                 if (name === 'fetch:crossrefs') { console.error('Error: HTTP 404 for https://publisher.example/x.zip'); process.exit(1); }
             `);
             fs.mkdirSync(path.join(dir, 'src'));
@@ -37,8 +38,9 @@ describe('fetch:all, the uncached source check', () => {
             const { status, stdout } = spawnSync('pnpm', ['run', 'fetch:all'], { cwd: dir, encoding: 'utf-8' });
             expect(status).toBe(1);
             expect(fs.readFileSync(path.join(dir, 'ran.txt'), 'utf-8').trim().split('\n')).toHaveLength(names.length - 2);
-            const report = stdout.slice(stdout.indexOf('[fetch:all] 2 of'));
+            const report = stdout.slice(stdout.indexOf('[fetch:all] 3 of'));
             expect(report).toContain('fetch:texts\n    [fetch] FAILED: eng-asv.usfx.xml\n    [checksums] "eng-asv.usfx.xml" does not match the checksum accepted on 2026-12-12.\n');
+            expect(report).toContain('fetch:theographic\n    [fetch] FAILED: People.csv\n    fetch failed\n    [fetch] FAILED: Places.csv\n    Empty answer for https://publisher.example/Places.csv\n');
             expect(report).toContain('fetch:crossrefs\n    Error: HTTP 404 for https://publisher.example/x.zip\n');
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
