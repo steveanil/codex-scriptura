@@ -6,6 +6,7 @@
     import { readerHref } from '$lib/utils/readerHref';
     import type { Annotation, VerseRecord } from '@codex-scriptura/core';
     import { preferences } from '$lib/stores/preferences.svelte';
+    import { LatestOnly } from '$lib/utils/latestOnly';
 
 
     let slug = $derived(page.url.searchParams.get('t'));
@@ -33,9 +34,14 @@
         return parseOsisId(osis) ?? { book: osis, chapter: 1, verse: 1 };
     }
 
+    // A long theme may still be read when the reader is on another one
+    const loads = new LatestOnly();
+
     async function loadThread(s: string) {
+        const isCurrent = loads.begin();
         loading = true;
         const annotations = await getThemeAnnotations(s);
+        if (!isCurrent()) return;
         threadLabel = annotations.length > 0
             ? annotations.reduce((a, b) => (a.modified > b.modified ? a : b)).data || s
             : s;
@@ -54,6 +60,7 @@
             let verses = chapterCache.get(cacheKey);
             if (!verses) {
                 verses = await getChapter(translationId, start.book, start.chapter);
+                if (!isCurrent()) return;
                 chapterCache.set(cacheKey, verses);
             }
             // Bridged records (verseEnd on the VerseRecord) count if the ranges overlap
@@ -76,8 +83,11 @@
     }
 
     async function loadIndex() {
+        const isCurrent = loads.begin();
         loading = true;
-        themes = await getThemes();
+        const found = await getThemes();
+        if (!isCurrent()) return;
+        themes = found;
         loading = false;
     }
 

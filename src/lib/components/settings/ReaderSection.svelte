@@ -56,6 +56,8 @@
                 book = books[0] ?? 'Gen';
                 verses = await getChapter(t, book, 1);
             }
+            // Another translation was chosen meanwhile, and may have been read already
+            if (specimenFor !== t) return;
             specimen = verses.slice(0, 3);
             specimenRef = `${findBook(book)?.name ?? book} 1`;
         })();
