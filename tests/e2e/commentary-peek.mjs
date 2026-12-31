@@ -365,7 +365,7 @@ if (gapped.filter((e) => e.id === P['Matthew 5:14'].id).length !== 1) throw new 
 const gappedBody = JSON.stringify(gapped);
 const contentHash = createHash('sha256').update(gappedBody).digest('hex');
 const withGap = (manifest) => {
-    Object.assign(catenaIn(manifest), { version: contentHash.slice(0, 12), contentHash, recordCount: gapped.length, bytes: gappedBody.length, files: [GAPPED] });
+    Object.assign(catenaIn(manifest), { version: contentHash.slice(0, 12), contentHash, recordCount: gapped.length, bytes: Buffer.byteLength(gappedBody), files: [GAPPED], fileHashes: [contentHash] });
     return manifest;
 };
 
