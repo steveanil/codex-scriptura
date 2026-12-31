@@ -27,11 +27,11 @@
         return topic.seeAlso.filter((slug) => !topic.sections.some((s) => s.seeAlso.includes(slug)));
     });
 
-    let topicsInstalled = $derived(datasetStatus.isInstalled('naves-topics'));
+    let topicsCopy = $derived(datasetStatus.copyOf('naves-topics'));
 
     $effect(() => {
         void seq;
-        void topicsInstalled;
+        void topicsCopy;
         untrack(() => { void run(); });
     });
 

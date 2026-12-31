@@ -100,8 +100,11 @@
     const panelChapter = $derived(place.chapter);
     const bookName = $derived(bookDisplayName(panelBook));
     const want = $derived(current && datasetStatus.isInstalled(current.datasetId) ? `${current.resource.id}|${panelBook}.${panelChapter}` : '');
+    // An update replaces the entries under the reader; they are read again in place, with the old ones up until then
+    const copy = $derived(current ? datasetStatus.copyOf(current.datasetId) : undefined);
     let loaded = $state<{ key: string; rows?: CommentaryEntry[]; error?: string } | null>(null);
     $effect(() => {
+        void copy;
         const key = want, c = current, book = panelBook, ch = panelChapter;
         if (!key || !c) return;
         getCommentaryForChapter(book, ch, c.resource.id).then(

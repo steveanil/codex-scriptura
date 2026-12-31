@@ -8,9 +8,9 @@
  * replaced. Schema versions move only when the storage shape changes.
  */
 
-import { liveQuery, type EntityTable, type Observable, type Table } from 'dexie';
-import type { DatasetManifestEntry, DatasetPart, InstalledDataset, StrongsPosting, Translation, VerseRecord } from '@codex-scriptura/core';
-import { BOOKS, LEGACY_DATASET_VERSION, strongsIndexDatasetId } from '@codex-scriptura/core';
+import Dexie, { liveQuery, type EntityTable, type Observable, type Table } from 'dexie';
+import type { CrossReference, DatasetManifestEntry, DatasetPart, InstalledDataset, LexiconEntry, StrongsPosting, Translation, VerseRecord } from '@codex-scriptura/core';
+import { BOOKS, LEGACY_DATASET_VERSION, parseOsisId, strongsIndexDatasetId } from '@codex-scriptura/core';
 import { db } from './database.js';
 
 export type DatasetState = 'missing' | 'current' | 'stale' | 'legacy';
@@ -64,12 +64,15 @@ export type StreamInstallPlan<T> = {
     finish?: (recordCount: number) => Promise<unknown>;
     /**
      * An installed copy stays, whole and readable, until its replacement has
-     * arrived and been checked; the two then change places in one transaction.
-     * The price is every part of the replacement in memory at once, so it is
-     * for data the reader must never be without, not for the large shared
-     * datasets (staging those is #440).
+     * arrived and been checked; the two then change places in one transaction
+     * and a failed write or a closed tab leaves the old one. The price: every
+     * part in memory at once, and a read of these tables waits for the whole
+     * swap. `true` is for data the reader must never be without; 'in-one-file'
+     * for data that is in memory anyway when it arrives as a single file and
+     * whose swap was measured to be short (issue #440). A plan without it
+     * loses its old copy when the first part is written, not before.
      */
-    keepUntilReplaced?: boolean;
+    keepUntilReplaced?: boolean | 'in-one-file';
     /** For data that is never rightly empty: an install of no records is refused even when the manifest says zero. */
     neverEmpty?: boolean;
     /**
@@ -125,12 +128,14 @@ async function* checkedParts<T>(
 }
 
 /**
- * Install a dataset part by part (issue #168): the previous copy and its
- * identity row go in the first transaction, each part lands in its own,
- * and the identity row is written last. The whole dataset is never in
- * memory at once. An interruption at any point leaves no identity row, so
- * the dataset reads as `missing` and is reinstalled from scratch on the
- * next boot; a half-written table is never mistaken for a current one.
+ * Install a dataset part by part (issue #168): each part lands in its own
+ * transaction and the identity row is written last. The whole dataset is
+ * never in memory at once. An interruption after the first part leaves no
+ * identity row, so the dataset reads as `missing` and is reinstalled from
+ * scratch on the next boot; a half-written table is never mistaken for a
+ * current one. The previous copy and its identity row go when the first
+ * part has arrived and been checked, so an update that never gets that far
+ * takes nothing away.
  *
  * An installed dataset whose plan says `keepUntilReplaced` is replaced
  * whole instead (see `replaceInstalled`): whatever goes wrong, the copy the
@@ -150,16 +155,19 @@ export async function installDatasetStream<T>(
     onProgress?: (fraction: number) => void,
     resourceId?: string,
 ): Promise<InstalledDataset | undefined> {
-    const held = plan.keepUntilReplaced ? await db.datasets.get(entry.id) : undefined;
-    if (held) return replaceInstalled(entry, held, plan, parts, onProgress, resourceId);
+    const held = await db.datasets.get(entry.id);
+    const whole = plan.keepUntilReplaced === 'in-one-file' ? entry.files.length === 1 : plan.keepUntilReplaced;
+    if (held && whole) return replaceInstalled(entry, held, plan, parts, onProgress, resourceId);
 
-    await db.transaction('rw', [...plan.tables, db.datasets], async () => {
+    const removePrevious = async () => {
         await plan.clear();
         await db.datasets.delete(entry.id);
-    });
-
+    };
+    let removed = false;
     let recordCount = 0;
     for await (const part of checkedParts(entry, plan, parts, 'the install was refused')) {
+        if (!removed) await db.transaction('rw', [...plan.tables, db.datasets], removePrevious);
+        removed = true;
         recordCount += await db.transaction('rw', plan.tables, () =>
             plan.insertPart(part.records, (fraction) => onProgress?.((part.index + fraction) / part.count)));
         onProgress?.((part.index + 1) / part.count);
@@ -167,6 +175,7 @@ export async function installDatasetStream<T>(
 
     const row = receiptFor(entry, recordCount, resourceId);
     await db.transaction('rw', [...plan.tables, db.datasets], async () => {
+        if (!removed) await removePrevious();
         await plan.finish?.(recordCount);
         await db.datasets.put(row);
     });
@@ -240,6 +249,7 @@ export function wholeTablePlan<T extends { id: string }>(table: DatasetTable<T>)
         tables: [table],
         clear: () => table.clear(),
         insertPart: (records, report) => bulkPutBatched(table, records, TABLE_BATCH, report),
+        keepUntilReplaced: 'in-one-file',
     };
 }
 
@@ -255,6 +265,22 @@ export function installWholeTable<T extends { id: string }>(
 const VERSE_BATCH = 5_000;
 
 const KNOWN_BOOKS = new Set(BOOKS.map((b) => b.osisId));
+
+const isVerseId = (id: string) => {
+    const ref = parseOsisId(id);
+    return ref !== undefined && KNOWN_BOOKS.has(ref.book) && ref.chapter > 0 && ref.verse > 0;
+};
+
+/** Install plan for the cross-references. One that does not lead from a verse to a verse is refused: nothing could open it. */
+export function crossReferencePlan(): StreamInstallPlan<CrossReference> {
+    return {
+        ...wholeTablePlan(db.crossReferences),
+        refuse: () => (records) => {
+            const wrong = records.find((r) => !isVerseId(r.sourceVerse) || !isVerseId(r.targetVerse));
+            return wrong ? `"${wrong.id}" leads from "${wrong.sourceVerse}" to "${wrong.targetVerse}", which are not two verses` : null;
+        },
+    };
+}
 
 /**
  * What is wrong with a verse record, or null when it can be read and found.
@@ -322,9 +348,13 @@ export function translationInstallPlan(translation: Translation): StreamInstallP
     };
 }
 
+/** A translation's Strong's postings as a range of the primary key: deleted in one step, where an index deletes a few hundred rows at a time. */
+const postingsOf = (translationId: string) =>
+    db.strongsPostings.where('[translationId+strongsId]').between([translationId, Dexie.minKey], [translationId, Dexie.maxKey]);
+
 /** Drop a translation's Strong's postings and their receipt. Call inside a transaction over `strongsPostings` and `datasets`. */
 export async function clearStrongsIndex(translationId: string): Promise<void> {
-    await db.strongsPostings.where('translationId').equals(translationId).delete();
+    await postingsOf(translationId).delete();
     await db.datasets.delete(strongsIndexDatasetId(translationId));
 }
 
@@ -346,10 +376,33 @@ export async function removeStrongsIndex(translationId: string): Promise<boolean
 export function strongsIndexPlan(translationId: string): StreamInstallPlan<StrongsPosting> {
     return {
         tables: [db.strongsPostings],
-        clear: () => db.strongsPostings.where('translationId').equals(translationId).delete(),
+        clear: () => postingsOf(translationId).delete(),
         insertPart: async (records) => {
             await db.strongsPostings.bulkPut(records.map((r) => ({ translationId, ...r })));
             return records.length;
+        },
+        keepUntilReplaced: 'in-one-file',
+    };
+}
+
+const LEXICON_LETTER = { hebrew: 'H', greek: 'G' } as const;
+
+/**
+ * Install plan for one language of the Strong's lexicon; the two share a
+ * table. Its rows are cleared as a range of the primary key, the ids that
+ * start with the letter of the language, which is what keeps the swap short.
+ * An id that breaks that rule would never be cleared again, so it is refused.
+ */
+export function lexiconPlan(language: keyof typeof LEXICON_LETTER): StreamInstallPlan<LexiconEntry> {
+    const letter = LEXICON_LETTER[language];
+    return {
+        tables: [db.lexicon],
+        clear: () => db.lexicon.where('id').startsWith(letter).delete(),
+        insertPart: async (records) => { await db.lexicon.bulkPut(records); return records.length; },
+        keepUntilReplaced: 'in-one-file',
+        refuse: () => (records) => {
+            const wrong = records.find((r) => typeof r.id !== 'string' || !r.id.startsWith(letter) || r.language !== language);
+            return wrong ? `"${wrong.id}" (${wrong.language}) is no ${language} entry; their ids start with ${letter}` : null;
         },
     };
 }

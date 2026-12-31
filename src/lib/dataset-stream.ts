@@ -4,8 +4,8 @@
  * A dataset arrives as parts: the split JSON files the manifest lists
  * today, `.csdata` chunks later. `manifestSource` yields one part at a
  * time, prefetching the next while the caller inserts the current one, so
- * at most two parts are in memory here (an update of an installed
- * translation collects them all). The yielded shape is the seam between
+ * at most two parts are in memory here (an installed translation's update
+ * collects them all). The yielded shape is the seam between
  * transport and storage: `installDatasetStream` in the db package consumes
  * any `AsyncIterable<DatasetPart<T>>`.
  */
@@ -47,8 +47,9 @@ function wrongRecords(records: unknown[], entry: DatasetManifestEntry, shape: re
  * Yield the parts of a manifest entry in order. A missing or malformed
  * part throws rather than yielding a shorter dataset, so the install it
  * feeds aborts before writing its receipt. What the device then holds is
- * installDatasetStream's business: an installed translation stays as it
- * was, any other dataset reads as missing and is reinstalled next boot.
+ * installDatasetStream's business: an installed copy stays as it was, unless
+ * a part before this one was already written over it; then the dataset reads
+ * as missing and is reinstalled next boot.
  */
 export async function* manifestSource<T>(entry: DatasetManifestEntry, opts: SourceOptions = {}): AsyncGenerator<DatasetPart<T>> {
     const { fetchFn = fetch, shape } = opts;

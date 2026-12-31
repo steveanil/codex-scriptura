@@ -23,6 +23,7 @@ export function aggregatePlan<T>(id: string): StreamInstallPlan<T> {
             return part.length;
         },
         finish: () => db.aggregates.put({ id, records }),
+        keepUntilReplaced: 'in-one-file',
     };
 }
 

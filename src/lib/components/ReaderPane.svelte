@@ -207,7 +207,7 @@
     const ENTITY_DATASETS = ['persons', 'places', 'events'] as const;
     let entitiesInstalledKey: string | undefined;
     $effect(() => {
-        const key = ENTITY_DATASETS.map((id) => datasetStatus.isInstalled(id)).join();
+        const key = ENTITY_DATASETS.map((id) => datasetStatus.copyOf(id)).join();
         if (entitiesInstalledKey !== undefined && key !== entitiesInstalledKey) {
             untrack(() => { void pane.refreshEnrichment(); });
         }
@@ -243,12 +243,12 @@
 
     // Genealogy lands after the reader is live: a person opened before
     // then got hasFamily=false from an empty table. When the receipt
-    // appears, re-run the lookup for every open person tab so the Family
-    // tree button shows up without closing and reopening the panel.
-    let genealogyInstalled: boolean | undefined;
+    // appears or changes, re-run the lookup for every open person tab so the
+    // Family tree button shows up without closing and reopening the panel.
+    let genealogyInstalled: string | undefined;
     $effect(() => {
-        const installed = datasetStatus.isInstalled('genealogy');
-        if (genealogyInstalled === false && installed) {
+        const installed = datasetStatus.copyOf('genealogy') ?? '';
+        if (genealogyInstalled !== undefined && installed && installed !== genealogyInstalled) {
             untrack(() => {
                 for (const t of rail.tabs) {
                     if (t.kind !== 'entity') continue;

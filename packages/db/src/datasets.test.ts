@@ -35,6 +35,7 @@ const entry = (id: string, seed: string, recordCount = 1): DatasetManifestEntry 
 
 type Db = typeof import('./index');
 let m: Db;
+type StreamInstallPlan<T> = import('./datasets').StreamInstallPlan<T>;
 
 /** What can be wrong with the reference of Genesis 1:3 in the ASV while the record still has every field, and the reason given. */
 const WRONG_REFERENCES: Array<[string, Partial<VerseRecord>, string]> = [
@@ -150,7 +151,7 @@ describe('reconciliation', () => {
     });
 
     it('installs part by part, each part its own transaction, identity last', async () => {
-        const e = entry('persons', 'p3', 3);
+        const e = { ...entry('persons', 'p3', 3), files: ['persons-part1.json', 'persons-part2.json'] };
         const seen: Array<{ afterPart: number; rows: number; identity: boolean }> = [];
         async function* parts() {
             const batches = [[{ id: 'cain_1', name: 'Cain', verseRefs: [] }], [{ id: 'seth_1', name: 'Seth', verseRefs: [] }, { id: 'enos_1', name: 'Enos', verseRefs: [] }]];
@@ -162,7 +163,7 @@ describe('reconciliation', () => {
         const progress: number[] = [];
         await m.installDatasetStream(e, m.wholeTablePlan(m.db.persons), parts(), (f) => progress.push(f));
 
-        // The previous copy was cleared before part one; no identity until the end
+        // The previous copy went when part one had arrived; no identity until the end
         expect(seen).toEqual([
             { afterPart: 0, rows: 1, identity: false },
             { afterPart: 1, rows: 3, identity: false },
@@ -174,7 +175,7 @@ describe('reconciliation', () => {
     });
 
     it('leaves no identity when a later part fails, so the dataset reads as missing and reinstalls', async () => {
-        const e = entry('persons', 'p4', 2);
+        const e = { ...entry('persons', 'p4', 2), files: ['persons-part1.json', 'persons-part2.json'] };
         async function* parts() {
             yield { records: [{ id: 'noah_1', name: 'Noah', verseRefs: [] }], index: 0, count: 2 };
             throw new Error('network dropped mid-part');
@@ -195,6 +196,8 @@ describe('reconciliation', () => {
             for (const [index, ids] of parts.entries()) yield { records: ids.map(person), index, count: parts.length };
         }
         const install = (e: DatasetManifestEntry, ...parts: string[][]) => m.installDatasetStream(e, m.wholeTablePlan(m.db.persons), inParts(...parts));
+
+        beforeEach(async () => { await m.db.persons.clear(); await m.forgetDataset('persons'); });
 
         it.each<[string, string[]]>([['short', ['abel_1']], ['long', ['abel_1', 'adam_1', 'cain_1']], ['empty', []]])('is refused when it is %s: none of it is written, and no receipt', async (_what, ids) => {
             const e = entry('persons', 'c1', 2);
@@ -219,6 +222,131 @@ describe('reconciliation', () => {
         afterAll(() => m.installWholeTable(entry('persons', 'p4', 2), m.db.persons, [person('abel_1'), person('adam_1')]));
     });
 
+    describe('the copy of a shared dataset a device holds, when its update goes wrong (issue #440)', () => {
+        type Rows = Array<Record<string, unknown>>;
+        const relationship = (n: number) => ({ id: `r${n}`, personFrom: 'adam_1', personTo: `p${n}`, type: 'father-of' });
+        const word = (id: string, language: string, gloss = id) => ({ id, strongsNumber: id, language, lemma: id, transliteration: id, gloss, description: '' });
+        const comment = (id: string) => ({ id, resourceId: 'mh', startRef: 'Gen.1.1', endRef: 'Gen.1.1', content: id, chapters: ['Gen.1'] });
+        /** Every kind of plan a shared dataset installs with. `other` is what shares its table and is not its business. */
+        const KINDS: Array<{ id: string; plan: () => StreamInstallPlan<never>; old: Rows; next: Rows; other?: () => Promise<unknown>; read: () => Promise<unknown> }> = [
+            { id: 'genealogy', plan: () => m.wholeTablePlan(m.db.relationships) as never, old: [relationship(1)], next: [relationship(2), relationship(3)], read: () => m.db.relationships.toArray() },
+            { id: 'book-matrix', plan: () => m.aggregatePlan('book-matrix'), old: [{ from: 'Ps', to: 'Gen', count: 1 }], next: [{ from: 'Rev', to: 'Gen', count: 2 }], read: () => m.getBookConnectionMatrix() },
+            {
+                id: 'lexicon-greek', old: [word('G26', 'greek', 'love')], next: [word('G26', 'greek', 'charity'), word('G25', 'greek')], plan: () => m.lexiconPlan('greek') as never,
+                other: () => m.db.lexicon.where('language').equals('hebrew').toArray(), read: () => m.db.lexicon.where('language').equals('greek').toArray(),
+            },
+            { id: 'commentary:mh', plan: () => m.commentaryPlan('mh') as never, old: [comment('a')], next: [comment('b'), comment('c')], read: () => m.getCommentaryForChapter('Gen', 1, 'mh') },
+            { id: 'strongs-index:ylt', plan: () => m.strongsIndexPlan('YLT') as never, old: [{ strongsId: 'H430', osisIds: ['Gen.1.1'] }], next: [{ strongsId: 'H430', osisIds: ['Gen.1.2'] }], other: () => m.db.strongsPostings.where('translationId').equals('WEB').toArray(), read: () => m.db.strongsPostings.where('translationId').equals('YLT').toArray() },
+        ];
+        type Kind = (typeof KINDS)[number];
+        async function* inParts(...parts: Rows[]) {
+            for (const [index, records] of parts.entries()) yield { records: records as never[], index, count: parts.length };
+        }
+        const e = (k: Kind, version: string, recordCount: number, files = 1): DatasetManifestEntry => ({ ...entry(k.id, version, recordCount), files: Array.from({ length: files }, (_, i) => `f${i + 1}.json`) });
+        const held = async (k: Kind) => ({ rows: await k.read(), receipt: await m.getInstalledDataset(k.id), other: await k.other?.() });
+
+        describe.each(KINDS.map((k): [string, Kind] => [k.id, k]))('%s, which comes in one file', (_id, k) => {
+            let before: Awaited<ReturnType<typeof held>>;
+            beforeEach(async () => {
+                await m.db.lexicon.bulkPut([word('H1', 'hebrew')] as never[]);
+                await m.db.strongsPostings.put({ translationId: 'WEB', strongsId: 'H1', osisIds: ['Gen.1.1'] });
+                await m.forgetDataset(k.id);
+                await m.installDatasetStream(e(k, 'a0', k.old.length), k.plan(), inParts(k.old));
+                before = await held(k);
+            });
+            afterAll(async () => {
+                await m.db.transaction('rw', k.plan().tables, () => k.plan().clear());
+                await m.forgetDataset(k.id);
+                await m.db.strongsPostings.where('translationId').equals('WEB').delete();
+            });
+
+            it.each<[string, () => Promise<unknown>, RegExp]>([
+                ['nothing arrives', () => m.installDatasetStream(e(k, 'a1', 2), k.plan(), (async function* () { throw new Error('HTTP 503'); })()), /HTTP 503/],
+                ['it is a record short', () => m.installDatasetStream(e(k, 'a1', k.next.length + 1), k.plan(), inParts(k.next)), /was refused.*manifest says/],
+                ['it arrives empty', () => m.installDatasetStream(e(k, 'a1', k.next.length), k.plan(), inParts([])), /was refused.*holds 0 records/],
+            ])('stays in use, receipt and all, when %s', async (_what, update, reason) => {
+                await expect(update()).rejects.toThrow(reason);
+                expect(await held(k)).toEqual(before);
+                expect(await m.getDatasetState(e(k, 'a1', k.next.length))).toBe('stale');
+            });
+
+            it('stays in use when the last write fails', async () => {
+                const put = vi.spyOn(m.db.datasets, 'put').mockImplementation((async () => { throw new Error('QuotaExceededError'); }) as never);
+                try {
+                    await expect(m.installDatasetStream(e(k, 'a1', k.next.length), k.plan(), inParts(k.next))).rejects.toThrow('QuotaExceededError');
+                } finally { put.mockRestore(); }
+                expect(await held(k)).toEqual(before);
+            });
+
+            it('stays readable while its update arrives, and is then replaced', async () => {
+                const next = e(k, 'a1', k.next.length);
+                await m.installDatasetStream(next, k.plan(), (async function* () {
+                    expect(await held(k)).toEqual(before);
+                    yield* inParts(k.next);
+                })());
+                expect(await m.getDatasetState(next)).toBe('current');
+                const after = await held(k);
+                expect(after.rows).not.toEqual(before.rows);
+                expect(after.other).toEqual(before.other);
+            });
+
+            it('is replaced by nothing when the manifest says it is empty now', async () => {
+                const next = e(k, 'a1', 0);
+                await m.installDatasetStream(next, k.plan(), inParts([]));
+                expect(await m.getDatasetState(next)).toBe('current');
+                expect([await k.read()].flatMap((r) => (r instanceof Map ? [...r] : (r as unknown[])))).toEqual([]);
+            });
+
+            it('that is installed for the first time is not there until it is whole', async () => {
+                await m.db.transaction('rw', k.plan().tables, () => k.plan().clear());
+                await m.forgetDataset(k.id);
+                await expect(m.installDatasetStream(e(k, 'a1', 9), k.plan(), inParts(k.next))).rejects.toThrow('the install was refused');
+                expect(await m.getInstalledDataset(k.id)).toBeUndefined();
+                await m.installDatasetStream(e(k, 'a1', k.next.length), k.plan(), inParts(k.next));
+                expect(await m.getDatasetState(e(k, 'a1', k.next.length))).toBe('current');
+            });
+        });
+
+        describe('that comes in several files, as the cross-references do', () => {
+            const [k] = KINDS;
+            let before: Awaited<ReturnType<typeof held>>;
+            beforeEach(async () => {
+                await m.forgetDataset(k.id);
+                await m.installDatasetStream(e(k, 'b0', 1), k.plan(), inParts(k.old));
+                before = await held(k);
+            });
+            afterAll(async () => { await m.db.relationships.clear(); await m.forgetDataset(k.id); });
+
+            it.each<[string, () => AsyncIterable<{ records: never[]; index: number; count: number }>, RegExp]>([
+                ['the first file does not arrive', async function* () { throw new Error('HTTP 503'); }, /HTTP 503/],
+                ['the source ends before the first file', () => inParts(), /holds 0 records/],
+            ])('stays in use when %s', async (_what, parts, reason) => {
+                await expect(m.installDatasetStream(e(k, 'b1', 2, 2), k.plan(), parts())).rejects.toThrow(reason);
+                expect(await held(k)).toEqual(before);
+            });
+
+            it('is gone once the first file has been taken and a later one fails, until an install succeeds', async () => {
+                const next = e(k, 'b1', 2, 2);
+                await expect(m.installDatasetStream(next, k.plan(), (async function* () {
+                    yield { records: [k.next[0]] as never[], index: 0, count: 2 };
+                    throw new Error('HTTP 503');
+                })())).rejects.toThrow('HTTP 503');
+                expect(await m.getDatasetState(next)).toBe('missing');
+                await m.installDatasetStream(next, k.plan(), inParts([k.next[0]], [k.next[1]]));
+                expect(await m.getDatasetState(next)).toBe('current');
+                expect(await k.read()).toEqual(k.next);
+            });
+        });
+    });
+
+    it.each([['nonsense', 'John.1.1'], ['Gen.1.1', 'John 1:1'], ['Gen.1', 'John.1.1'], ['Gen.1.1', 'Hez.1.1'], ['Gen.0.1', 'John.1.1'], ['Gen.1.1', 'John.1.0']])('refuses a cross-reference from "%s" to "%s" (issue #441)', async (sourceVerse, targetVerse) => {
+        const sound = { id: 'a', sourceVerse: 'Gen.1.1', targetVerse: 'John.1.1', type: 'theme', votes: 1 } as const;
+        const before = [await m.db.crossReferences.toArray(), await m.getInstalledDataset('cross-references')];
+        await expect(m.installDatasetStream(entry('cross-references', 'xr', 2), m.crossReferencePlan(), m.singlePart([sound, { ...sound, id: 'b', sourceVerse, targetVerse }])))
+            .rejects.toThrow(`"b" leads from "${sourceVerse}" to "${targetVerse}", which are not two verses`);
+        expect([await m.db.crossReferences.toArray(), await m.getInstalledDataset('cross-references')]).toEqual(before);
+    });
+
     it('replaces only the mismatched dataset', async () => {
         const kjvBefore = await m.getInstalledDataset('translation:kjv');
         const xref = entry('cross-references', 'x1', 1);
@@ -232,14 +360,17 @@ describe('reconciliation', () => {
 
     it('installs a partial-table dataset (one lexicon language) without touching the other', async () => {
         const greek = entry('lexicon-greek', 'g1', 1);
-        await m.installDatasetStream(greek, {
-            tables: [m.db.lexicon],
-            clear: () => m.db.lexicon.where('language').equals('greek').delete(),
-            insertPart: async (records) => { await m.db.lexicon.bulkPut(records); return records.length; },
-        }, m.singlePart([{ id: 'G2', strongsNumber: 'G2', language: 'greek', lemma: 'Ἀαρών', transliteration: 'Aaron', gloss: 'Aaron', description: '' }]));
+        await m.installDatasetStream(greek, m.lexiconPlan('greek'), m.singlePart([{ id: 'G2', strongsNumber: 'G2', language: 'greek', lemma: 'Ἀαρών', transliteration: 'Aaron', gloss: 'Aaron', description: '' }]));
         expect((await m.db.lexicon.toCollection().primaryKeys()).sort()).toEqual(['G2', 'H1']);
         expect(await m.getDatasetState(greek)).toBe('current');
         expect((await m.getInstalledDataset('lexicon-hebrew'))?.version).toBe('legacy');
+    });
+
+    it.each<[string, string, string]>([['whose id starts with the other letter', 'H26', 'greek'], ['of the other language', 'G26', 'hebrew'], ['without a letter', '26', 'greek']])('refuses a lexicon entry %s: clearing by key range would leave it behind for ever', async (_what, id, language) => {
+        const before = await m.db.lexicon.toArray();
+        const wrong = { id, strongsNumber: id, language, lemma: 'x', transliteration: 'x', gloss: 'x', description: '' } as never;
+        await expect(m.installDatasetStream(entry('lexicon-greek', 'g2', 1), m.lexiconPlan('greek'), m.singlePart([wrong]))).rejects.toThrow(`"${id}" (${language}) is no greek entry; their ids start with G`);
+        expect(await m.db.lexicon.toArray()).toEqual(before);
     });
 
     it('records identity for a valid empty dataset so it is not fetched again', async () => {
@@ -440,9 +571,14 @@ describe('reconciliation', () => {
             m.installDatasetStream(entry(`strongs-index:${translationId.toLowerCase()}`, version, 1), m.strongsIndexPlan(translationId), m.singlePart([{ strongsId: 'H430', osisIds: ['Gen.1.1'] }]));
 
         it('installs postings under their translation and replaces only its own rows', async () => {
+            // Ids next to it in key order, which a deletion by key range must not reach
+            const neighbours = [['KJ', 'Z9'], ['KJV-2', 'G1'], ['KJV ', 'H1'], ['KJVA', 'H430']].map(([translationId, strongsId]) => ({ translationId, strongsId, osisIds: ['Gen.1.1'] }));
+            await m.db.strongsPostings.bulkPut(neighbours);
             await installIndex('KJV', 'ik1');
             await installIndex('WEB', 'iw1');
             await installIndex('KJV', 'ik2');
+            expect(await m.db.strongsPostings.where('translationId').anyOf(neighbours.map((n) => n.translationId)).count()).toBe(4);
+            await m.db.strongsPostings.bulkDelete(neighbours.map((n) => [n.translationId, n.strongsId] as [string, string]));
             expect(await m.db.strongsPostings.toCollection().primaryKeys()).toEqual([['KJV', 'H430'], ['WEB', 'H430']]);
             expect(await m.getDatasetState(entry('strongs-index:kjv', 'ik2', 1))).toBe('current');
         });

@@ -22,6 +22,7 @@ export function commentaryPlan(resourceId: string): StreamInstallPlan<Commentary
             }
             return records.length;
         },
+        keepUntilReplaced: 'in-one-file',
     };
 }
 

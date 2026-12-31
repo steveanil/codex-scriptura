@@ -305,7 +305,7 @@ The review listed seven failures a resource manager must survive and proposed an
 | Checksum or record count wrong | Fail the install, write no receipt | planned, #441 |
 | A manifest and its parts from different deploys | Content-addressed part URLs | planned, #442 |
 | Storage runs out | Tested as a fault; staged update falls back to destructive when space is short, and says so | planned, #440, #444 |
-| A failed update takes the working copy with it | Keep the old copy until a verified replacement is ready | planned, #440 |
+| A failed update takes the working copy with it | Keep the old copy until a verified replacement is ready | partly: every dataset but the cross-references, which keep the old copy only until the first part arrives, #440 |
 | Update incompatible with the app | Format, schema and minimum app version checked before install | planned, #52, #367 |
 | Removed while something depends on it | Derived datasets go with their parent (built). Dependencies between packages are parked until one exists | #367, #438 |
 | Two tabs install at once | Reproduce first, then an origin-wide lock if needed | planned, #445 |

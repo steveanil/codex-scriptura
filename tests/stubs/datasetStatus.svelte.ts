@@ -11,5 +11,6 @@ export function resetDatasetStates(): void { for (const id of Object.keys(states
 export const datasetStatus = {
     state: (id: string): DatasetUiState => states[id] ?? 'installed',
     isInstalled: (id: string) => (states[id] ?? 'installed') === 'installed',
+    copyOf: (id: string) => ((states[id] ?? 'installed') === 'installed' ? 'v1' : undefined),
     failed: {} as Record<string, string>,
 };

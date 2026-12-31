@@ -76,10 +76,10 @@
     let taggedGroupCount = $derived(lemmaGroups.filter((g) => g.strongsId !== null).length);
 
     // The datasets this mode answers from, as one string that changes only
-    // when one of them lands or leaves.
+    // when one of them lands, is replaced or leaves.
     let datasetsKey = $derived.by(() => {
-        const postings = [...datasetStatus.installed].filter((id) => id.startsWith('strongs-index:')).sort();
-        return [datasetStatus.isInstalled('lexicon-hebrew'), datasetStatus.isInstalled('lexicon-greek'), ...postings].join();
+        const postings = [...datasetStatus.installed].filter((id) => id.startsWith('strongs-index:')).sort().map((id) => `${id}@${datasetStatus.copyOf(id)}`);
+        return [datasetStatus.copyOf('lexicon-hebrew'), datasetStatus.copyOf('lexicon-greek'), ...postings].join();
     });
 
     // Generation counter (the idea behind utils/latestOnly.ts): pill

@@ -15,8 +15,9 @@ import 'fake-indexeddb/auto';
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { RawVerse, Translation } from '@codex-scriptura/core';
-import { translationInstallPlan } from './datasets';
+import type { CrossReference, LexiconEntry, RawVerse, Translation } from '@codex-scriptura/core';
+import { db } from './database';
+import { crossReferencePlan, lexiconPlan, translationInstallPlan } from './datasets';
 
 describe.each(['KJV', 'OEB', 'WEB', 'BSB', 'ASV', 'YLT', 'DBY'])('golden install check - %s', (id) => {
     const filePath = path.resolve(import.meta.dirname, `../../../data/processed/${id.toLowerCase()}-verses.json`);
@@ -31,5 +32,42 @@ describe.each(['KJV', 'OEB', 'WEB', 'BSB', 'ASV', 'YLT', 'DBY'])('golden install
         const verses = raw.map(({ translation: _t, ...v }) => ({ ...v, id: `${id}.${v.osisId}`, translationId: id }));
         expect(translationInstallPlan({ id } as Translation).refuse!()(verses)).toBeNull();
         expect(raw.filter((v) => v.translation !== id)).toEqual([]);
+    });
+});
+
+describe('golden install check - the cross-references', () => {
+    const filePath = path.resolve(import.meta.dirname, '../../../data/processed/cross-references.json');
+    const available = fs.existsSync(filePath);
+    it.runIf(!!process.env.GOLDEN_REQUIRE_DATA)('were written by the pipeline', () => expect(available).toBe(true));
+    it.runIf(available)('each leads from a verse to a verse', () => {
+        const records = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as CrossReference[];
+        expect(records.length).toBeGreaterThan(250_000);
+        expect(crossReferencePlan().refuse!()(records)).toBeNull();
+    });
+});
+
+describe('golden install check - the lexicon', () => {
+    const LANGUAGES = ['hebrew', 'greek'] as const;
+    const fileOf = (language: string) => path.resolve(import.meta.dirname, `../../../data/processed/lexicon-${language}.json`);
+    const available = LANGUAGES.every((l) => fs.existsSync(fileOf(l)));
+    const shipped = (language: string) => JSON.parse(fs.readFileSync(fileOf(language), 'utf-8')) as LexiconEntry[];
+    const count = (language: string) => db.lexicon.where('language').equals(language).count();
+
+    it.runIf(!!process.env.GOLDEN_REQUIRE_DATA)('was written by the pipeline', () => expect(available).toBe(true));
+
+    it.runIf(available).each(LANGUAGES)('every %s entry may be installed: its id starts with the letter of its language', (language) => {
+        const entries = shipped(language);
+        expect(entries.length).toBeGreaterThan(5_000);
+        expect(lexiconPlan(language).refuse!()(entries)).toBeNull();
+    });
+
+    it.runIf(available).each([['hebrew', 'greek'], ['greek', 'hebrew']] as const)('clearing %s removes every row an earlier version installed for it, and none of the %s', async (language, other) => {
+        await db.lexicon.clear();
+        // As v0.4.3 wrote them: both files put into the one table
+        for (const l of LANGUAGES) await db.lexicon.bulkPut(shipped(l));
+        const kept = await count(other);
+        await lexiconPlan(language).clear();
+        expect([await count(language), await count(other)]).toEqual([0, kept]);
+        expect(await db.lexicon.count()).toBe(kept);
     });
 });
