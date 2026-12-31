@@ -56,14 +56,23 @@ export async function getDatasetState(entry: DatasetManifestEntry, plan?: Pick<S
     const held = await db.datasets.get(entry.id);
     const state = compareDataset(held, entry);
     if (state !== 'current' || held?.counted || !plan) return state;
-    return db.transaction('rw', [...plan.tables, db.datasets], async () => {
-        // Another tab may have replaced or removed the copy since
-        const now = compareDataset(await db.datasets.get(entry.id), entry);
-        if (now !== 'current') return now;
-        if ((await plan.stored()) !== entry.recordCount) return 'missing';
-        await db.datasets.update(entry.id, { counted: true });
+    let sound = false;
+    try {
+        return await db.transaction('rw', [...plan.tables, db.datasets], async () => {
+            // Another tab may have replaced or removed the copy since
+            const now = compareDataset(await db.datasets.get(entry.id), entry);
+            if (now !== 'current') return now;
+            if ((await plan.stored()) !== entry.recordCount) return 'missing';
+            sound = true;
+            await db.datasets.update(entry.id, { counted: true });
+            return 'current';
+        });
+    } catch (err) {
+        if (!sound) throw err;
+        // The mark only saves the next start the count. A full disk that refuses it says nothing against the copy
+        console.warn(`[datasets] ${entry.id}: its rows were counted, and that could not be stored:`, err);
         return 'current';
-    });
+    }
 }
 
 /** Drop a dataset's identity row (its records are the caller's business, e.g. removeTranslationData). */

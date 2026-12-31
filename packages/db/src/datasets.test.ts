@@ -802,6 +802,19 @@ describe('reconciliation', () => {
         expect(await m.getKv('wantedTranslations')).toEqual(['KJV', 'WEB']);
     });
 
+    it.each([1, 3])('a sound and current copy in %i file(s) stays current on a full disk, where the mark that it was counted cannot be stored', async (count) => {
+        const of = { ...entry('genealogy', 'full', 1), files: Array.from({ length: count }, (_, i) => `genealogy-${i}.json`) };
+        const link = { id: 'full', personFrom: 'a', personTo: 'b', type: 'father-of' } as never;
+        async function* parts() { for (let index = 0; index < count; index++) yield { records: index ? [] : [link], index, count }; }
+        await m.installDatasetStream(of, m.wholeTablePlan(m.db.relationships), parts());
+        const full = vi.spyOn(m.db.datasets, 'update').mockRejectedValue(new DOMException('full', 'QuotaExceededError'));
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            expect(await m.getDatasetState(of, m.wholeTablePlan(m.db.relationships))).toBe('current');
+            expect(warn).toHaveBeenCalledOnce();
+        } finally { full.mockRestore(); warn.mockRestore(); await m.db.relationships.clear(); await m.forgetDataset('genealogy'); }
+    });
+
     it('forgetDataset drops only the identity row', async () => {
         await m.forgetDataset('cross-references');
         expect(await m.getInstalledDataset('cross-references')).toBeUndefined();

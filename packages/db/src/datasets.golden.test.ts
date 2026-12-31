@@ -40,12 +40,12 @@ describe.each(['KJV', 'OEB', 'WEB', 'BSB', 'ASV', 'YLT', 'DBY'])('golden install
 // A receipt is written only when the device holds as many rows as were installed (issue #445), so a key that comes twice would never get one
 describe('golden install check - every record has a key of its own', () => {
     const dir = path.resolve(import.meta.dirname, '../../../data/processed');
-    const files = ['cross-references', 'persons', 'places', 'events', 'dictionary', 'genealogy', 'naves-topics', 'lexicon-hebrew', 'lexicon-greek', 'commentary-catena-aurea', 'strongs-index-kjv', 'strongs-index-web', 'strongs-index-dby'];
+    const files = ['cross-references', 'persons', 'places', 'events', 'dictionary', 'genealogy', 'naves-topics', 'lexicon-hebrew', 'lexicon-greek', 'commentary-catena-aurea', 'strongs-index-kjv', 'strongs-index-web', 'strongs-index-dby', 'book-matrix', 'verse-degrees'];
     const available = files.filter((f) => fs.existsSync(path.join(dir, `${f}.json`)));
     it.runIf(!!process.env.GOLDEN_REQUIRE_DATA)('all of them were written by the pipeline', () => expect(available).toEqual(files));
     it.runIf(available.length > 0).each(available)('%s', (file) => {
-        const records = JSON.parse(fs.readFileSync(path.join(dir, `${file}.json`), 'utf-8')) as Array<{ id?: string; strongsId?: string }>;
-        const keys = records.map((r) => r.id ?? r.strongsId);
+        const records = JSON.parse(fs.readFileSync(path.join(dir, `${file}.json`), 'utf-8')) as Array<{ id?: string; strongsId?: string; osisId?: string; from?: string; to?: string }>;
+        const keys = records.map((r) => r.id ?? r.strongsId ?? r.osisId ?? (r.from && r.to && `${r.from}>${r.to}`));
         expect(keys).not.toContain(undefined);
         expect(new Set(keys).size).toBe(records.length);
     });
