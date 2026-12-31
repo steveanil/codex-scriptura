@@ -25,7 +25,7 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { dataDir } from './core/paths.js';
 import { verifyChecksum } from './core/checksums.js';
-import { fetchWhole, putInPlace } from './core/download.js';
+import { fetchWhole, inWorkFolder, putInPlace } from './core/download.js';
 
 // a.openbible.info serves only the latest build - no commit pinning possible.
 // The import-runs audit records when it was consumed.
@@ -51,8 +51,7 @@ async function main(): Promise<void> {
 
     // The accepted sum is that of the text, so the zip is unpacked aside and
     // neither file is replaced before the text has passed it.
-    const work = fs.mkdtempSync(path.join(outDir, 'unpack-'));
-    try {
+    await inWorkFolder(outDir, async (work) => {
         let zip = zipPath;
         if (FORCE || !fs.existsSync(zipPath)) {
             console.log('[fetch-crossrefs] Downloading cross-references.zip ...');
@@ -75,9 +74,7 @@ async function main(): Promise<void> {
         // refuse silent upstream changes (issue #30).
         putInPlace(extracted, txtPath, (file) => verifyChecksum('openbible/cross_references.txt', file));
         if (zip !== zipPath) fs.renameSync(zip, zipPath);
-    } finally {
-        fs.rmSync(work, { recursive: true, force: true });
-    }
+    });
 
     const lines = fs.readFileSync(txtPath, 'utf-8').split('\n').length;
     console.log(`[fetch-crossrefs] Extracted: cross_references.txt (${lines} lines)`);

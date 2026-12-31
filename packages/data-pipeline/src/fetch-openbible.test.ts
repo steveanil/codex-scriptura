@@ -62,7 +62,7 @@ describe('fetch:openbible', { timeout: 60_000 }, () => {
     });
 
     it('a leftover .part is not taken for the file', async () => {
-        publisher.put(`${GEO}.part`, 'half');
+        publisher.put(`${GEO}.99999999.part`, 'half'); // no process has this number
         await expectHealthyRunCompletes();
     });
 

@@ -61,7 +61,7 @@ export class LocalPublisher {
         return Object.fromEntries(found.sort().map((f) => [path.relative(this.dataDir, f), fs.readFileSync(f)]));
     }
 
-    put(file: string, contents: string): void {
+    put(file: string, contents: string | Buffer): void {
         const at = path.join(this.dataDir, file);
         fs.mkdirSync(path.dirname(at), { recursive: true });
         fs.writeFileSync(at, contents);

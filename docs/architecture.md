@@ -70,7 +70,7 @@ The full run is `pnpm --dir packages/data-pipeline run setup`, which chains: tex
 
 ### Stage 1: fetch
 
-One fetch script per upstream source. All support `--force`; without it they skip files that already exist, but still re-verify checksums on the skip path, so a stale or corrupt local file is caught either way. A download replaces the file on disk only when it arrived whole and passed its check (`src/core/download.ts`).
+One fetch script per upstream source. All support `--force`; without it they skip files that already exist, but still re-verify checksums on the skip path, so a stale or corrupt local file is caught either way. A download that fails, or that its source's check refuses, leaves the file on disk as it was (`src/core/download.ts`). The checksummed sources and the place coordinates have a check; the other files pinned to a commit have none, so a wrong or cut answer that looks complete still replaces one of those (issue #598).
 
 | Source | What we take | License | Feeds |
 |---|---|---|---|

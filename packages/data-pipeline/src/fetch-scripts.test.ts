@@ -40,7 +40,7 @@ describe('a download that is not the whole, accepted file', { timeout: 60_000 },
         ['fetch-catena.ts', /^texts\/catena\//],
     ])('%s --force keeps the accepted file when the publisher has another build, and says where that one is', async (file, own) => {
         publisher = await LocalPublisher.open(anotherBuild);
-        const accepted = Object.keys(SOURCE_CHECKSUMS).map((key) => `texts/${key}`).filter((key) => own.test(key));
+        const accepted = [...Object.keys(SOURCE_CHECKSUMS), 'openbible/cross-references.zip'].map((key) => `texts/${key}`).filter((key) => own.test(key));
         for (const key of accepted) publisher.put(key, 'the accepted build');
         const { code, output } = await publisher.start(file, '--force').exit;
         const now = publisher.files();
@@ -48,5 +48,25 @@ describe('a download that is not the whole, accepted file', { timeout: 60_000 },
         const refused = Object.keys(now).filter((f) => f.endsWith('.refused'));
         expect(refused).not.toEqual([]);
         for (const f of refused) expect(output).toContain(f);
+    });
+});
+
+describe('import:naves', { timeout: 60_000 }, () => {
+    /** A module of one topic, zipped as CrossWire does. */
+    const ONE_TOPIC = Buffer.from(
+        'UEsDBBQAAAAAAAAAIVwPT7jmCAAAAAgAAAAhAAAAbW9kdWxlcy9sZXhkaWN0L3psZC9uYXZlL2RpY3QuemR4AAAAAGEAAABQSwMEFAAAAAAAAAAhXPBYvkxhAAAAYQAAACEAAABtb2R1bGVzL2xleGRpY3QvemxkL25hdmUvZGljdC56ZHR42mNkYGDgAeIYILZJzSspqnQrSk1VyLNV8nMNV7KzSUlNs7PJSdK3e9Q2ScHfTcEzRMGmKDVNIb84szgoNc1WyT01T89Qz1DJzj1VwdDK0Ea/CKRDH6xPH26gHQCQVx3LUEsBAhQDFAAAAAAAAAAhXA9PuOYIAAAACAAAACEAAAAAAAAAAAAAAIABAAAAAG1vZHVsZXMvbGV4ZGljdC96bGQvbmF2ZS9kaWN0LnpkeFBLAQIUAxQAAAAAAAAAIVzwWL5MYQAAAGEAAAAhAAAAAAAAAAAAAACAAUcAAABtb2R1bGVzL2xleGRpY3QvemxkL25hdmUvZGljdC56ZHRQSwUGAAAAAAIAAgCeAAAA5wAAAAAA',
+        'base64',
+    );
+
+    // The steps for a refresh put the new zip in place of the accepted one; the import must then read that one (issue #579)
+    it('reads the zip that is there, and not what an earlier one was unpacked to', async () => {
+        const publisher = await LocalPublisher.open(partOfIt);
+        try {
+            publisher.put('texts/naves/Nave.zip', ONE_TOPIC);
+            for (const f of ['dict.zdx', 'dict.zdt']) publisher.put(`texts/naves/modules/lexdict/zld/nave/${f}`, ''); // an earlier build, without a topic
+            expect((await publisher.start('import-naves.ts').exit).output).toContain('Parse looks broken: 1 topics, 1 refs');
+        } finally {
+            publisher.close();
+        }
     });
 });
