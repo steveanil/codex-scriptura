@@ -35,10 +35,14 @@ Two governing habits:
   takes that away. A selected state or a link on a wash also has a border,
   a weight, an underline or an icon, so nothing hangs on the text colour.
   A mark whose colour means something else (red letter, the Hebrew and
-  Greek badges) keeps its hue, in a shade that holds there too.
-  `src/lib/accent-wash.test.ts` finds every wash in the sources and fails
-  when text on one is under 4.5:1 (an icon under 3:1) in either theme with
-  any preset.
+  Greek badges) keeps its hue, in a shade that holds there too, with one
+  exception: red letter in the dark theme on divergence shading inside a
+  hovered or selected verse, where one wash lies on another. It is 3.6:1 at
+  worst there, because the first red that holds is a pink.
+  `src/lib/accent-wash.test.ts` looks for every wash in the sources and
+  fails when text on one is under 4.5:1 (an icon under 3:1, the exception
+  under 3.5:1) in either theme with any of the six presets. An accent the
+  reader picks freely is not covered, and Settings says so.
 
 ## Elevation
 
