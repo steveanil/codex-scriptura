@@ -2,7 +2,9 @@
     import { toast } from '$lib/stores/toast.svelte';
 </script>
 
-<div class="toaster" role="status" aria-live="polite">
+<!-- A status is read out whole on every change, so without aria-atomic a second
+     toast would have the one still up beside it said again -->
+<div class="toaster" role="status" aria-live="polite" aria-atomic="false">
     {#each toast.items as t (t.id)}
         <div class="toast">
             <span class="toast-message">{t.message}</span>
