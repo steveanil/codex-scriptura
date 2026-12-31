@@ -1,10 +1,11 @@
 import 'fake-indexeddb/auto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatasetManifest, DatasetManifestEntry, RawVerse, ResourceDescriptor } from '@codex-scriptura/core';
+import { webLocks } from '../../tests/stubs/web-locks';
 
 // Two tabs of the app at the same dataset (issue #445). A tab here is its own
-// copy of every module, over one database and one set of Web Locks (Node's
-// are the real thing).
+// copy of every module, over one database and one set of Web Locks: Node's own
+// from version 24 on, a stand-in before.
 
 const resource = (id: string, type: ResourceDescriptor['type']): ResourceDescriptor => ({
     id, type, title: id, version: `${id}-r1`,
@@ -54,6 +55,7 @@ const frozenTab = (id: string) => { const { wait, open } = gate(); thaw = open; 
 
 beforeAll(() => {
     vi.stubGlobal('fetch', fakeFetch);
+    if (!globalThis.navigator?.locks) vi.stubGlobal('navigator', { locks: webLocks() });
     for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {});
 });
 let reader: Tab;
