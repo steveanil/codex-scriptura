@@ -353,7 +353,7 @@ async function seedCommentaryLocked(deploy: DatasetManifest, { entry: catalogEnt
     console.log(`[seed] Loading ${resource.title}...`);
     seedStatus.step(`Loading ${resource.title}…`);
     const parts = mapParts(manifestSource<RawCommentaryEntry>(entry, { shape: COMMENTARY_SHAPE }), (r) => toCommentaryEntry(r, entry.resourceId));
-    const count = await streamInstall(entry, commentaryPlan(entry.resourceId), parts);
+    const count = await streamInstall(entry, commentaryPlan(entry.resourceId, resource), parts);
     console.log(`[seed] ${resource.title}: ${count} entries loaded.`);
 }
 
@@ -457,6 +457,7 @@ export async function installTranslation(id: string, onProgress?: (fraction: num
     if (!deploy) throw new Error('the library data could not be reached');
     const manifest = translationCatalog(deploy).find((m) => m.id === id);
     if (!manifest) throw new Error(`Unknown translation '${id}'`);
+    await syncDescriptors(deploy);
     await withLock(id, async (cancel) => {
         await seedTranslationLocked(deploy, manifest, cancel, onProgress);
         await addWantedTranslation(manifest);
@@ -528,6 +529,28 @@ async function run(label: string, id: string, task: () => Promise<void>): Promis
 }
 
 /**
+ * Bring the resource descriptors in line with the deploy. Every install
+ * from a manifest does this first, a retry by hand included, since that
+ * manifest may be the first to reach this device: Credits is made of the
+ * descriptors, and with no network a commentary is found through its own.
+ *
+ * A failure must not stop the content they describe, but the descriptors
+ * on disk may then lag the catalog records, so surfaces prefer the latter.
+ * Resolves to whether one changed.
+ */
+async function syncDescriptors(manifest: DatasetManifest): Promise<boolean> {
+    try {
+        const changed = await syncResourceCatalog(manifest);
+        datasetStatus.setResourceCatalogStale(false);
+        return changed;
+    } catch (err) {
+        console.error('[seed] Resource catalog sync failed:', err);
+        datasetStatus.setResourceCatalogStale(true);
+        return false;
+    }
+}
+
+/**
  * Bring what the device knows in line with the deploy (the list of wanted
  * translations, the catalog, the resource descriptors) and work out what is
  * to be installed.
@@ -537,16 +560,8 @@ async function planInstalls(manifest: DatasetManifest): Promise<InstallPlan> {
     const commentaries = commentaryCatalog(manifest);
     const active = (await getSettings().catch(() => undefined))?.activeTranslation;
     const { wanted, installed } = await reconcileWanted(catalog, active);
-    let catalogChanged = await upsertCatalog(manifest, catalog);
-    // Descriptors are metadata about content that installs below; a failure here must not stop that, but the
-    // descriptors on disk may now lag the catalog records just written, so surfaces prefer the latter
-    try {
-        if (await syncResourceCatalog(manifest)) catalogChanged = true;
-        datasetStatus.setResourceCatalogStale(false);
-    } catch (err) {
-        console.error('[seed] Resource catalog sync failed:', err);
-        datasetStatus.setResourceCatalogStale(true);
-    }
+    const recordsChanged = await upsertCatalog(manifest, catalog);
+    const catalogChanged = await syncDescriptors(manifest) || recordsChanged;
 
     const first = pickCriticalTranslation(installed.length > 0 ? installed : wanted.filter((id) => catalog.some((m) => m.id === id)), active);
     const translations = [...catalog.filter((m) => m.id === first), ...catalog.filter((m) => wanted.includes(m.id) && m.id !== first)];
@@ -640,6 +655,7 @@ export async function retryDataset(id: string): Promise<void> {
         : id in SHARED_SEEDERS ? () => seedShared(manifest, id)
         : undefined;
     if (!task) return;
+    await syncDescriptors(manifest);
     await run(label, id, task);
 }
 

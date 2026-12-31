@@ -2,8 +2,9 @@ import 'fake-indexeddb/auto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatasetManifest, DatasetManifestEntry, RawVerse, ResourceDescriptor } from '@codex-scriptura/core';
 import { translationDatasetId } from '@codex-scriptura/core';
-import { db, getInstalledDataset, getInstalledTranslationIds, getResource } from '@codex-scriptura/db';
-import { SILENCE_LIMIT_MS, resetDataManifest } from './data-manifest';
+import { db, getCommentaryForChapter, getInstalledCommentaries, getInstalledDataset, getInstalledResourceIds, getInstalledTranslationIds, getResource, getResources } from '@codex-scriptura/db';
+import { creditGroups } from './credits';
+import { SILENCE_LIMIT_MS, getDataManifest, resetDataManifest } from './data-manifest';
 import { CriticalSeedError, installTranslation, removeTranslation, resumeEnhancements, retryDataset, seedCritical, seedEnhancements } from './seed';
 import { datasetStatus } from './stores/datasetStatus.svelte';
 import { seedStatus } from './stores/seedStatus.svelte';
@@ -42,6 +43,25 @@ function deployOf(release: Release, description = ''): Record<string, unknown> {
     }
     const manifest: DatasetManifest = { format: 2, resources: [resource('asv'), resource('kjv'), resource('theographic', 'entities')], datasets };
     return { 'manifest.json': manifest, ...files };
+}
+
+const CATENA = 'commentary:catena-aurea';
+
+/** The same deploy with a commentary, a lexicon and the cross-references, each a resource of its own. */
+function fullDeployOf(release: Release): Record<string, unknown> {
+    const files = deployOf(release);
+    const manifest = files['manifest.json'] as DatasetManifest;
+    const { version, contentHash } = manifest.datasets[0];
+    const add = (id: string, of: ResourceDescriptor, record: object, rest: Partial<DatasetManifestEntry> = {}) => {
+        const file = `${of.id}-${release}.json`;
+        files[file] = [record];
+        manifest.resources.push({ ...of, version: `${of.id}-${release}` });
+        manifest.datasets.push({ id, version, contentHash, bytes: 100, recordCount: 1, files: [file], resourceId: of.id, ...rest });
+    };
+    add('cross-references', resource('openbible', 'cross-references'), { id: 'x1', sourceVerse: 'Gen.1.1', targetVerse: 'John.1.1' });
+    add('lexicon-greek', resource('strongs-greek', 'lexicon'), { id: 'G26', strongsNumber: 'G26', language: 'greek' });
+    add(CATENA, resource('catena-aurea', 'commentary'), { id: 'john-1-1', startRef: 'John.1.1', endRef: 'John.1.2', content: `As of ${release}.` }, { contentFormat: 'codex-commentary-markdown/1' });
+    return files;
 }
 
 type Answer = 'never' | 'offline' | 'portal' | 'cut off' | 'other format' | { after: Promise<unknown> };
@@ -422,5 +442,112 @@ describe('a retry while the background run is on its way', () => {
         expect(asked('places')).toEqual(['places-one.json']);
         expect(await db.places.count()).toBe(1);
         expect((await getInstalledDataset('events'))?.recordCount).toBe(1);
+    });
+});
+
+// What a dataset is, whose work it is and under which terms is in its resource
+// descriptor. With no network a commentary is found through it, and Credits
+// has nothing else to go by.
+describe('what a person installs by hand, after a start that got no manifest', () => {
+    /** A device with a translation from a release before the commentary, and from before descriptors were stored. */
+    async function startedWithoutManifest(over: Record<string, unknown>) {
+        await deviceWith(deployOf('one'));
+        await db.resources.clear();
+        await open(over, { 'manifest.json': 'offline' });
+        await seedEnhancements();
+        expect(datasetStatus.state(CATENA)).toBe('failed');
+        // The server answers again, and the browser has no event to say so
+        answers = {};
+    }
+    const restartOffline = async () => {
+        await open(deploy, { 'manifest.json': 'offline' });
+        await seedEnhancements();
+    };
+    const commentaries = async () => (await getInstalledCommentaries()).map((c) => [c.datasetId, c.resource.version]);
+    const reading = async () => (await getCommentaryForChapter('John', 1)).map((e) => e.content);
+    const credited = async () => creditGroups(await getResources(), await getInstalledResourceIds()).flatMap((g) => g.items).filter((i) => i.installed).map((i) => i.resource.id).sort();
+
+    it('a commentary is listed, read and credited after a restart with no network', async () => {
+        await startedWithoutManifest(fullDeployOf('two'));
+        await retryDataset(CATENA);
+        expect(await reading()).toEqual(['As of two.']);
+
+        await restartOffline();
+        expect(await commentaries()).toEqual([[CATENA, 'catena-aurea-two']]);
+        expect(await reading()).toEqual(['As of two.']);
+        expect(await credited()).toContain('catena-aurea');
+    });
+
+    it.each<[string, () => Promise<void>, string]>([
+        ['the cross-references', () => retryDataset('cross-references'), 'openbible'],
+        ['a lexicon', () => retryDataset('lexicon-greek'), 'strongs-greek'],
+        ['a translation from the Library', async () => { await removeTranslation('ASV'); await installTranslation('ASV'); }, 'asv'],
+        ['a translation whose update is tried again', () => retryDataset('translation:asv'), 'asv'],
+    ])('%s: credited after a restart with no network, and so is what was on the device before', async (_what, install, id) => {
+        await startedWithoutManifest(fullDeployOf('two'));
+        await install();
+        await restartOffline();
+        expect(await credited()).toEqual(expect.arrayContaining([id, 'kjv', 'theographic']));
+    });
+
+    it('a commentary whose descriptor cannot be stored is not installed either, says so, and can be tried again', async () => {
+        await startedWithoutManifest(fullDeployOf('two'));
+        const full = () => Promise.reject(new DOMException('The disk is full', 'QuotaExceededError'));
+        const writes = [vi.spyOn(db.resources, 'bulkPut').mockImplementation(full as never), vi.spyOn(db.resources, 'put').mockImplementation(full as never)];
+        await retryDataset(CATENA);
+        writes.forEach((w) => w.mockRestore());
+        expect([await getInstalledDataset(CATENA), await commentaries()]).toEqual([undefined, []]);
+        expect(datasetStatus.failed[CATENA]).toContain('The disk is full');
+
+        await retryDataset(CATENA);
+        await restartOffline();
+        expect(await commentaries()).toEqual([[CATENA, 'catena-aurea-two']]);
+    });
+
+    it('a commentary is listed although the rest of the catalog could not be stored', async () => {
+        await startedWithoutManifest(fullDeployOf('two'));
+        const write = vi.spyOn(db.resources, 'bulkPut').mockRejectedValue(new Error('no'));
+        await retryDataset(CATENA);
+        write.mockRestore();
+        await restartOffline();
+        expect(await commentaries()).toEqual([[CATENA, 'catena-aurea-two']]);
+    });
+
+    it('anything else whose descriptor could not be stored is credited from the next start with a connection', async () => {
+        await startedWithoutManifest(fullDeployOf('two'));
+        const write = vi.spyOn(db.resources, 'bulkPut').mockRejectedValue(new Error('no'));
+        await retryDataset('lexicon-greek');
+        expect(datasetStatus.resourceCatalogStale).toBe(true);
+        write.mockRestore();
+        expect((await getInstalledDataset('lexicon-greek'))?.recordCount).toBe(1);
+
+        await open(deploy);
+        await seedEnhancements();
+        await restartOffline();
+        expect(await credited()).toContain('strongs-greek');
+        expect(datasetStatus.resourceCatalogStale).toBe(false);
+    });
+
+    it('a commentary cut short is not listed, and the next start with a connection brings all of it', async () => {
+        await startedWithoutManifest(fullDeployOf('two'));
+        answers = { 'catena-aurea-two.json': 'cut off' };
+        await retryDataset(CATENA);
+        expect(datasetStatus.failed).toHaveProperty([CATENA]);
+        await restartOffline();
+        expect([await commentaries(), await reading()]).toEqual([[], []]);
+
+        await open(deploy);
+        await seedEnhancements();
+        await restartOffline();
+        expect([await commentaries(), await reading()]).toEqual([[[CATENA, 'catena-aurea-two']], ['As of two.']]);
+    });
+
+    it('the text and what is said of it come from one manifest, though a deploy landed since the list was read', async () => {
+        await startedWithoutManifest(fullDeployOf('two'));
+        await getDataManifest();
+        deploy = fullDeployOf('three');
+        await retryDataset(CATENA);
+        await restartOffline();
+        expect([await commentaries(), await reading()]).toEqual([[[CATENA, 'catena-aurea-three']], ['As of three.']]);
     });
 });
