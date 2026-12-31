@@ -264,6 +264,7 @@ describe('reconciliation', () => {
                 ['nothing arrives', () => m.installDatasetStream(e(k, 'a1', 2), k.plan(), (async function* () { throw new Error('HTTP 503'); })()), /HTTP 503/],
                 ['it is a record short', () => m.installDatasetStream(e(k, 'a1', k.next.length + 1), k.plan(), inParts(k.next)), /was refused.*manifest says/],
                 ['it arrives empty', () => m.installDatasetStream(e(k, 'a1', k.next.length), k.plan(), inParts([])), /was refused.*holds 0 records/],
+                ['fewer rows would be stored than arrived', () => m.installDatasetStream(e(k, 'a1', k.next.length), { ...k.plan(), stored: async () => k.next.length - 1 }, inParts(k.next)), /given up and the installed copy kept.*would hold \d of its \d records/],
                 ['a record comes twice', () => m.installDatasetStream(e(k, 'a1', 2), k.plan(), inParts([k.next[0], { ...k.next[0] }])), /was refused and the installed copy kept.*f1\.json: .* is in it twice/],
             ])('stays in use, receipt and all, when %s', async (_what, update, reason) => {
                 await expect(update()).rejects.toThrow(reason);
@@ -395,10 +396,40 @@ describe('reconciliation', () => {
                 expect(stored).toHaveBeenCalledTimes(2);
             });
 
-            it('is not counted for a dataset in one file', async () => {
+            it('is counted once for a dataset in one file too: two tabs of v0.4.3 could leave a full receipt over none of it', async () => {
                 await install('d1', 1);
-                expect(await state('d1', 1)).toBe('current');
+                expect([await state('d1', 1), await state('d1', 1)]).toEqual(['current', 'current']);
+                expect(stored).toHaveBeenCalledTimes(1);
+                await m.db.relationships.clear();
+                await m.db.datasets.update(k.id, { counted: undefined });
+                expect(await state('d1', 1)).toBe('missing');
+            });
+
+            it.each([1, 2])('of another number than the manifest is not believed for a dataset in %i file(s), counted or not', async (files) => {
+                await install('d1', files);
+                await m.db.relationships.delete('r2');
+                for (const counted of [undefined, true] as const) {
+                    await m.db.datasets.update(k.id, { recordCount: 1, counted });
+                    expect(await state('d1', files)).toBe('stale');
+                }
                 expect(stored).not.toHaveBeenCalled();
+                await install('d1', files);
+                expect(await state('d1', files)).toBe('current');
+            });
+
+            it('is looked at again in the moment of counting: a copy that another tab has replaced since is neither marked nor called current', async () => {
+                await install('d1', 2);
+                const entryOf = e(k, 'd1', 2, 2);
+                const get = m.db.datasets.get.bind(m.db.datasets) as (id: string) => Promise<InstalledDataset | undefined>;
+                const spy = vi.spyOn(m.db.datasets, 'get').mockImplementationOnce((async (id: string) => {
+                    const seen = await get(id);
+                    await m.db.datasets.update(k.id, { version: 'theirs', contentHash: hash('theirs') });
+                    return seen;
+                }) as never);
+                try {
+                    expect(await m.getDatasetState(entryOf, k.plan())).toBe('stale');
+                } finally { spy.mockRestore(); }
+                expect(await m.getInstalledDataset(k.id)).not.toHaveProperty('counted');
             });
 
             it.each<[string, () => Promise<unknown>]>([

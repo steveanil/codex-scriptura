@@ -288,7 +288,7 @@ async function seedStrongsIndexLocked(deploy: DatasetManifest, manifest: Transla
     }
     const id = strongsIndexDatasetId(manifest.id);
     const parent = await getInstalledDataset(manifest.datasetId);
-    const entry = parent ? await pendingDataset(deploy, id) : null;
+    const entry = parent ? await pendingDataset(deploy, id, strongsIndexPlan(manifest.id)) : null;
     const verses = findDataset(deploy, manifest.datasetId)!;
     if (!parent || (entry && (compareDataset(parent, verses) !== 'current' || verses.contentHash !== entry.derivedFrom?.contentHash))) {
         datasetStatus.drop(id);
@@ -320,7 +320,7 @@ async function seedWholeTable<T extends { id: string }>(deploy: DatasetManifest,
 /** Two datasets share the lexicon table, told apart by `language`, so a replacement clears only its own rows. */
 async function seedLexiconLanguage(deploy: DatasetManifest, lang: 'hebrew' | 'greek'): Promise<void> {
     const id = `lexicon-${lang}`;
-    const entry = await pendingDataset(deploy, id);
+    const entry = await pendingDataset(deploy, id, lexiconPlan(lang));
     if (!entry) return;
     console.log(`[seed] Loading ${SHARED_DATASETS[id].label}...`);
     seedStatus.step('Loading Strong’s lexicon…');
@@ -330,7 +330,7 @@ async function seedLexiconLanguage(deploy: DatasetManifest, lang: 'hebrew' | 'gr
 
 /** A precomputed aggregate (issue #38): stored whole under its manifest id. */
 async function seedAggregate<T>(deploy: DatasetManifest, id: AggregateId): Promise<void> {
-    const entry = await pendingDataset(deploy, id);
+    const entry = await pendingDataset(deploy, id, aggregatePlan<T>(id));
     if (!entry) return;
     const meta = SHARED_DATASETS[id];
     console.log(`[seed] Loading ${meta.label}...`);
@@ -390,7 +390,7 @@ async function seedCommentaryLocked(deploy: DatasetManifest, { entry: catalogEnt
     if (catalogEntry.contentFormat !== COMMENTARY_CONTENT_FORMAT) {
         throw new Error(`${resource.title} uses content format "${catalogEntry.contentFormat ?? 'none'}"; this version reads ${COMMENTARY_CONTENT_FORMAT}`);
     }
-    const entry = await pendingDataset(deploy, catalogEntry.id);
+    const entry = await pendingDataset(deploy, catalogEntry.id, commentaryPlan(catalogEntry.resourceId));
     if (!entry) return;
     console.log(`[seed] Loading ${resource.title}...`);
     seedStatus.step(`Loading ${resource.title}…`);

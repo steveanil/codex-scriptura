@@ -43,22 +43,24 @@ export async function listInstalledDatasets(): Promise<InstalledDataset[]> {
 }
 
 /**
- * The parts of a dataset in several files are written one after another, and
- * another tab may clear or write between them, or write on when all is done:
- * one with a version from before #445, or one in a browser without Web Locks.
- * So with its `plan`, such a dataset has its rows counted against its receipt
- * the first time it is looked at after an install, and never again. It takes
- * about 0.2 s for the cross-references. A mixture of two versions that has
- * the right number of rows is not found. A dataset in one file is not counted:
- * it is at risk only for the moment in which that file is written.
+ * A receipt can stand over other rows than it was written for. A version from
+ * before #445 wrote it without a look at them, so another tab that cleared
+ * the table a moment earlier left it over none; and a tab may write on when
+ * all is done, one with such a version or one in a browser without Web Locks.
+ * So with its `plan`, a dataset has its rows counted the first time it is
+ * looked at after an install, and never again. It takes about 0.3 s for the
+ * cross-references, half of that for a translation and 20 ms for the others.
+ * A mixture of two versions that has the right number of rows is not found.
  */
 export async function getDatasetState(entry: DatasetManifestEntry, plan?: Pick<StreamInstallPlan<never>, 'tables' | 'stored'>): Promise<DatasetState> {
     const held = await db.datasets.get(entry.id);
     const state = compareDataset(held, entry);
-    if (state !== 'current' || held?.counted || entry.files.length === 1 || !plan?.stored) return state;
-    const { tables, stored } = plan;
-    return db.transaction('rw', [...tables, db.datasets], async () => {
-        if ((await stored()) !== (await db.datasets.get(entry.id))?.recordCount) return 'missing';
+    if (state !== 'current' || held?.counted || !plan) return state;
+    return db.transaction('rw', [...plan.tables, db.datasets], async () => {
+        // Another tab may have replaced or removed the copy since
+        const now = compareDataset(await db.datasets.get(entry.id), entry);
+        if (now !== 'current') return now;
+        if ((await plan.stored()) !== entry.recordCount) return 'missing';
         await db.datasets.update(entry.id, { counted: true });
         return 'current';
     });
@@ -83,8 +85,8 @@ export type StreamInstallPlan<T> = {
     insertPart: (records: T[], report: (fraction: number) => void) => Promise<number>;
     /** What sets a record apart from every other of its dataset. Two with the same key would be stored as one and counted as two, so they are refused. */
     keyOf: (record: T) => string;
-    /** How many of the dataset's rows the device holds, and none of a neighbour's in the same table. For a dataset that is written part by part. */
-    stored?: () => Promise<number>;
+    /** How many of the dataset's rows the device holds, and none of a neighbour's in the same table. */
+    stored: () => Promise<number>;
     /** Runs in the last transaction with the identity row, e.g. to write a catalog record with the final count. */
     finish?: (recordCount: number) => Promise<unknown>;
     /**
@@ -220,7 +222,7 @@ export async function installDatasetStream<T>(
     await db.transaction('rw', [...plan.tables, db.datasets], async () => {
         if (!removed) await removePrevious();
         await plan.finish?.(recordCount);
-        const stored = plan.stored ? await plan.stored() : recordCount;
+        const stored = await plan.stored();
         if (stored !== recordCount) throw new Error(`${entry.id}: the install was given up, because the device holds ${stored} of its ${recordCount} records; another tab may be at it too`);
         await db.datasets.put(row);
     });
@@ -232,7 +234,7 @@ export async function installDatasetStream<T>(
  * Replace an installed copy in one step. Every part is collected and the
  * whole is checked before the database is touched, and the one transaction
  * that follows either commits the new copy with its receipt or, on any
- * error or a closed tab, leaves the old one with its own.
+ * error, a row too few or a closed tab, leaves the old one with its own.
  *
  * `held` is the receipt of the copy being replaced. The callers' locks reach
  * no further than their own tab, so if another one updated or removed that
@@ -264,6 +266,8 @@ async function replaceInstalled<T>(
         await plan.clear();
         const recordCount = await plan.insertPart(records, (fraction) => onProgress?.((1 + fraction) / 2));
         await plan.finish?.(recordCount);
+        const stored = await plan.stored();
+        if (stored !== entry.recordCount) throw new Error(`${entry.id}: the update was given up and the installed copy kept, because the device would hold ${stored} of its ${entry.recordCount} records`);
         const receipt = receiptFor(entry, recordCount, resourceId);
         await db.datasets.put(receipt);
         return receipt;

@@ -31,6 +31,7 @@ export function aggregatePlan<T>(id: AggregateId): StreamInstallPlan<T> {
         },
         keyOf: KEYS[id] as (record: unknown) => string,
         finish: () => db.aggregates.put({ id, records }),
+        stored: async () => (await aggregateRecords(id)).length,
         keepUntilReplaced: 'in-one-file',
     };
 }

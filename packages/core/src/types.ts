@@ -323,8 +323,7 @@ export type InstalledDataset = {
     recordCount: number;
     /**
      * A look at this receipt after the install found that many rows on the
-     * device, so they are not counted again. Only ever set for a dataset that
-     * comes in several files (issue #445).
+     * device, so they are not counted again (issue #445).
      */
     counted?: true;
     /**

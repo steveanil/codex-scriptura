@@ -18,10 +18,19 @@ const PARTS = [1, 2, 3].map((n) => `cross-references-part${n}.json`);
 const translation = (id: string): DatasetManifestEntry => ({ id: `translation:${id.toLowerCase()}`, ...identity, recordCount: 1, files: [`${id.toLowerCase()}.json`], resourceId: id.toLowerCase(), translation: { id, name: id, abbreviation: id, language: 'en', license: 'PD', description: '' } });
 const manifest: DatasetManifest = {
     format: 2,
-    resources: [resource('kjv', 'translation'), resource('asv', 'translation'), resource('cross-references', 'cross-references')],
+    resources: [resource('kjv', 'translation'), resource('asv', 'translation'), resource('cross-references', 'cross-references'), resource('mh', 'commentary')],
     datasets: [translation('KJV'), translation('ASV'), { id: 'cross-references', ...identity, recordCount: 3, files: PARTS, resourceId: 'cross-references' }],
 };
+const one = (id: string, resourceId: string, extra: Partial<DatasetManifestEntry> = {}): DatasetManifestEntry => ({ id, ...identity, recordCount: 1, files: [`${id.replace(':', '-')}.json`], resourceId, ...extra });
+/** What the deploy has besides, one of each kind that comes in one file. */
+const ONE_FILE = [
+    one('naves-topics', 'cross-references'), one('lexicon-greek', 'cross-references'), one('verse-degrees', 'cross-references'),
+    one('commentary:mh', 'mh', { contentFormat: 'codex-commentary-markdown/1' }), one('strongs-index:kjv', 'kjv', { derivedFrom: { id: 'translation:kjv', contentHash: identity.contentHash } }),
+];
 const files: Record<string, unknown> = {
+    'naves-topics.json': [{ id: 't1', name: 'Love', sections: [] }], 'verse-degrees.json': [{ osisId: 'Gen.1.1', degree: 1 }], 'strongs-index-kjv.json': [{ strongsId: 'H430', osisIds: ['Gen.1.1'] }],
+    'lexicon-greek.json': [{ id: 'G26', strongsNumber: 'G26', language: 'greek', lemma: 'x', transliteration: 'x', gloss: 'love', description: '' }],
+    'commentary-mh.json': [{ id: 'a', startRef: 'Gen.1.1', endRef: 'Gen.1.1', content: 'x' }],
     'manifest.json': manifest, 'kjv.json': [verse('KJV')], 'asv.json': [verse('ASV')],
     ...Object.fromEntries(PARTS.map((name, i) => [name, [{ id: `x${i + 1}`, sourceVerse: 'Gen.1.1', targetVerse: `John.1.${i + 1}`, type: 'theme', votes: 1 }]])),
 };
@@ -170,6 +179,32 @@ describe('a device on which a tab wrote on after another had finished the datase
 });
 
 describe('a device on which two tabs once left a full receipt over half a dataset', () => {
+    // Every kind of dataset that comes in one file, with the table its rows are in
+    it.each<[string, string]>([['naves-topics', 'topics'], ['lexicon-greek', 'lexicon'], ['strongs-index:kjv', 'strongsPostings'], ['verse-degrees', 'aggregates'], ['commentary:mh', 'commentaryEntries'], ['translation:kjv', 'verses']])('%s, in one file, with nothing under its receipt: is there after the next start, and counted once', async (id, table) => {
+        manifest.datasets.push(...ONE_FILE);
+        manifest.datasets[0].translation!.strongs = true;
+        try {
+            const earlier = await openTab();
+            await earlier.seedEnhancements();
+            expect(await earlier.db.datasets.get(id)).toMatchObject({ recordCount: 1 });
+            await earlier.db.table(table).clear();
+            await earlier.db.datasets.update(id, { counted: undefined });
+            for (const downloads of [[manifest.datasets.find((d) => d.id === id)!.files[0]], []]) {
+                asked = [];
+                const later = await openTab();
+                await later.seedCritical();
+                await later.seedEnhancements();
+                expect(later.failures()).toEqual([]);
+                expect(await later.db.table(table).count()).toBeGreaterThan(0);
+                expect(asked.filter((f) => f !== 'manifest.json')).toEqual(expect.arrayContaining(downloads));
+                if (!downloads.length) expect(asked).toEqual(['manifest.json']);
+            }
+        } finally {
+            manifest.datasets.splice(-ONE_FILE.length);
+            delete manifest.datasets[0].translation!.strongs;
+        }
+    });
+
     it('gets the whole dataset at the next start', async () => {
         await reader.seedEnhancements();
         await reader.db.crossReferences.delete('x2');
