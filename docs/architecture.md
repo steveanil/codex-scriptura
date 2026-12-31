@@ -77,7 +77,7 @@ One fetch script per upstream source. All support `--force`; without it they ski
 | CrossWire KJV (GitLab) | `kjva.osis.xml` (Apocrypha edition, Strong's-tagged) | PD text, free tagging | KJV verses + lemmas/alignment |
 | open-bibles (GitHub) | OEB OSIS | CC-BY-4.0 | OEB verses (NT + partial OT) |
 | eBible.org | WEB, ASV, BSB, YLT, DBY USFX | Public domain | verses (+ lemmas/alignment where tagged) |
-| morphhb / OSHB (GitHub) | WLC XML + `VerseMap.xml` | CC-BY-4.0 | WEB OT Strong's derivation |
+| morphhb / OSHB (GitHub) | WLC XML + `VerseMap.xml` | CC-BY-4.0 | WEB OT Strong's derivation; verse numbers of the UBS overlay |
 | Byzantine Majority Text (GitHub) | Strong's-tagged `.BP5` files | Public domain | WEB NT Strong's derivation |
 | Theographic Bible Metadata | People/Places/Events/Easton CSVs | CC-BY-SA-4.0 | persons, places, events, dictionary |
 | BibleData | Person, PersonLabel, PersonRelationship, HebrewStrongs CSVs | Open | person enrichment, genealogy supplement, Hebrew lexicon |
@@ -129,7 +129,7 @@ Both use the shared `entity-resolver.ts` (`ResolutionMap` with confidence scores
 3. BibleData supplement, admitted only for relationship types Theographic doesn't model (`ancestor-of`, `half-sibling-same-father`) and only when both endpoints resolve exactly - no name-based fallback.
 4. Divine-edge exclusion (`god_1324`), so God is not the apex of every ancestry walk via Luke 3:38.
 
-**Cross-references** (`importers/import-cross-references.ts`). Parses the OpenBible `from\tto\tvotes` dump (ranges collapsed to start verse, non-positive votes dropped) and classifies each edge in three tiers: (1) typed overlay lookup - verse-pair key first, then chapter-pair - built from OT-NT-Reference-Map and UBS Parallel Passages; (2) vote-based structural heuristics; (3) a relaxed fallback for low-vote edges instead of leaving them `unclassified`.
+**Cross-references** (`importers/import-cross-references.ts`). Parses the OpenBible `from\tto\tvotes` dump (ranges collapsed to start verse, non-positive votes dropped) and classifies each edge in three tiers: (1) typed overlay lookup - verse-pair key first, then chapter-pair - built from OT-NT-Reference-Map and UBS Parallel Passages, whose Hebrew-Bible verse numbers are turned into English ones first (`core/bhs-versification.ts`); (2) vote-based structural heuristics; (3) a relaxed fallback for low-vote edges instead of leaving them `unclassified`.
 
 **Lexicon and topics.** Hebrew Strong's from BibleData CSV, Greek from the OpenScriptures dictionary → `lexicon-hebrew.json` / `lexicon-greek.json`. Nave's Topical Bible is read directly from the SWORD zLD binary format (`import-naves.ts`: `dict.zdx` offset index → zlib-inflated `dict.zdt` blocks → TEI entries) into `TopicRecord { id, name, sections, refCount, seeAlso }`.
 

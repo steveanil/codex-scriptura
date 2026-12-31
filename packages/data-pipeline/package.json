@@ -41,7 +41,7 @@
         "import:genealogy": "tsx src/import-genealogy.ts",
         "import:lexicon": "tsx src/import-lexicon.ts",
         "fetch:greek-strongs": "tsx src/fetch-openscriptures-greek.ts",
-        "setup:crossrefs": "pnpm run fetch:crossrefs && pnpm run fetch:typed-crossrefs && pnpm run import:crossrefs",
+        "setup:crossrefs": "pnpm run fetch:crossrefs && pnpm run fetch:typed-crossrefs && pnpm run fetch:originals && pnpm run import:crossrefs",
         "setup:lexicon": "pnpm run fetch:bibledata && pnpm run fetch:greek-strongs && pnpm run import:lexicon",
         "setup": "pnpm run setup:texts && pnpm run setup:theographic && pnpm run setup:enrichment && pnpm run setup:crossrefs && pnpm run import:genealogy && pnpm run fetch:greek-strongs && pnpm run import:lexicon && pnpm run setup:naves && pnpm run setup:catena && pnpm run copy",
         "fetch:openbible": "tsx src/fetch-openbible.ts",
