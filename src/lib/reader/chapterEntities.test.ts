@@ -17,8 +17,9 @@ describe('chapterEntities', () => {
         expect(claims).toEqual([known]);
     });
 
-    it('gives the count of a later read that is still under way, and not that of one that failed', () => {
-        expect(chapterEntities({ ...known, found: 51, read: 'reading' })).toEqual({ count: 51, says: '51 people, places and events in this chapter' });
+    it('gives the count on the way to another chapter, and none while a read is under way or after one that failed', () => {
+        expect(chapterEntities({ ...known, found: 51, loading: true })).toEqual({ count: 51, says: '51 people, places and events in this chapter' });
+        expect(chapterEntities({ ...known, found: 51, read: 'reading' })).toEqual({ count: null, says: 'Reading the people, places and events of this chapter' });
         expect(chapterEntities({ ...known, found: 51, read: 'failed' })).toMatchObject({ count: null, failed: true });
     });
 

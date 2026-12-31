@@ -7,6 +7,19 @@ import { db, installTranslationDataset, installWholeTable } from '@codex-scriptu
 import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
 import { PaneState } from '$lib/stores/splitPanes.svelte';
 
+// A read that is let go by the test, with what it found when it was made
+const reads = vi.hoisted(() => ({ held: null as null | (() => void)[] }));
+vi.mock('@codex-scriptura/db', async (importOriginal) => {
+    const real = await importOriginal<typeof import('@codex-scriptura/db')>();
+    return {
+        ...real,
+        getEntitiesForChapter: async (osisIds: string[]) => {
+            const found = await real.getEntitiesForChapter(osisIds);
+            if (reads.held) await new Promise<void>((go) => reads.held!.push(go));
+            return found;
+        },
+    };
+});
 vi.mock('$app/navigation', () => ({ goto: vi.fn(), afterNavigate: () => {}, onNavigate: () => {} }));
 
 import ReaderPane from './ReaderPane.svelte';
@@ -71,6 +84,8 @@ beforeEach(async () => {
 });
 afterEach(() => {
     cleanup();
+    for (const go of reads.held ?? []) go();
+    reads.held = null;
     for (const pane of panes) pane.dispose();
     panes = [];
     vi.restoreAllMocks();
@@ -95,6 +110,25 @@ describe('what the rail says of a chapter\'s people, places and events', () => {
         await waitFor(() => expect(text()).toMatch(/People\s*1.*Places\s*1.*Events\s*1/));
         expect(within(rail).queryByRole('status')).toBeNull();
         expect(pane.rail.active?.badge).toBe(3);
+    });
+
+    it('while the last of the three is still being read: no count, which would be that of the first two', async () => {
+        const { pane, text, button } = await open(1);
+        await land('persons');
+        await land('places');
+        await waitFor(() => expect(pane.enrichment!.places).toHaveLength(1));
+        await fireEvent.click(button());
+        reads.held = [];
+        await land('events');
+        await waitFor(() => expect(reads.held).toHaveLength(1));
+        await waitFor(() => expect(text()).not.toMatch(/still being installed/));
+        expect(pane.enrichment!.events).toHaveLength(0);
+        expect(pane.rail.active?.badge).toBeUndefined();
+        expect(text()).toMatch(/Loading people, places and events/);
+        const [go] = reads.held!;
+        reads.held = null;
+        go();
+        await waitFor(() => expect(pane.rail.active?.badge).toBe(3));
     });
 
     it('after both tries to read them failed: that, and the tab reads them again on request', async () => {

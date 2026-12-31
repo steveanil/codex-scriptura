@@ -40,7 +40,9 @@ export function chapterEntities({ datasets, read, found, loading, verses }: {
     if (datasets !== 'installed') return { count: null, says: NOT_INSTALLED[datasets] };
     if (!loading && verses === 0) return { count: 0, says: 'No text is on screen for this chapter' };
     if (read === 'failed') return { count: null, says: 'The people, places and events of this chapter could not be read', failed: true };
+    // What an earlier read found is not the answer yet: the last of the datasets may only just have landed
+    if (read === 'reading') return { count: null, says: 'Reading the people, places and events of this chapter' };
     if (found > 0) return { count: found, says: `${found} people, places and events in this chapter` };
-    if (loading || read === 'reading') return { count: null, says: 'Reading the people, places and events of this chapter' };
+    if (loading) return { count: null, says: 'Reading the people, places and events of this chapter' };
     return { count: 0, says: 'No people, places or events recorded for this chapter' };
 }
