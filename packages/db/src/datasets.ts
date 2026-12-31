@@ -2,7 +2,8 @@
  * Installed-dataset identity (issue #310, decision D1).
  *
  * One `datasets` row per manifest id the profile holds. Identity is
- * id + version + contentHash; recordCount is a sanity check. The Dexie
+ * id + version + contentHash; a receipt with another recordCount than the
+ * manifest's is not that copy, whatever it says. The Dexie
  * schema version no longer decides when a dataset re-seeds: on every boot
  * each row is compared with the deploy manifest and only mismatches are
  * replaced. Schema versions move only when the storage shape changes.
@@ -20,6 +21,8 @@ export function compareDataset(installed: InstalledDataset | undefined, entry: D
     if (!installed) return 'missing';
     if (installed.version === LEGACY_DATASET_VERSION || installed.contentHash === null) return 'legacy';
     if (installed.version !== entry.version || installed.contentHash !== entry.contentHash) return 'stale';
+    // v0.4.3 wrote the manifest's identity over whatever number of records had arrived
+    if (installed.recordCount !== entry.recordCount) return 'stale';
     return 'current';
 }
 
@@ -78,6 +81,8 @@ export type StreamInstallPlan<T> = {
     clear: () => Promise<unknown>;
     /** Write one part's records inside the caller's transaction; `report` takes the fraction of this part written. Returns how many were written. */
     insertPart: (records: T[], report: (fraction: number) => void) => Promise<number>;
+    /** What sets a record apart from every other of its dataset. Two with the same key would be stored as one and counted as two, so they are refused. */
+    keyOf: (record: T) => string;
     /** How many of the dataset's rows the device holds, and none of a neighbour's in the same table. For a dataset that is written part by part. */
     stored?: () => Promise<number>;
     /** Runs in the last transaction with the identity row, e.g. to write a catalog record with the final count. */
@@ -117,9 +122,10 @@ const receiptFor = (entry: DatasetManifestEntry, recordCount: number, resourceId
 
 /**
  * The parts of one install, each handed on only when it may be written
- * (issue #441). A record the plan refuses, or a number of records that is
- * not the manifest's, throws. The number is checked with the last part, so
- * a dataset that came in one piece is refused before any of it is stored.
+ * (issue #441). A record the plan refuses, one that comes twice, or a number
+ * of records that is not the manifest's, throws. The number is checked with
+ * the last part, so a dataset that came in one piece is refused before any
+ * of it is stored.
  */
 async function* checkedParts<T>(
     entry: DatasetManifestEntry,
@@ -130,6 +136,7 @@ async function* checkedParts<T>(
     const refuse = plan.refuse?.();
     const fail = (reason: string) => { throw new Error(`${entry.id}: ${outcome}, because ${reason}`); };
     const sizes: Array<{ part: string; records: number }> = [];
+    const keys = new Set<string>();
     const checkTotal = () => {
         const total = sizes.reduce((sum, { records }) => sum + records, 0);
         if (total !== entry.recordCount) {
@@ -142,6 +149,11 @@ async function* checkedParts<T>(
         const name = entry.files.length === part.count ? entry.files[part.index] : `part ${part.index + 1}`;
         const reason = refuse?.(part.records);
         if (reason) fail(`${name}: ${reason}`);
+        for (const record of part.records) {
+            const key = plan.keyOf(record);
+            if (keys.has(key)) fail(`${name}: ${key} is in it twice`);
+            keys.add(key);
+        }
         sizes.push({ part: name, records: part.records.length });
         if (part.index + 1 === part.count) checkTotal();
         yield part;
@@ -282,6 +294,7 @@ export function wholeTablePlan<T extends { id: string }>(table: DatasetTable<T>)
         tables: [table],
         clear: () => table.clear(),
         insertPart: (records, report) => bulkPutBatched(table, records, TABLE_BATCH, report),
+        keyOf: (r) => r.id,
         stored: () => table.count(),
         keepUntilReplaced: 'in-one-file',
     };
@@ -333,17 +346,14 @@ function verseProblem(v: VerseRecord, translationId: string): string | null {
     return null;
 }
 
-/** The check for one install of a translation: every verse can be read and found, and none is in it twice. Records are counted across parts. */
+/** The check for one install of a translation: every verse can be read and found. Records are counted across parts. */
 function refuseVerses(translationId: string): (verses: VerseRecord[]) => string | null {
-    const ids = new Set<string>();
     let n = 0;
     return (verses) => {
         for (const v of verses) {
             n++;
             const problem = verseProblem(v, translationId);
             if (problem) return `record ${n} (${v.osisId || 'no reference'}) ${problem}`;
-            if (ids.has(v.id)) return `${v.osisId} is in it twice`;
-            ids.add(v.id);
         }
         return null;
     };
@@ -375,6 +385,7 @@ export function translationInstallPlan(translation: Translation): StreamInstallP
             await db.translations.update(translation.id, { verseCount: 0 });
         },
         insertPart: (records, report) => bulkPutBatched(db.verses, records, VERSE_BATCH, report),
+        keyOf: (v) => v.osisId,
         stored: () => db.verses.where('translationId').equals(translation.id).count(),
         finish: (verseCount) => db.translations.put({ ...translation, verseCount }),
         keepUntilReplaced: true,
@@ -416,6 +427,7 @@ export function strongsIndexPlan(translationId: string): StreamInstallPlan<Stron
             await db.strongsPostings.bulkPut(records.map((r) => ({ translationId, ...r })));
             return records.length;
         },
+        keyOf: (r) => r.strongsId,
         stored: () => postingsOf(translationId).count(),
         keepUntilReplaced: 'in-one-file',
     };
@@ -435,6 +447,7 @@ export function lexiconPlan(language: keyof typeof LEXICON_LETTER): StreamInstal
         tables: [db.lexicon],
         clear: () => db.lexicon.where('id').startsWith(letter).delete(),
         insertPart: async (records) => { await db.lexicon.bulkPut(records); return records.length; },
+        keyOf: (r) => r.id,
         stored: () => db.lexicon.where('id').startsWith(letter).count(),
         keepUntilReplaced: 'in-one-file',
         refuse: () => (records) => {
