@@ -56,14 +56,16 @@ function alignmentReasons(left: Capabilities[], query: string): string[] {
  * A Strong's-number search. `searched` is what actually answers: the tagged
  * part of the selection, or every installed tagged translation when the
  * selection has none (`fellBack`). `downloadable` names tagged translations
- * in the catalog, for a profile that has none installed.
+ * in the catalog, for a profile that has none installed. `unindexed`: some
+ * that could answer lack their index, so an empty `searched` is not for want
+ * of an installed one; the page says so itself.
  */
-export function strongsSearchNote(selected: Capabilities[], searched: string[], fellBack: boolean, downloadable: string[] = []): string | null {
+export function strongsSearchNote(selected: Capabilities[], searched: string[], fellBack: boolean, downloadable: string[] = [], unindexed = false): string | null {
     const left = selected.filter((t) => !t.strongs);
     if (left.length === 0) return null;
     const reasons = strongsReasons(left);
     if (searched.length === 0) {
-        reasons.push('None of your installed translations has Strong\'s numbers.');
+        if (!unindexed) reasons.push('None of your installed translations has Strong\'s numbers.');
         if (downloadable.length > 0) reasons.push(`Download ${listIds(downloadable, 'or')} in Settings > Library to search by Strong's number.`);
     } else {
         reasons.push(fellBack ? `Showing ${listIds(searched)} instead.` : `Showing ${listIds(searched)} only.`);

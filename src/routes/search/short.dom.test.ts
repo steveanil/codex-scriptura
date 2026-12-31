@@ -89,7 +89,9 @@ describe('a tagged translation whose index is not on the device (issue #628)', (
     beforeAll(async () => {
         await db.translations.put({ id: 'LATE', name: 'LATE', abbreviation: 'LATE', language: 'en', license: 'PD', description: '', verseCount: 1, strongs: true });
         await db.verses.put(verse('LATE', 1, 'H430'));
-        await db.datasets.put(receipt(translationDatasetId('LATE')));
+        await db.translations.put({ id: 'PLAIN', name: 'PLAIN', abbreviation: 'PLAIN', language: 'en', license: 'PD', description: '', verseCount: 1 });
+        await db.verses.put(verse('PLAIN', 1, ''));
+        await db.datasets.bulkPut([receipt(translationDatasetId('LATE')), receipt(translationDatasetId('PLAIN'))]);
     });
 
     it('is not said to be installing when nothing is on its way', async () => {
@@ -98,13 +100,56 @@ describe('a tagged translation whose index is not on the device (issue #628)', (
         expect(text('.strongs-note')[0]).not.toContain('still installing');
     });
 
+    it('is not counted among those searched', async () => {
+        open('H430', 'KJV,LATE');
+        await waitFor(() => expect(count()).toBe('3 occurrences in 3 verses'));
+        expect(text('.strongs-note')).toEqual(["The Strong's index for LATE is not on this device, so it was not searched."]);
+    });
+
+    it('is not said to have none, alone or beside a translation without numbers', async () => {
+        open('H430', 'LATE');
+        await waitFor(() => expect(text('.strongs-note')).toHaveLength(1));
+        expect(document.querySelector('.search-results')!.textContent).not.toMatch(/No tagged occurrences|0 verses/);
+        cleanup();
+        open('H430', 'PLAIN,LATE');
+        await waitFor(() => expect(text('.strongs-note')).toEqual(["PLAIN has no Strong's numbers. The Strong's index for LATE is not on this device, so it was not searched."]));
+        expect(document.querySelector('.search-results')!.textContent).not.toMatch(/No tagged occurrences|0 verses/);
+    });
+
+    it('is not named among those shown instead', async () => {
+        open('H430', 'PLAIN');
+        await waitFor(() => expect(text('.strongs-note')[0]).toMatch(/^PLAIN has no Strong's numbers\. Showing DBY, KJV and WEB instead\. /));
+        expect(text('.strongs-note')[0]).toMatch(/The Strong's index for LATE is not on this device, so it was not searched\.$/);
+        expect(count()).not.toContain('LATE');
+    });
+
+    it('is not spoken of any more in the next search', async () => {
+        open('H430', 'KJV,LATE');
+        await waitFor(() => expect(text('.strongs-note')[0]).toContain('LATE is not on this device'));
+        await fireEvent.input(document.querySelector('#search-input')!, { target: { value: 'made' } });
+        await waitFor(() => expect(text('.lex-card')).toHaveLength(1));
+        expect(document.querySelector('.search-results')!.textContent).not.toContain('not on this device');
+    });
+
     it('is said to be installing while it is, and no longer once that failed', async () => {
         datasetStatus.begin(LATE, 'LATE index');
         open('H430', 'LATE');
-        await waitFor(() => expect(text('.strongs-note')[0]).toContain("The Strong's index for LATE is still installing - search again in a moment."));
-        expect(text('.strongs-note')[0]).not.toContain('not on this device');
+        await waitFor(() => expect(text('.strongs-note')[0]).toContain("The Strong's index for LATE is still installing and has not been searched yet."));
+        expect(document.querySelector('.search-results')!.textContent).not.toMatch(/not on this device|No tagged occurrences/);
         datasetStatus.fail(LATE, 'no connection');
         await waitFor(() => expect(text('.strongs-note')[0]).toContain('is not on this device'));
         expect(text('.strongs-note')[0]).not.toContain('still installing');
+    });
+
+    it('is searched by itself when it lands', async () => {
+        datasetStatus.begin(LATE, 'LATE index');
+        open('H430', 'LATE');
+        await waitFor(() => expect(text('.strongs-note')[0]).toContain('is still installing'));
+        await db.transaction('rw', db.strongsPostings, db.datasets, async () => {
+            await db.strongsPostings.put(posting('LATE', 'H430', [1]));
+            await db.datasets.put(receipt(LATE));
+        });
+        await waitFor(() => expect(count()).toBe('1 verse'));
+        expect(text('.strongs-note')[0]).not.toContain('index for LATE');
     });
 });

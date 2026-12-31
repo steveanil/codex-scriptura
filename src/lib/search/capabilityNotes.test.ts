@@ -36,6 +36,10 @@ describe("Strong's-number search notes (issue #562)", () => {
             "Strong's numbers for ASV are withdrawn because they were found unreliable. YLT has no Strong's numbers. None of your installed translations has Strong's numbers. Download KJV, WEB or DBY in Settings > Library to search by Strong's number.",
         );
     });
+
+    it('does not say that no installed translation has numbers when one only lacks its index', () => {
+        expect(strongsSearchNote([KJV, YLT], [], false, [], true)).toBe("YLT has no Strong's numbers.");
+    });
 });
 
 describe('Word Study notes (issue #562)', () => {
