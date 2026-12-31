@@ -7,6 +7,7 @@
     import type { Annotation, VerseRecord } from '@codex-scriptura/core';
     import { preferences } from '$lib/stores/preferences.svelte';
     import { LatestOnly } from '$lib/utils/latestOnly';
+    import InlineError from '$lib/components/ui/InlineError.svelte';
 
 
     let slug = $derived(page.url.searchParams.get('t'));
@@ -27,6 +28,7 @@
     let threadLabel = $state('');
     let thread = $state<ThreadEntry[]>([]);
     let loading = $state(true);
+    let failed = $state<string | null>(null);
 
     function parseRef(osis: string): { book: string; chapter: number; verse: number } {
         // Theme anchors are app-written verse ids; degrade rather than throw
@@ -91,21 +93,32 @@
         loading = false;
     }
 
-    $effect(() => {
-        if (slug) loadThread(slug);
-        else loadIndex();
-    });
+    function load() {
+        failed = null;
+        const asked = slug;
+        const reading = asked ? loadThread(asked) : loadIndex();
+        const isCurrent = loads.current();
+        return reading.catch((err) => {
+            if (!isCurrent()) return;
+            console.error('[themes] Could not be read:', err);
+            // The heading may still be the theme before it
+            threadLabel = asked ?? '';
+            failed = String(err);
+            loading = false;
+        });
+    }
+    $effect(() => { load(); });
 
     async function removeEntry(entry: ThreadEntry) {
         const record = $state.snapshot(entry.annotation);
         await deleteAnnotation(record.id);
-        if (slug) await loadThread(slug);
+        await load();
         toast.show(`Removed ${refLabel(entry)} from this theme`, {
             action: {
                 label: 'Undo',
                 run: async () => {
                     await saveAnnotation(record);
-                    if (slug) await loadThread(slug);
+                    await load();
                 },
             },
         });
@@ -129,13 +142,15 @@
             <div class="themes-header">
                 <a class="back-link" href="/themes">&larr; All themes</a>
                 <h1 class="themes-title">{threadLabel}</h1>
-                {#if !loading}
+                {#if !loading && !failed}
                     <p class="themes-sub">{thread.length} tagged passage{thread.length === 1 ? '' : 's'} in canonical order</p>
                 {/if}
             </div>
 
             {#if loading}
                 <div class="state"><div class="loading-spinner"></div></div>
+            {:else if failed}
+                <InlineError message="Your themes could not be read." detail={failed} onRetry={load} />
             {:else if thread.length === 0}
                 <div class="state">
                     <p>Nothing is tagged with this theme yet.</p>
@@ -172,6 +187,8 @@
 
             {#if loading}
                 <div class="state"><div class="loading-spinner"></div></div>
+            {:else if failed}
+                <InlineError message="Your themes could not be read." detail={failed} onRetry={load} />
             {:else if themes.length === 0}
                 <div class="state">
                     <p>No themes yet.</p>

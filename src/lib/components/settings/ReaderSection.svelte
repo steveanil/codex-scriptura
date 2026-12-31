@@ -73,7 +73,7 @@
         const t = prefs?.activeTranslation;
         if (!t || t === booksLoadedFor) return;
         booksLoadedFor = t;
-        getBookList(t).then((ids) => { startupBooks = ids.map((id) => ({ osisId: id, name: findBook(id)?.name ?? id })); });
+        getBookList(t).then((ids) => { if (booksLoadedFor === t) startupBooks = ids.map((id) => ({ osisId: id, name: findBook(id)?.name ?? id })); });
     });
     const startupBookOptions = $derived(
         startupBooks.some((b) => b.osisId === startup.book)
