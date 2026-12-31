@@ -32,6 +32,29 @@ beforeEach(() => {
 });
 
 describe('manifestSource', () => {
+    it('ends every download it has begun when the stream is left early or cancelled', async () => {
+        const signals: Record<string, AbortSignal> = {};
+        const f = (async (input: string, init: RequestInit) => {
+            const part = input.includes('part1') ? 'part1' : 'part2';
+            signals[part] = init.signal!;
+            return part === 'part1' ? new Response('[1, 2]') : new Promise<Response>(() => {});
+        }) as unknown as typeof fetch;
+
+        for await (const part of manifestSource<number>(entry, { fetchFn: f })) {
+            expect(part.records).toEqual([1, 2]);
+            expect(signals.part2.aborted).toBe(false);
+            break;
+        }
+        await vi.waitFor(() => expect(signals.part2.aborted).toBe(true));
+
+        const cancel = new AbortController();
+        const all = collect(manifestSource<number>(entry, { fetchFn: f, cancel: cancel.signal }));
+        await vi.waitFor(() => expect(signals.part2.aborted).toBe(false));
+        cancel.abort(new Error('no longer wanted'));
+        await expect(all).rejects.toThrow('no longer wanted');
+        expect(signals.part2.aborted).toBe(true);
+    });
+
     it('yields parts in manifest order with their position, never concatenating', async () => {
         const f = fakeFetch({ 'cross-references-part1.json': [1, 2], 'cross-references-part2.json': [3] });
         const parts = await collect(manifestSource<number>(entry, { fetchFn: f }));

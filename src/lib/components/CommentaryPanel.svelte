@@ -2,7 +2,8 @@
     import { tick, untrack } from 'svelte';
     import { bookDisplayName, commentaryLemma, parseCommentaryMarkdown, sourceLocatorUrl, type CommentaryEntry, type ResourceDescriptor } from '@codex-scriptura/core';
     import { getCommentaryForChapter, getInstalledCommentaries } from '@codex-scriptura/db';
-    import { getDataManifest, commentaryCatalog } from '$lib/data-manifest';
+    import { getDataManifest, refreshDataManifest, commentaryCatalog } from '$lib/data-manifest';
+    import { retryDataset } from '$lib/seed';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import {
         answerReader, choosePassage, chooseResource, joinReader, lemmaPreview, newPlace, passageNames, rangeLabel, readerLine, resolvePassage, samePlace, selectedPassages, takeBack,
@@ -76,16 +77,46 @@
         place = next;
     }
 
-    let catalog = $state<{ datasetId: string; resource: ResourceDescriptor }[] | null>(null);
+    type Listed = { datasetId: string; resource: ResourceDescriptor };
+    let catalog = $state.raw<Listed[] | null>(null);
     let catalogFailed = $state<string | null>(null);
+    /** What is new goes at the end: with none chosen the first is the one being read, and it must stay that. */
+    const extend = (list: Listed[], more: Listed[]) => [...list, ...more.filter((m) => !list.some((c) => c.datasetId === m.datasetId))];
+    // What is installed shows at once. The manifest is fetched, which can take long or fail, and adds the rest (issue #596)
+    async function readList(ask: typeof getDataManifest) {
+        const installed = getInstalledCommentaries();
+        const known = (list: Listed[]) => { catalog = list; catalogFailed = null; };
+        installed.then((held) => { if (held.length > 0) known(extend(catalog ?? [], held)); }, () => {});
+        try {
+            const m = await ask();
+            const listed = m ? commentaryCatalog(m).map((c) => ({ datasetId: c.entry.id, resource: c.resource })) : await installed;
+            // Its descriptors are the newer ones
+            if (m || listed.length > 0) known(extend((catalog ?? []).map((c) => listed.find((l) => l.datasetId === c.datasetId) ?? c), listed));
+            else if (catalog === null) catalogFailed = 'The library data could not be reached.';
+        } catch (err) {
+            if (catalog === null) catalogFailed = String(err);
+        }
+    }
+    // Once when it opens, and again with a later run: the connection is back
+    const running = $derived(datasetStatus.phase === 'enhancing');
+    let read = false;
     $effect(() => {
-        // The manifest is fetched, so with no network the list comes from what is installed
-        getDataManifest()
-            .then(async (m) => {
-                catalog = m ? commentaryCatalog(m).map((c) => ({ datasetId: c.entry.id, resource: c.resource })) : await getInstalledCommentaries();
-            })
-            .catch((err) => { catalogFailed = String(err); });
+        if (!running && read) return;
+        read = true;
+        untrack(() => { void readList(getDataManifest); });
     });
+    let retryingList = $state(false);
+    async function retryList() {
+        if (retryingList) return;
+        retryingList = true;
+        await readList(refreshDataManifest);
+        retryingList = false;
+        if (!current) return;
+        // The run that could not reach the library installed nothing either
+        if (!datasetStatus.isInstalled(current.datasetId)) void retryDataset(current.datasetId);
+        // The button goes away with the error
+        focusRef();
+    }
     const resourceId = $derived(place.resourceId);
     const current = $derived(catalog?.find((c) => c.resource.id === resourceId) ?? catalog?.[0] ?? null);
     const title = $derived(catalog === null ? undefined : (current?.resource.title ?? null));
@@ -361,7 +392,7 @@
     {#if catalogFailed || catalog === null || !current}
         <div class="panel-state">
             {#if catalogFailed}
-                <InlineError message="The commentary list could not be read." detail={catalogFailed} />
+                <InlineError message="The commentary list could not be read." detail={catalogFailed} onRetry={retryList} retrying={retryingList} />
             {:else if catalog === null}
                 <p class="note" role="status">Loading the commentary list</p>
             {:else}

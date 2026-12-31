@@ -135,6 +135,7 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s with numbers, starti
         const put = vi.spyOn(db.translations, 'put');
 
         await start({});
+        await seedEnhancements();
 
         expect(put).not.toHaveBeenCalled();
         put.mockRestore();
@@ -151,6 +152,7 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s with numbers, starti
         // Same text, so the only write this start asks for is the catalog record
         const sameText = deployOf(id, { ...tagged, postings: undefined, flags: { strongsWithdrawn: true } });
         await start(sameText);
+        await seedEnhancements();
 
         put.mockRestore();
         expect(warn.mock.calls.filter(([message]) => String(message).includes(`catalog record of ${id} `))).toHaveLength(1);
@@ -214,6 +216,7 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s, when its update goe
 
         // A later start without a network opens on the same copy
         await start({});
+        await seedEnhancements();
         expect(await held(id)).toEqual(kept);
         expect(translationLibrary.isInstalled(id)).toBe(true);
         expect(await capabilities(id)).toEqual(WITHDRAWN);
@@ -362,10 +365,16 @@ describe('the flags on offer are those of the verses on the device', () => {
 
     it('a translation loses them as soon as the manifest says so, before its update', async () => {
         await installOnly('KJV');
+        let answer!: () => void;
+        onVerses = () => new Promise<void>((resolve) => { answer = resolve; });
         await start(deployOf('KJV', { ...untagged, release: 'new' }));
+        const update = seedEnhancements();
+        await vi.waitFor(() => expect(versesAsked()).toHaveLength(1));
         await translationLibrary.refresh();
         expect(flags()).toEqual({ strongs: undefined, aligned: undefined });
         expect((await held('KJV')).verses).toHaveLength(3);
+        answer();
+        await update;
     });
 });
 

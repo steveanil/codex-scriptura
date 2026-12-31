@@ -24,6 +24,8 @@ export type SourceOptions = {
     fetchFn?: typeof fetch;
     /** Keys every record must carry, with something in them; every record of each part is checked (a malformed deploy must not seed durable garbage). */
     shape?: readonly string[];
+    /** Aborting it drops the downloads and ends the stream with its reason. */
+    cancel?: AbortSignal;
 };
 
 /** A record shape is plausible when it is an object with something under every required key. */
@@ -52,11 +54,16 @@ function wrongRecords(records: unknown[], entry: DatasetManifestEntry, shape: re
  * as missing and is reinstalled next boot.
  */
 export async function* manifestSource<T>(entry: DatasetManifestEntry, opts: SourceOptions = {}): AsyncGenerator<DatasetPart<T>> {
-    const { fetchFn = fetch, shape } = opts;
+    const { fetchFn = fetch, shape, cancel } = opts;
     const count = entry.files.length;
+    // Whatever ends the stream early also ends the download that runs ahead of it
+    const requests = new AbortController();
+    const onCancel = () => requests.abort(cancel?.reason);
+    cancel?.throwIfAborted();
+    cancel?.addEventListener('abort', onCancel);
     const load = async (i: number): Promise<T[]> => {
         const file = entry.files[i];
-        const records = await fetchJsonAsset<unknown>(file, fetchFn);
+        const records = await fetchJsonAsset<unknown>(file, fetchFn, requests.signal);
         if (!records) throw new DatasetPartError(entry.id, file, `is missing or not JSON (${i + 1} of ${count})`);
         if (!Array.isArray(records)) throw new DatasetPartError(entry.id, file, 'is not a record array');
         const wrong = wrongRecords(records, entry, shape);

@@ -5,13 +5,14 @@ import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { commentaryBlockKeys, toCommentaryEntry, type DatasetManifest, type RawCommentaryEntry } from '@codex-scriptura/core';
 import { db, type getCommentaryForChapter as GetChapter } from '@codex-scriptura/db';
 import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
+import { retryDataset } from '$lib/seed';
 import type { CommentaryPlace } from '$lib/commentary-reading';
 import CommentaryPanel from './CommentaryPanel.svelte';
 
 vi.mock('$lib/seed', () => ({ retryDataset: vi.fn() }));
 // A promise here holds the list back until the test settles it
 let manifest: DatasetManifest | null | Promise<DatasetManifest | null> = null;
-vi.mock('$lib/data-manifest', async (original) => ({ ...(await original<typeof import('$lib/data-manifest')>()), getDataManifest: async () => manifest }));
+vi.mock('$lib/data-manifest', async (original) => ({ ...(await original<typeof import('$lib/data-manifest')>()), getDataManifest: async () => manifest, refreshDataManifest: async () => manifest }));
 // A test can stand in for the chapter query to hold it pending or make it fail; otherwise the real one runs
 let chapterQuery: typeof GetChapter | null = null;
 vi.mock('@codex-scriptura/db', async (original) => {
@@ -58,7 +59,7 @@ beforeEach(async () => {
     await db.resources.clear();
     await db.commentaryEntries.bulkPut(raw.map((e) => toCommentaryEntry(e, RESOURCE)));
 });
-afterEach(() => { cleanup(); chapterQuery = null; });
+afterEach(() => { cleanup(); chapterQuery = null; vi.mocked(retryDataset).mockClear(); });
 
 describe('CommentaryPanel (issues #366, #537)', () => {
     it('shows one passage under a passage bar, and the outline holds every passage with the work\'s author, source and licence', async () => {
@@ -99,11 +100,88 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         expect(container.textContent).not.toContain('carries no commentary');
     });
 
-    it('with no manifest and nothing installed, says the build carries no commentary', async () => {
-        manifest = null;
-        await db.resources.clear();
+    it('shows an installed commentary while the manifest is still out, and keeps showing it when more are listed', async () => {
+        await db.resources.put(resource(RESOURCE, 'Catena Aurea') as never);
+        await receipt(DATASET);
+        let arrives!: (m: DatasetManifest) => void;
+        manifest = new Promise((r) => { arrives = r; });
+        const onResource = vi.fn<(title: string | null) => void>();
+        const { container } = mount({ onResource });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        await fireEvent.click(q(container, '.passage-next'));
+        await openOutline(container);
+        expect(container.querySelector('.resource-pick')).toBeNull();
+
+        const deploy = asManifest([['commentary:haydock', 'haydock', 'Haydock'], [DATASET, RESOURCE, 'Catena Aurea']]);
+        deploy.resources[1].license.name = 'Public domain, as corrected';
+        arrives(deploy);
+        await vi.waitFor(() => expect([...container.querySelectorAll('.resource-pick option')].map((o) => o.textContent)).toEqual(['Catena Aurea', 'Haydock']));
+        expect(container.querySelector('.resource h3')?.textContent).toBe('Catena Aurea');
+        expect(container.querySelector('.resource .about')?.textContent).toContain('Public domain, as corrected');
+        expect(barText(container)).toBe('John 1:4 2/2, passage 2 of 2');
+        expect(onResource.mock.calls).toEqual([['Catena Aurea']]);
+    });
+
+    it('keeps an installed commentary that the deploy no longer lists', async () => {
+        manifest = asManifest([]);
+        await db.resources.put(resource(RESOURCE, 'Catena Aurea') as never);
+        await receipt(DATASET);
         const { container } = mount();
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        expect(container.textContent).not.toContain('carries no commentary');
+    });
+
+    it('with nothing installed, does not say that there is none before the manifest has said so', async () => {
+        let arrives!: (m: DatasetManifest) => void;
+        manifest = new Promise((r) => { arrives = r; });
+        const { container } = mount();
+        await new Promise((r) => setTimeout(r, 30));
+        expect(container.textContent).toContain('Loading the commentary list');
+        arrives(asManifest([]));
         await vi.waitFor(() => expect(container.textContent).toContain('This build carries no commentary yet.'));
+    });
+
+    describe('with no manifest and nothing installed', () => {
+        const retry = (c: HTMLElement) => c.querySelector<HTMLButtonElement>('.panel-state [role="alert"] button')!;
+        async function unreached() {
+            manifest = null;
+            const view = mount();
+            await vi.waitFor(() => expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('The library data could not be reached.'));
+            expect(view.container.textContent).not.toContain('carries no commentary');
+            return view;
+        }
+
+        it('says that the library could not be reached, and a retry that reaches it lists and installs what it has', async () => {
+            const { container } = await unreached();
+            await fireEvent.click(retry(container));
+            await vi.waitFor(() => expect(retry(container).textContent?.trim()).toBe('Retry'));
+            expect(container.textContent).toContain('The library data could not be reached.');
+            expect(retryDataset).not.toHaveBeenCalled();
+
+            manifest = asManifest([[DATASET, RESOURCE, 'Catena Aurea']]);
+            await fireEvent.click(retry(container));
+            await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.passage-ref')));
+            expect(vi.mocked(retryDataset).mock.calls).toEqual([[DATASET]]);
+            await receipt(DATASET);
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        });
+
+        it('and a manifest that lists none, says that the build carries none', async () => {
+            const { container } = await unreached();
+            manifest = asManifest([]);
+            await fireEvent.click(retry(container));
+            await vi.waitFor(() => expect(container.textContent).toContain('This build carries no commentary yet.'));
+            expect(container.querySelector('[role="alert"]')).toBeNull();
+        });
+
+        it('lists by itself what a later run finds when the connection is back', async () => {
+            const { container } = await unreached();
+            manifest = asManifest([[DATASET, RESOURCE, 'Catena Aurea']]);
+            datasetStatus.setPhase('enhancing');
+            await vi.waitFor(() => expect(container.querySelector('.passage-bar')).not.toBeNull());
+            expect(container.querySelector('.panel-state')).toBeNull();
+            expect(retryDataset).not.toHaveBeenCalled();
+        });
     });
 
     it('says once that citations are OCR readings unless marked, and marks each one', async () => {

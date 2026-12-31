@@ -4,19 +4,21 @@ import type { VerseRecord, Translation, Person, Place, BibleEvent, DictionaryEnt
 import { strongsIndexDatasetId, COMMENTARY_CONTENT_FORMAT, toCommentaryEntry } from '@codex-scriptura/core';
 import { seedStatus } from './stores/seedStatus.svelte';
 import { datasetStatus } from './stores/datasetStatus.svelte';
-import { getDataManifest, findDataset, translationCatalog, commentaryCatalog, type TranslationCatalogEntry, type CommentaryCatalogEntry } from './data-manifest';
+import { getDataManifest, refreshDataManifest, findDataset, translationCatalog, commentaryCatalog, type TranslationCatalogEntry, type CommentaryCatalogEntry } from './data-manifest';
 import { manifestSource, mapParts } from './dataset-stream';
 
 /**
  * Boot seeding (issues #168, #244, #310).
  *
- * Two phases. `seedCritical` installs what the reader needs to open: the
- * translation catalog and the active (or default) translation. The layout
- * awaits only that. A translation the device already holds is enough to
- * open on, so its update is not waited for. `seedEnhancements` then
- * continues in the background with that update, the other wanted
- * translations, cross-references, genealogy, the lexicon, the topical index
- * and the Theographic entities; features that need one of those watch
+ * Two phases. `seedCritical` sees to what the reader needs to open, and the
+ * layout awaits only that. A translation the device already holds is enough:
+ * then it asks the network for nothing, not even the manifest, so nothing
+ * the network does stands between a reader and their text (issue #596). A
+ * device without one waits for the catalog and the active (or default)
+ * translation. `seedEnhancements` then works in the background: the
+ * manifest, the catalog, the updates of the translations on the device,
+ * cross-references, genealogy, the lexicon, the topical index and the
+ * Theographic entities; features that need one of those watch
  * `datasetStatus` and light up when it lands.
  *
  * Every dataset streams part by part through `installDatasetStream`, so
@@ -71,9 +73,13 @@ const strongsIndexLabel = (m: TranslationCatalogEntry) => `${m.abbreviation} Str
  * already matches the deploy (or the deploy has no such dataset). Identity
  * is id + version + contentHash (issue #310): a stale copy is replaced, and
  * a legacy row from the v30 backfill is replaced exactly once.
+ *
+ * `deploy` is handed down from whoever started the work, so a run that a
+ * newer manifest arrives beside never takes the plan from one and the files
+ * or the catalog record from another.
  */
-async function pendingDataset(id: string): Promise<DatasetManifestEntry | null> {
-    const entry = findDataset(await getDataManifest(), id);
+async function pendingDataset(deploy: DatasetManifest, id: string): Promise<DatasetManifestEntry | null> {
+    const entry = findDataset(deploy, id);
     if (!entry) {
         console.warn(`[seed] Dataset "${id}" is not in the deploy manifest - skipping`);
         return null;
@@ -141,19 +147,32 @@ function catalogRecord(m: TranslationCatalogEntry, verseCount: number): Translat
     };
 }
 
-// The reader is live while translations still stream in the background,
-// so a boot refresh, an on-demand install and a removal of the same
-// translation can overlap. They serialize per translation: whichever
-// arrives later waits for the running operation, so a removal that lands
-// mid-install runs after the install and wins.
-const translationOps = new Map<string, Promise<void>>();
+// The reader is live while datasets still stream in the background, so a
+// boot refresh, an on-demand install, a retry and a removal of the same
+// one can overlap. They serialize per translation (or shared dataset):
+// whichever arrives later waits for the running operation. A removal does
+// not wait for a download, which may be slow or stalled: it cancels those of
+// the operations before it, and then runs after them and wins.
+type Queue = { settled: Promise<void>; downloads: AbortController };
+const queues = new Map<string, Queue>();
 
-function withTranslationLock<T>(id: string, op: () => Promise<T>): Promise<T> {
-    const prev = translationOps.get(id) ?? Promise.resolve();
-    const result = prev.then(op);
+/** A download that was dropped because its translation is being removed. Not a failure. */
+class RemovedError extends Error {
+    constructor(id: string) {
+        super(`${id} was removed`);
+        this.name = 'RemovedError';
+    }
+}
+
+function withLock<T>(id: string, op: (cancel: AbortSignal) => Promise<T>, removes = false): Promise<T> {
+    const before = queues.get(id);
+    if (removes) before?.downloads.abort(new RemovedError(id));
+    const downloads = before && !removes ? before.downloads : new AbortController();
+    const result = (before?.settled ?? Promise.resolve()).then(() => op(downloads.signal));
     const settled: Promise<void> = result.then(() => undefined, () => undefined);
-    translationOps.set(id, settled);
-    void settled.then(() => { if (translationOps.get(id) === settled) translationOps.delete(id); });
+    const queue = { settled, downloads };
+    queues.set(id, queue);
+    void settled.then(() => { if (queues.get(id) === queue) queues.delete(id); });
     return result;
 }
 
@@ -166,23 +185,23 @@ function withTranslationLock<T>(id: string, op: () => Promise<T>): Promise<T> {
  * feature. Boot decides whether that is fatal (seedCritical) or a banner
  * (seedEnhancements); the on-demand path lets the Library surface it.
  */
-async function seedTranslationLocked(manifest: TranslationCatalogEntry, onProgress?: (fraction: number) => void): Promise<void> {
-    const entry = await pendingDataset(manifest.datasetId);
+async function seedTranslationLocked(deploy: DatasetManifest, manifest: TranslationCatalogEntry, cancel: AbortSignal, onProgress?: (fraction: number) => void): Promise<void> {
+    const entry = await pendingDataset(deploy, manifest.datasetId);
     if (!entry) return;
 
     console.log(`[seed] Loading ${manifest.id}...`);
     seedStatus.step(`Loading ${manifest.name}…`);
-    const parts = mapParts(manifestSource<RawVerse>(entry, { shape: VERSE_SHAPE }), toVerseRecord(manifest.id));
+    const parts = mapParts(manifestSource<RawVerse>(entry, { shape: VERSE_SHAPE, cancel }), toVerseRecord(manifest.id));
     const count = await streamInstall(entry, translationInstallPlan(catalogRecord(manifest, 0)), parts, onProgress);
     if (count !== null) console.log(`[seed] ${manifest.id}: ${count} verses loaded.`);
 }
 
-const seedTranslation = (manifest: TranslationCatalogEntry, onProgress?: (fraction: number) => void) =>
-    withTranslationLock(manifest.id, () => seedTranslationLocked(manifest, onProgress));
+const seedTranslation = (deploy: DatasetManifest, manifest: TranslationCatalogEntry) =>
+    withLock(manifest.id, (cancel) => seedTranslationLocked(deploy, manifest, cancel));
 
 /**
- * Background refresh of a translation the boot plan listed as wanted. The
- * plan is a snapshot taken in seedCritical, and the reader is live while
+ * Background refresh of a translation the plan listed as wanted. The plan
+ * is a snapshot taken when the manifest arrived, and the reader is live while
  * the loop works through it, so the user may have removed this translation
  * before the loop reaches it. The wanted set is re-read inside the lock:
  * if a removal got the lock first it has already cleared the flag and this
@@ -190,15 +209,15 @@ const seedTranslation = (manifest: TranslationCatalogEntry, onProgress?: (fracti
  * Manual installs do not come through here, since they install first and
  * add to the wanted set after.
  */
-function seedWantedTranslation(manifest: TranslationCatalogEntry): Promise<void> {
-    return withTranslationLock(manifest.id, async () => {
+function seedWantedTranslation(deploy: DatasetManifest, manifest: TranslationCatalogEntry): Promise<void> {
+    return withLock(manifest.id, async (cancel) => {
         const wanted = await getKv<string[]>(WANTED_KV);
         if (Array.isArray(wanted) && !wanted.includes(manifest.id)) {
             console.log(`[seed] ${manifest.id} is no longer wanted - skipping its background refresh`);
             datasetStatus.drop(manifest.datasetId);
             return;
         }
-        await seedTranslationLocked(manifest);
+        await seedTranslationLocked(deploy, manifest, cancel);
     });
 }
 
@@ -216,7 +235,7 @@ function seedWantedTranslation(manifest: TranslationCatalogEntry): Promise<void>
  * old verses.
  * Catalog-only and removed translations have no receipt and get nothing.
  */
-async function seedStrongsIndexLocked(manifest: TranslationCatalogEntry): Promise<void> {
+async function seedStrongsIndexLocked(deploy: DatasetManifest, manifest: TranslationCatalogEntry, cancel: AbortSignal): Promise<void> {
     if (!manifest.strongs) {
         // A translation the deploy no longer tags (#562) keeps no postings, even when its verses did not change
         if (await removeStrongsIndex(manifest.id)) console.log(`[seed] ${manifest.id} is no longer Strong's-tagged - its index was removed`);
@@ -224,7 +243,7 @@ async function seedStrongsIndexLocked(manifest: TranslationCatalogEntry): Promis
     }
     const id = strongsIndexDatasetId(manifest.id);
     const parent = await getInstalledDataset(manifest.datasetId);
-    const entry = parent ? await pendingDataset(id) : null;
+    const entry = parent ? await pendingDataset(deploy, id) : null;
     if (!parent || (entry && parent.contentHash !== entry.derivedFrom?.contentHash)) {
         datasetStatus.drop(id);
         return;
@@ -232,12 +251,12 @@ async function seedStrongsIndexLocked(manifest: TranslationCatalogEntry): Promis
     if (!entry) return;
     console.log(`[seed] Loading ${strongsIndexLabel(manifest)}...`);
     datasetStatus.begin(id, strongsIndexLabel(manifest), entry.bytes);
-    const count = await streamInstall(entry, strongsIndexPlan(manifest.id), manifestSource<StrongsPosting>(entry, { shape: POSTING_SHAPE }));
+    const count = await streamInstall(entry, strongsIndexPlan(manifest.id), manifestSource<StrongsPosting>(entry, { shape: POSTING_SHAPE, cancel }));
     console.log(`[seed] ${strongsIndexLabel(manifest)}: ${count} postings loaded.`);
 }
 
-const seedStrongsIndex = (manifest: TranslationCatalogEntry) =>
-    withTranslationLock(manifest.id, () => seedStrongsIndexLocked(manifest));
+const seedStrongsIndex = (deploy: DatasetManifest, manifest: TranslationCatalogEntry) =>
+    withLock(manifest.id, (cancel) => seedStrongsIndexLocked(deploy, manifest, cancel));
 
 // ─── Shared datasets ───────────────────────────────────────
 
@@ -253,9 +272,9 @@ async function seedWholeTable<T extends { id: string }>(id: string, table: Datas
 }
 
 /** Two datasets share the lexicon table, told apart by `language`, so a replacement clears only its own rows. */
-async function seedLexiconLanguage(lang: 'hebrew' | 'greek'): Promise<void> {
+async function seedLexiconLanguage(deploy: DatasetManifest, lang: 'hebrew' | 'greek'): Promise<void> {
     const id = `lexicon-${lang}`;
-    const entry = await pendingDataset(id);
+    const entry = await pendingDataset(deploy, id);
     if (!entry) return;
     console.log(`[seed] Loading ${SHARED_DATASETS[id].label}...`);
     seedStatus.step('Loading Strong’s lexicon…');
@@ -264,8 +283,8 @@ async function seedLexiconLanguage(lang: 'hebrew' | 'greek'): Promise<void> {
 }
 
 /** A precomputed aggregate (issue #38): stored whole under its manifest id. */
-async function seedAggregate<T>(id: string): Promise<void> {
-    const entry = await pendingDataset(id);
+async function seedAggregate<T>(deploy: DatasetManifest, id: string): Promise<void> {
+    const entry = await pendingDataset(deploy, id);
     if (!entry) return;
     const meta = SHARED_DATASETS[id];
     console.log(`[seed] Loading ${meta.label}...`);
@@ -305,9 +324,14 @@ const SHARED_SEEDERS: Record<string, () => Promise<void>> = {
     'naves-topics': () => withCacheCleared(clearTopicIndexCache, () => seedWholeTable<Topic>('naves-topics', db.topics)),
 };
 
+/** Under the dataset's lock, so a retry and a run that has come round to it do not both write its table. */
+const seedShared = (deploy: DatasetManifest, id: string) => withLock(id, () => SHARED_SEEDERS[id](deploy));
+
 // ─── Commentaries (issue #83) ──────────────────────────────
 // Discovered from the manifest by resource type, one dataset per
 // commentary resource; nothing in the client names a commentary.
+
+const seedCommentary = (deploy: DatasetManifest, c: CommentaryCatalogEntry) => withLock(c.entry.id, () => seedCommentaryLocked(deploy, c));
 
 /**
  * Install one commentary resource's entries. Every record is validated
@@ -316,11 +340,11 @@ const SHARED_SEEDERS: Record<string, () => Promise<void>> = {
  * than half-seeded. A payload format this app cannot parse is refused
  * before anything is fetched.
  */
-async function seedCommentary({ entry: catalogEntry, resource }: CommentaryCatalogEntry): Promise<void> {
+async function seedCommentaryLocked(deploy: DatasetManifest, { entry: catalogEntry, resource }: CommentaryCatalogEntry): Promise<void> {
     if (catalogEntry.contentFormat !== COMMENTARY_CONTENT_FORMAT) {
         throw new Error(`${resource.title} uses content format "${catalogEntry.contentFormat ?? 'none'}"; this version reads ${COMMENTARY_CONTENT_FORMAT}`);
     }
-    const entry = await pendingDataset(catalogEntry.id);
+    const entry = await pendingDataset(deploy, catalogEntry.id);
     if (!entry) return;
     console.log(`[seed] Loading ${resource.title}...`);
     seedStatus.step(`Loading ${resource.title}…`);
@@ -330,10 +354,6 @@ async function seedCommentary({ entry: catalogEntry, resource }: CommentaryCatal
 }
 
 // ─── Translation catalog and wanted set (issues #238, #311) ─
-
-async function loadTranslationCatalog(): Promise<TranslationCatalogEntry[]> {
-    return translationCatalog(await getDataManifest());
-}
 
 /**
  * Upsert catalog metadata for EVERY translation, installed or not: pickers
@@ -345,8 +365,12 @@ async function loadTranslationCatalog(): Promise<TranslationCatalogEntry[]> {
  * `strongs` and `aligned` describe the verses of one copy. While the device
  * holds another copy than the manifest's they may be taken away here but
  * not added: the install writes them with the verses that carry them.
+ *
+ * Resolves to whether any record changed: the reader is open by now, and
+ * has nothing to read again when none did.
  */
-async function upsertCatalog(manifest: DatasetManifest, catalog: TranslationCatalogEntry[]): Promise<void> {
+async function upsertCatalog(manifest: DatasetManifest, catalog: TranslationCatalogEntry[]): Promise<boolean> {
+    let changed = false;
     for (const m of catalog) {
         try {
             const entry = findDataset(manifest, m.datasetId)!;
@@ -354,54 +378,69 @@ async function upsertCatalog(manifest: DatasetManifest, catalog: TranslationCata
                 const existing = await db.translations.get(m.id);
                 const state = await getDatasetState(entry);
                 const otherCopy = state === 'stale' || state === 'legacy';
-                await db.translations.put(catalogRecord({
+                const next = catalogRecord({
                     ...m,
                     strongs: m.strongs && (!otherCopy || existing?.strongs),
                     aligned: m.aligned && (!otherCopy || existing?.aligned),
-                }, existing?.verseCount ?? 0));
+                }, existing?.verseCount ?? 0);
+                if (JSON.stringify(next) === JSON.stringify(existing)) return;
+                await db.translations.put(next);
+                changed = true;
             });
         } catch (err) {
             // Best effort: the reader opens on the record it has
             console.warn(`[seed] The catalog record of ${m.id} could not be refreshed:`, err);
         }
     }
+    return changed;
 }
 
 // Which translations this profile wants installed, persisted in the kv
 // table. Fresh profiles start with just the default so first boot doesn't
-// download ~95MB of translations the user may never read; profiles that
-// seeded before this feature keep everything they already have.
+// download ~95MB of translations the user may never read; every other id
+// is added once its translation is installed. The list is read, changed and
+// written in one transaction, so another tab cannot come in between (issue #597).
 const WANTED_KV = 'wantedTranslations';
 const DEFAULT_WANTED = ['KJV'];
 
-async function resolveWantedTranslations(catalog: TranslationCatalogEntry[]): Promise<string[]> {
-    const known = new Set(catalog.map((m) => m.id));
+async function storedWanted(): Promise<string[] | undefined> {
     const stored = await getKv<string[]>(WANTED_KV);
-    if (Array.isArray(stored)) {
-        // Drop ids that no longer exist in the catalog; never drop to zero. The fallback is stored, because a
-        // translation that is not in the stored set gets no updates.
-        const valid = stored.filter((id) => known.has(id));
-        if (valid.length === 0) await setKv(WANTED_KV, DEFAULT_WANTED);
-        return valid.length > 0 ? valid : [...DEFAULT_WANTED];
-    }
-
-    // No stored set: an existing profile keeps what it already seeded
-    // (grandfathering - nobody loses data or re-downloads); a fresh
-    // profile gets the default starter set.
-    const installed = (await getInstalledTranslationIds()).filter((id) => known.has(id));
-    const wanted = installed.length > 0 ? installed : [...DEFAULT_WANTED];
-    await setKv(WANTED_KV, wanted);
-    return wanted;
+    return Array.isArray(stored) ? stored : undefined;
 }
 
-async function addWantedTranslation(id: string, catalog: TranslationCatalogEntry[]): Promise<void> {
-    const wanted = await resolveWantedTranslations(catalog);
-    if (!wanted.includes(id)) await setKv(WANTED_KV, [...wanted, id]);
+/**
+ * The list this start works from, and what the device holds. An installed
+ * translation the list does not name is put (back) on it: a finished
+ * removal leaves none, so the list is damaged or from before this feature,
+ * or an install or a removal was cut short.
+ *
+ * The default is the one id that gets on the list without having been
+ * installed: a fresh profile starts with it, and removing a translation
+ * offline used to replace the whole list with it. Beside an installed
+ * translation nobody is waiting for it, so unless it is the one the reader
+ * is set to, it goes, rather than being downloaded unasked.
+ */
+async function reconcileWanted(catalog: TranslationCatalogEntry[], active: string | undefined): Promise<{ wanted: string[]; installed: string[] }> {
+    return db.transaction('rw', db.kv, db.datasets, db.translations, async () => {
+        const installed = await getInstalledTranslationIds();
+        const stored = await storedWanted();
+        let wanted = [...new Set([...(stored ?? []), ...installed])];
+        if (installed.length > 0) {
+            wanted = wanted.filter((id) => installed.includes(id) || id === active || !DEFAULT_WANTED.includes(id));
+        } else if (!catalog.some((m) => wanted.includes(m.id))) {
+            wanted = [...DEFAULT_WANTED];
+        }
+        if (wanted.join() !== stored?.join()) await setKv(WANTED_KV, wanted);
+        return { wanted, installed };
+    });
 }
 
-async function removeWantedTranslation(id: string): Promise<void> {
-    const wanted = await resolveWantedTranslations(await loadTranslationCatalog());
-    await setKv(WANTED_KV, wanted.filter((w) => w !== id));
+/** Put a translation that was just installed on the list, unless another tab has removed it since. */
+async function addWantedTranslation({ id, datasetId }: TranslationCatalogEntry): Promise<void> {
+    await db.transaction('rw', db.kv, db.datasets, async () => {
+        const wanted = await storedWanted() ?? [];
+        if (!wanted.includes(id) && await getInstalledDataset(datasetId)) await setKv(WANTED_KV, [...wanted, id]);
+    });
 }
 
 /**
@@ -410,51 +449,61 @@ async function removeWantedTranslation(id: string): Promise<void> {
  * Throws on missing data files - the caller surfaces the error.
  */
 export async function installTranslation(id: string, onProgress?: (fraction: number) => void): Promise<void> {
-    const catalog = await loadTranslationCatalog();
-    const manifest = catalog.find((m) => m.id === id);
+    const deploy = await manifestAskedFor();
+    if (!deploy) throw new Error('the library data could not be reached');
+    const manifest = translationCatalog(deploy).find((m) => m.id === id);
     if (!manifest) throw new Error(`Unknown translation '${id}'`);
-    await withTranslationLock(id, async () => {
-        await seedTranslationLocked(manifest, onProgress);
-        await addWantedTranslation(id, catalog);
+    await withLock(id, async (cancel) => {
+        await seedTranslationLocked(deploy, manifest, cancel, onProgress);
+        await addWantedTranslation(manifest);
         // The translation is usable without its postings; a failure is theirs alone and the next boot retries
-        await run(strongsIndexLabel(manifest), strongsIndexDatasetId(manifest.id), () => seedStrongsIndexLocked(manifest));
+        await run(strongsIndexLabel(manifest), strongsIndexDatasetId(manifest.id), () => seedStrongsIndexLocked(deploy, manifest, cancel));
+    });
+}
+
+/** Take one translation off the list and leave the rest of it alone. */
+async function dropWantedTranslation(id: string): Promise<void> {
+    await db.transaction('rw', db.kv, async () => {
+        const wanted = await storedWanted();
+        if (wanted?.includes(id)) await setKv(WANTED_KV, wanted.filter((w) => w !== id));
     });
 }
 
 /**
  * Remove an installed translation's verses, cached search indexes,
- * Strong's postings and identity rows, and take it off the wanted set. UX guards (last installed,
- * in use by a pane) belong to the caller.
+ * Strong's postings and identity rows, and take it off the wanted set.
+ * Needs no manifest. UX guards (last installed, in use by a pane) belong to
+ * the caller.
+ *
+ * The list comes first: cut short after it, the translation is still there
+ * and the next start lists it again, where the other order would have it
+ * downloaded again. It is not one transaction, because deleting the verses
+ * takes 5 to 15 seconds and `kv` also keeps the scratch pad.
  */
 export async function removeTranslation(id: string): Promise<void> {
-    await withTranslationLock(id, async () => {
+    await withLock(id, async () => {
+        await dropWantedTranslation(id).catch((err) => console.warn(`[seed] ${id} is still on the list, trying again after its removal:`, err));
         await removeTranslationData(id);
-        await removeWantedTranslation(id);
-    });
+        // Again, for a write that failed on a full disk, or a start in another tab that found it installed and unlisted
+        await dropWantedTranslation(id);
+    }, true);
 }
 
 // ─── Boot orchestration ────────────────────────────────────
 
 /**
- * The translation the reader opens with: the active one when this profile
- * wants it, else the default, else whatever comes first in the wanted set.
+ * The translation the reader opens with: the active one, else the default,
+ * else whatever comes first. Picked from the installed ones when there are
+ * any, so a missing one is never waited for; from the wanted set otherwise.
  */
-export function pickCriticalTranslation(wanted: string[], active: string | undefined): string {
-    if (active && wanted.includes(active)) return active;
-    const fallback = DEFAULT_WANTED.find((id) => wanted.includes(id));
-    return fallback ?? wanted[0];
+export function pickCriticalTranslation(candidates: string[], active: string | undefined): string {
+    if (active && candidates.includes(active)) return active;
+    const fallback = DEFAULT_WANTED.find((id) => candidates.includes(id));
+    return fallback ?? candidates[0];
 }
 
-type BootPlan = {
-    critical: TranslationCatalogEntry | undefined;
-    /** Phase one installed the critical translation, or tried to: phase two must not download it again. */
-    criticalDone: boolean;
-    otherTranslations: TranslationCatalogEntry[];
-    commentaries: CommentaryCatalogEntry[];
-};
-
-/** Null until seedCritical has run, and null again when the deploy's manifest was unreachable (nothing to enhance from). */
-let bootPlan: BootPlan | null = null;
+/** What there is to install, in order: the translation the reader opens on first. */
+type InstallPlan = { translations: TranslationCatalogEntry[]; commentaries: CommentaryCatalogEntry[]; catalogChanged: boolean };
 
 /** Report a failed install against its own dataset, and say whether the device still holds an earlier copy of it. */
 async function reportFailure(label: string, id: string, err: unknown): Promise<void> {
@@ -469,93 +518,99 @@ async function run(label: string, id: string, task: () => Promise<void>): Promis
     try {
         await task();
     } catch (err) {
-        await reportFailure(label, id, err);
+        if (err instanceof RemovedError) datasetStatus.drop(id);
+        else await reportFailure(label, id, err);
     }
 }
 
 /**
- * Phase one: what the reader needs to open. Resolves only when at least
- * one wanted translation holds a complete receipt; otherwise it throws a
- * CriticalSeedError and the layout shows the retry screen instead of an
- * empty reader. A critical translation the device already holds, even an
- * old copy, is opened as it is: its update waits for phase two, so a slow or
- * stalled download of it never stands between a reader and their text. A
- * deploy whose manifest cannot be fetched (offline) still opens on a
- * translation this profile already holds.
+ * Bring what the device knows in line with the deploy (the list of wanted
+ * translations, the catalog, the resource descriptors) and work out what is
+ * to be installed.
  */
-export async function seedCritical(): Promise<void> {
-    datasetStatus.watch();
-    datasetStatus.setPhase('critical');
-    bootPlan = null;
-
-    const manifest = await getDataManifest();
-    if (!manifest) {
-        const complete = await getInstalledTranslationIds();
-        if (complete.length === 0) {
-            throw new CriticalSeedError('The library data could not be downloaded. Check your connection and try again.');
-        }
-        console.warn(`[seed] /data/manifest.json unavailable - opening on the installed translations (${complete.join(', ')})`);
-        datasetStatus.setPhase('done');
-        return;
-    }
-
+async function planInstalls(manifest: DatasetManifest): Promise<InstallPlan> {
     const catalog = translationCatalog(manifest);
     const commentaries = commentaryCatalog(manifest);
-    const wanted = await resolveWantedTranslations(catalog);
-    await upsertCatalog(manifest, catalog);
-    // Descriptors are metadata about content that installs below; a failure here must not stop the reader from
-    // opening, but the descriptors on disk may now lag the catalog records just written, so surfaces prefer the latter
+    const active = (await getSettings().catch(() => undefined))?.activeTranslation;
+    const { wanted, installed } = await reconcileWanted(catalog, active);
+    let catalogChanged = await upsertCatalog(manifest, catalog);
+    // Descriptors are metadata about content that installs below; a failure here must not stop that, but the
+    // descriptors on disk may now lag the catalog records just written, so surfaces prefer the latter
     try {
-        await syncResourceCatalog(manifest);
+        if (await syncResourceCatalog(manifest)) catalogChanged = true;
         datasetStatus.setResourceCatalogStale(false);
     } catch (err) {
         console.error('[seed] Resource catalog sync failed:', err);
         datasetStatus.setResourceCatalogStale(true);
     }
 
-    const active = (await getSettings().catch(() => undefined))?.activeTranslation;
-    const criticalId = pickCriticalTranslation(wanted, active);
-    const critical = catalog.find((m) => m.id === criticalId);
-    const otherTranslations = catalog.filter((m) => wanted.includes(m.id) && m.id !== criticalId);
+    const first = pickCriticalTranslation(installed.length > 0 ? installed : wanted.filter((id) => catalog.some((m) => m.id === id)), active);
+    const translations = [...catalog.filter((m) => m.id === first), ...catalog.filter((m) => wanted.includes(m.id) && m.id !== first)];
 
-    // Tell the boot screen everything this boot will install, in order
+    // Tell the boot screen and the progress strip everything this run will install, in order
     const size = (id: string) => findDataset(manifest, id)?.bytes;
     const indexRows = (m: TranslationCatalogEntry) => {
         const id = strongsIndexDatasetId(m.id);
         return m.strongs && findDataset(manifest, id) ? [{ id, label: strongsIndexLabel(m), bytes: size(id) }] : [];
     };
     datasetStatus.plan([
-        ...(critical ? [{ id: critical.datasetId, label: critical.name, bytes: size(critical.datasetId) }] : []),
-        ...(critical ? indexRows(critical) : []),
-        ...otherTranslations.flatMap((m) => [{ id: m.datasetId, label: m.name, bytes: size(m.datasetId) }, ...indexRows(m)]),
+        ...translations.flatMap((m) => [{ id: m.datasetId, label: m.name, bytes: size(m.datasetId) }, ...indexRows(m)]),
         ...Object.keys(SHARED_SEEDERS).map((id) => ({ id, label: SHARED_DATASETS[id].label, bytes: size(id) })),
         ...commentaries.map((c) => ({ id: c.entry.id, label: c.resource.title, bytes: c.entry.bytes })),
     ]);
+    return { translations, commentaries, catalogChanged };
+}
 
+/**
+ * Before the manifest has answered: the shared datasets this device lacks
+ * are on their way as far as anyone knows, so the features that need them
+ * say so rather than that the library has none. What else it has, the
+ * commentaries, only the manifest says.
+ */
+async function expectMissing(): Promise<void> {
+    const held = new Set((await listInstalledDatasets()).map((d) => d.id));
+    datasetStatus.plan(Object.keys(SHARED_SEEDERS).filter((id) => !held.has(id)).map((id) => ({ id, label: SHARED_DATASETS[id].label })), false);
+}
+
+/**
+ * Phase one: what the reader needs to open. A device that holds a complete
+ * translation, even an old copy, opens on it without asking the network for
+ * anything; the rest is phase two's. Otherwise this waits for the manifest
+ * and the first translation for as long as they keep arriving, and throws a
+ * CriticalSeedError when they do not: the layout then offers a retry
+ * instead of an empty reader.
+ */
+export async function seedCritical(): Promise<void> {
+    datasetStatus.watch();
+    datasetStatus.setPhase('critical');
+    if ((await getInstalledTranslationIds()).length > 0) {
+        await expectMissing();
+        datasetStatus.setPhase('enhancing');
+        return;
+    }
+
+    // An earlier attempt's failures are no longer true
+    datasetStatus.plan([]);
+    for (const { dataset } of seedStatus.failures) seedStatus.retract(dataset);
+    const manifest = await refreshDataManifest();
+    if (!manifest) throw new CriticalSeedError('The library data could not be downloaded. Check your connection and try again.');
+
+    const { translations: [critical] } = await planInstalls(manifest);
     let failure: unknown;
-    const criticalDone = critical !== undefined && !(await getInstalledDataset(critical.datasetId));
-    if (critical && criticalDone) {
+    if (critical) {
         try {
-            await seedTranslation(critical);
+            await seedTranslation(manifest, critical);
         } catch (err) {
             failure = err;
             await reportFailure(critical.name, critical.datasetId, err);
         }
     }
 
-    // Scripture is not degradable: without one complete translation the
-    // reader must not open. Another wanted translation is enough to open on
-    // (the failure stays as a banner).
-    const complete = await getInstalledTranslationIds();
-    if (complete.length === 0) {
+    // Scripture is not degradable: without one complete translation the reader must not open
+    if ((await getInstalledTranslationIds()).length === 0) {
         const name = critical?.name ?? 'The default translation';
         throw new CriticalSeedError(`${name} could not be installed, so there is nothing to read yet.`, { cause: failure });
     }
-    if (critical && !(await getInstalledDataset(critical.datasetId))) {
-        console.warn(`[seed] ${critical.id} is not installed; opening on ${complete.join(', ')}`);
-    }
-    // Only a boot that passed the guard hands work to seedEnhancements
-    bootPlan = { critical, criticalDone, otherTranslations, commentaries };
     datasetStatus.setPhase('enhancing');
 }
 
@@ -565,9 +620,9 @@ export async function seedCritical(): Promise<void> {
  * the wanted path so a removal in the meantime still wins.
  */
 export async function retryDataset(id: string): Promise<void> {
-    const manifest = await getDataManifest();
+    const manifest = await manifestAskedFor();
     const entry = findDataset(manifest, id);
-    if (!entry) return;
+    if (!manifest || !entry) return;
     const catalog = translationCatalog(manifest);
     const translation = catalog.find((m) => m.datasetId === id);
     const indexOf = catalog.find((m) => strongsIndexDatasetId(m.id) === id);
@@ -575,36 +630,86 @@ export async function retryDataset(id: string): Promise<void> {
     const label = translation?.name ?? (indexOf ? strongsIndexLabel(indexOf) : commentary?.resource.title ?? SHARED_DATASETS[id]?.label) ?? id;
     seedStatus.retract(label);
     datasetStatus.begin(id, label, entry.bytes);
-    const task = translation ? () => seedWantedTranslation(translation)
-        : indexOf ? () => seedStrongsIndex(indexOf)
-        : commentary ? () => seedCommentary(commentary)
-        : SHARED_SEEDERS[id];
+    const task = translation ? () => seedWantedTranslation(manifest, translation)
+        : indexOf ? () => seedStrongsIndex(manifest, indexOf)
+        : commentary ? () => seedCommentary(manifest, commentary)
+        : id in SHARED_SEEDERS ? () => seedShared(manifest, id)
+        : undefined;
     if (!task) return;
     await run(label, id, task);
 }
 
+let updating: Promise<void> | null = null;
+
+/** The last run did not get everything in: there was no manifest, or a dataset failed. */
+let unfinished = true;
+
 /**
- * Phase two, after the reader is live: the update of the translation it
- * opened on, the remaining wanted translations and every shared dataset,
- * sequentially so the browser is never asked to
- * insert two datasets at once. Each dataset is its own step: one failing
- * (missing file, quota, DB error) is reported against that dataset alone
- * and the rest still run.
+ * The manifest for what a person asks for by hand. A new one, because this
+ * page may have been open for days and a deploy may have renamed the files
+ * since. While a run is at work its own serves: with a newer one here, the
+ * run would come by later, find a copy it does not know and put the older
+ * one back.
  */
-export async function seedEnhancements(): Promise<void> {
-    if (!bootPlan) return;
-    // A critical translation's postings always wait until the reader is open; its verses do when the device already held a copy
-    const translations = [...(bootPlan.critical ? [bootPlan.critical] : []), ...bootPlan.otherTranslations];
+const manifestAskedFor = () => (updating ? getDataManifest() : refreshDataManifest());
+
+/**
+ * Phase two, after the reader is live: fetch the manifest, then the update of
+ * the translation the reader opened on, the remaining wanted translations and
+ * every shared dataset, sequentially so the browser is never asked to insert
+ * two datasets at once. Each dataset is its own step: one failing (missing
+ * file, a download that went silent, quota, DB error) is reported against
+ * that dataset alone and the rest still run.
+ *
+ * One run at a time, however late the manifest answers, and a run works
+ * from one manifest to its end. Without one the device keeps what it has.
+ * `onCatalog` is called when the catalog changed under the open reader.
+ */
+export function seedEnhancements(onCatalog?: () => unknown, ask = getDataManifest): Promise<void> {
+    updating ??= installAll(ask, onCatalog).finally(() => { updating = null; });
+    return updating;
+}
+
+/** The connection is back: run phase two again, from a new manifest, if the last run left something out. */
+export async function resumeEnhancements(onCatalog?: () => unknown): Promise<void> {
+    await updating?.catch(() => {});
+    if (unfinished) await seedEnhancements(onCatalog, refreshDataManifest);
+}
+
+async function installAll(ask: typeof getDataManifest, onCatalog?: () => unknown): Promise<void> {
+    // The retry screen is up: there is no reader to work behind
+    if ((await getInstalledTranslationIds()).length === 0) return;
+    unfinished = true;
+    datasetStatus.setPhase('enhancing');
+    try {
+        const manifest = await ask();
+        if (manifest) return await installFrom(manifest, onCatalog);
+        console.warn('[seed] /data/manifest.json unavailable - staying with what is installed');
+        for (const { id } of datasetStatus.remaining) datasetStatus.fail(id, 'The library data could not be reached.');
+    } finally {
+        datasetStatus.setPhase('done');
+        seedStatus.step(null);
+    }
+}
+
+async function installFrom(manifest: DatasetManifest, onCatalog?: () => unknown): Promise<void> {
+    for (const { dataset } of seedStatus.failures) seedStatus.retract(dataset);
+    const { translations, commentaries, catalogChanged } = await planInstalls(manifest);
+    try {
+        if (catalogChanged) await onCatalog?.();
+    } catch (err) {
+        console.warn('[seed] What is on screen could not be brought in line with the new catalog:', err);
+    }
+
     for (const m of translations) {
-        if (m !== bootPlan.critical || !bootPlan.criticalDone) await run(m.name, m.datasetId, () => seedWantedTranslation(m));
-        await run(strongsIndexLabel(m), strongsIndexDatasetId(m.id), () => seedStrongsIndex(m));
+        await run(m.name, m.datasetId, () => seedWantedTranslation(manifest, m));
+        await run(strongsIndexLabel(m), strongsIndexDatasetId(m.id), () => seedStrongsIndex(manifest, m));
     }
-    for (const [id, seeder] of Object.entries(SHARED_SEEDERS)) {
-        await run(SHARED_DATASETS[id].label, id, seeder);
+    for (const id of Object.keys(SHARED_SEEDERS)) {
+        await run(SHARED_DATASETS[id].label, id, () => seedShared(manifest, id));
     }
-    for (const c of bootPlan.commentaries) {
-        await run(c.resource.title, c.entry.id, () => seedCommentary(c));
+    for (const c of commentaries) {
+        await run(c.resource.title, c.entry.id, () => seedCommentary(manifest, c));
     }
-    datasetStatus.setPhase('done');
-    seedStatus.step(null);
+    unfinished = Object.keys(datasetStatus.failed).length > 0;
 }

@@ -241,8 +241,8 @@ Runes-based module singletons in `src/lib/stores/*.svelte.ts`, in two idioms: cl
 - **install**: precache all build assets, static files, and prerendered pages, plus a best-effort cache of the `/index.html` SPA fallback (it is in neither list, and offline deep links would 404 without it). `skipWaiting()`. The `/data/*.json` seeds are deliberately excluded (issue #163): they are consumed once by seeding into IndexedDB, precaching stored all scripture twice and re-downloaded ~148MB on every deploy, and a re-seed after a Dexie bump needs fresh data, not a cached copy. Data fetches route as passthrough.
 - **activate**: delete non-current versioned caches, `clients.claim()`.
 - **fetch** routing via `planRequest(pathname, mode, assetPaths)`:
-  - precached asset → cache-first, network fallback, re-cached only if the response is genuinely cacheable (200 and not `text/html`);
-  - navigation → network-first with offline fallback to the cached shell, never runtime-cached;
+  - precached asset → cache-first, network fallback, re-cached only if the response is genuinely cacheable (200 and not `text/html`). The app's own pages (`/read`, `/settings` and so on) are prerendered and count as such, so the first start after a deploy still runs the previous app while the new worker installs behind it, and the next start runs the new one;
+  - navigation to any other address → network-first with offline fallback to the cached shell, never runtime-cached;
   - everything else → passthrough, cache untouched.
 
   The `text/html` guard and the passthrough branch encode a real production fix (issue #145): Cloudflare Pages answers missing asset paths with the SPA fallback at HTTP 200, and caching that HTML under a stale script URL wedged the app in a reload loop.
