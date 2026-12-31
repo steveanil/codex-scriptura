@@ -29,7 +29,9 @@ describe.each(['KJV', 'OEB', 'WEB', 'BSB', 'ASV', 'YLT', 'DBY'])('golden install
         expect(raw.length).toBeGreaterThan(10_000);
         // What the seeder makes of a wire record (toVerseRecord in src/lib/seed.ts)
         const verses = raw.map(({ translation: _t, ...v }) => ({ ...v, id: `${id}.${v.osisId}`, translationId: id }));
-        expect(translationInstallPlan({ id } as Translation).refuse!()(verses)).toBeNull();
+        const plan = translationInstallPlan({ id } as Translation);
+        expect(plan.refuse!()(verses)).toBeNull();
+        expect(new Set(verses.map(plan.keyOf)).size).toBe(verses.length);
         expect(raw.filter((v) => v.translation !== id)).toEqual([]);
     });
 });

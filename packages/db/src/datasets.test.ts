@@ -219,6 +219,34 @@ describe('reconciliation', () => {
         afterAll(() => m.installWholeTable(entry('persons', 'p4', 2), m.db.persons, [person('abel_1'), person('adam_1')]));
     });
 
+    describe('a record that comes twice would be stored once and counted twice, so it is refused before anything is written', () => {
+        const PLANS: Array<[string, () => StreamInstallPlan<never>, Record<string, unknown>, Record<string, unknown>, string]> = [
+            ['genealogy', () => m.wholeTablePlan(m.db.relationships) as never, { id: 'r1', personFrom: 'a', personTo: 'b', type: 'father-of' }, { id: 'r2', personFrom: 'a', personTo: 'c', type: 'father-of' }, 'r1'],
+            ['strongs-index:ylt', () => m.strongsIndexPlan('YLT') as never, { strongsId: 'H430', osisIds: ['Gen.1.1'] }, { strongsId: 'H776', osisIds: ['Gen.1.1'] }, 'H430'],
+            ['commentary:mh', () => m.commentaryPlan('mh') as never, { id: 'a', resourceId: 'mh', chapters: ['Gen.1'] }, { id: 'b', resourceId: 'mh', chapters: ['Gen.1'] }, 'a'],
+            ['book-matrix', () => m.aggregatePlan('book-matrix') as never, { from: 'Rev', to: 'Gen', count: 1 }, { from: 'Rev', to: 'Ps', count: 1 }, 'Rev Gen'],
+            ['verse-degrees', () => m.aggregatePlan('verse-degrees') as never, { osisId: 'Gen.1.1', degree: 1 }, { osisId: 'Gen.1.2', degree: 1 }, 'Gen.1.1'],
+        ];
+        it.each(PLANS)('%s', async (id, plan, one, two, key) => {
+            const parts = async function* () { yield { records: [one, two, { ...one }] as never[], index: 0, count: 1 }; };
+            const rows = () => Promise.all(plan().tables.map((t) => t.count()));
+            const before = await rows();
+            await expect(m.installDatasetStream(entry(id, 'twice', 3), plan(), parts())).rejects.toThrow(`${id}: the install was refused, because ${id}.json: ${key} is in it twice`);
+            expect([await rows(), await m.getInstalledDataset(id)]).toEqual([before, undefined]);
+        });
+
+        it('also when it comes again in a later file', async () => {
+            const e = { ...entry('genealogy', 'twice2', 3), files: ['g1.json', 'g2.json'] };
+            const [, plan, one, two] = PLANS[0];
+            await expect(m.installDatasetStream(e, plan(), (async function* () {
+                yield { records: [one, two] as never[], index: 0, count: 2 };
+                yield { records: [one] as never[], index: 1, count: 2 };
+            })())).rejects.toThrow('g2.json: r1 is in it twice');
+            expect(await m.getInstalledDataset('genealogy')).toBeUndefined();
+            await m.db.relationships.clear();
+        });
+    });
+
     it('replaces only the mismatched dataset', async () => {
         const kjvBefore = await m.getInstalledDataset('translation:kjv');
         const xref = entry('cross-references', 'x1', 1);
@@ -236,6 +264,7 @@ describe('reconciliation', () => {
             tables: [m.db.lexicon],
             clear: () => m.db.lexicon.where('language').equals('greek').delete(),
             insertPart: async (records) => { await m.db.lexicon.bulkPut(records); return records.length; },
+            keyOf: (r) => r.id,
         }, m.singlePart([{ id: 'G2', strongsNumber: 'G2', language: 'greek', lemma: 'Ἀαρών', transliteration: 'Aaron', gloss: 'Aaron', description: '' }]));
         expect((await m.db.lexicon.toCollection().primaryKeys()).sort()).toEqual(['G2', 'H1']);
         expect(await m.getDatasetState(greek)).toBe('current');

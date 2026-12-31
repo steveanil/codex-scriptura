@@ -1,5 +1,5 @@
 import { clearBookMatrixCache } from './engines/graph';
-import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, compareDataset, getInstalledDataset, installDatasetStream, wholeTablePlan, translationInstallPlan, strongsIndexPlan, removeStrongsIndex, syncResourceCatalog, commentaryPlan, type StreamInstallPlan, type DatasetTable } from '@codex-scriptura/db';
+import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, compareDataset, getInstalledDataset, installDatasetStream, wholeTablePlan, translationInstallPlan, strongsIndexPlan, removeStrongsIndex, syncResourceCatalog, commentaryPlan, type StreamInstallPlan, type DatasetTable, type AggregateId } from '@codex-scriptura/db';
 import type { VerseRecord, Translation, Person, Place, BibleEvent, DictionaryEntry, CrossReference, Relationship, LexiconEntry, Topic, RawVerse, RawCommentaryEntry, DatasetManifest, DatasetManifestEntry, BookMatrixEntry, VerseDegree, StrongsPosting } from '@codex-scriptura/core';
 import { strongsIndexDatasetId, COMMENTARY_CONTENT_FORMAT, toCommentaryEntry } from '@codex-scriptura/core';
 import { seedStatus } from './stores/seedStatus.svelte';
@@ -263,13 +263,14 @@ async function seedLexiconLanguage(lang: 'hebrew' | 'greek'): Promise<void> {
         tables: [db.lexicon],
         clear: () => db.lexicon.where('language').equals(lang).delete(),
         insertPart: async (records) => { await db.lexicon.bulkPut(records); return records.length; },
+        keyOf: (r) => r.id,
     };
     const count = await streamInstall(entry, plan, manifestSource<LexiconEntry>(entry, { shape: SHARED_DATASETS[id].shape }));
     console.log(`[seed] Lexicon (${id}): ${count} entries loaded.`);
 }
 
 /** A precomputed aggregate (issue #38): stored whole under its manifest id. */
-async function seedAggregate<T>(id: string): Promise<void> {
+async function seedAggregate<T>(id: AggregateId): Promise<void> {
     const entry = await pendingDataset(id);
     if (!entry) return;
     const meta = SHARED_DATASETS[id];

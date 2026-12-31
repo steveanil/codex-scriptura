@@ -9,8 +9,15 @@ import type { StreamInstallPlan } from './datasets.js';
  * the tables they summarize.
  */
 
+/** The aggregates, and what sets the records of each apart. */
+const KEYS = {
+    'book-matrix': (r: BookMatrixEntry) => `${r.from} ${r.to}`,
+    'verse-degrees': (r: VerseDegree) => r.osisId,
+};
+export type AggregateId = keyof typeof KEYS;
+
 /** Install plan for an aggregate: replace its one row, records accumulated across parts. */
-export function aggregatePlan<T>(id: string): StreamInstallPlan<T> {
+export function aggregatePlan<T>(id: AggregateId): StreamInstallPlan<T> {
     let records: T[] = [];
     return {
         tables: [db.aggregates],
@@ -22,6 +29,7 @@ export function aggregatePlan<T>(id: string): StreamInstallPlan<T> {
             records = records.concat(part);
             return part.length;
         },
+        keyOf: KEYS[id] as (record: unknown) => string,
         finish: () => db.aggregates.put({ id, records }),
     };
 }
