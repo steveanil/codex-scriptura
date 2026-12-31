@@ -16,13 +16,14 @@
  * Text size is Chrome's own default font size (Page.setFontSizes), the
  * setting a person changes in the browser: 24px is 150%, 32px is 200%.
  */
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { atRest, BASE, ensureServer, launch, letTimersRun, makeChecker, openReader, wheelOver } from './harness.mjs';
+import { atRest, BASE, ensureServer, launch, letTimersRun, makeChecker, openReader, STUDY, wheelOver } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, notMeasured, finish } = makeChecker({ plan: 496 });
-const pageErrors = [];
+const { check, finish } = makeChecker({ plan: 496 });
+const pageErrors = [], said = [];
 const PANEL = '.commentary-panel';
 
 // width, height, text size, complete lines required, whether Scripture must keep 40% of the window
@@ -94,6 +95,8 @@ async function load(book, ch) {
 async function openRail() {
     if (await page.locator('.study-rail').count() === 0) await tap('.rail-toggle-btn');
     await page.waitForSelector('.study-rail');
+    // The empty rail's list moves once more when the chapter's people and places have been read, and until then "Who's here" takes no tap
+    if (await page.locator('.rail-empty').count()) await page.locator('.rail-empty-item:enabled', { hasText: "Who's here" }).waitFor({ timeout: 15000 }).catch(() => { throw new Error(`the chapter's people and places had not reached the rail within 15 s; the app said ${said.at(-1) ?? 'nothing'}`); });
     await rest();
 }
 /** A tap on the scrim above the sheet hides the rail and keeps its tabs. */
@@ -345,52 +348,53 @@ async function onItsSide(state, key, id) {
 }
 
 /**
- * Whether the served Catena still leaves Matthew 5:15 uncovered, read from the app's own outline of
- * Matthew 5: the notice states need a verse of a covered chapter that no passage covers (#546). Once
- * the corpus covers it, those states cannot be built and are left out, said so, not passed.
+ * The states with the uncovered-verse notice need a verse that no passage covers, and the Catena has left
+ * none in the Gospels since #546. So it is served here with its passage on Matthew 5:14 ending at that
+ * verse, which leaves verse 15 without one; everything else in it is as the build has it.
  */
-async function noticeVerseUncovered() {
-    step = 'reading the Matthew 5 outline to see whether verse 15 is uncovered';
-    await load('Matt', 5);
-    await openCommentary();
-    await tap(`${PANEL} .passage-ref`);
-    await page.waitForSelector(`${PANEL} .outline-row[data-entry]`, { timeout: 15000 });
-    const ids = await page.locator(`${PANEL} .outline-row[data-entry]`).evaluateAll((rows) => rows.map((r) => r.dataset.entry));
-    const covers15 = ids.some((id) => {
-        const m = /^catena-matt-5-(\d+)(?:-(\d+))?(?:_\d+)?$/.exec(id);
-        return !!m && Number(m[1]) <= 15 && 15 <= Number(m[2] ?? m[1]);
-    });
-    if (covers15) return false;
-    if (!ids.includes(P['Matthew 5:14'].id)) throw new Error(`Matthew 5:15 is uncovered but there is no passage ${P['Matthew 5:14'].id} to read from (${ids.join(', ')})`);
-    return true;
+const GAPPED = 'commentary-with-a-gap.json';
+const catenaIn = (manifest) => manifest.datasets.find((d) => d.id === 'commentary:catena-aurea');
+const served = await (await fetch(`${BASE}/data/manifest.json`)).json();
+const entries = (await Promise.all(catenaIn(served).files.map(async (f) => (await fetch(`${BASE}/data/${f}`)).json()))).flat();
+const verseOfMatt5 = (ref) => Number(/^Matt\.5\.(\d+)$/.exec(ref)?.[1]);
+const gapped = entries.flatMap((e) => {
+    if (!(verseOfMatt5(e.startRef) <= 15 && verseOfMatt5(e.endRef) >= 14)) return [e];
+    return verseOfMatt5(e.startRef) <= 14 ? [{ ...e, id: P['Matthew 5:14'].id, startRef: 'Matt.5.14', endRef: 'Matt.5.14', lemmaRange: undefined, heading: 'Matthew 5:14' }] : [];
+});
+if (gapped.filter((e) => e.id === P['Matthew 5:14'].id).length !== 1) throw new Error('the served Catena has no single passage on Matthew 5:14, so the uncovered-verse notice cannot be set up');
+const gappedBody = JSON.stringify(gapped);
+const contentHash = createHash('sha256').update(gappedBody).digest('hex');
+const withGap = (manifest) => {
+    Object.assign(catenaIn(manifest), { version: contentHash.slice(0, 12), contentHash, recordCount: gapped.length, bytes: gappedBody.length, files: [GAPPED] });
+    return manifest;
+};
+
+let ctx = null;
+/** A phone of this size and default text size, on the state the harness makes. Closes the one before. */
+async function phone(width, height, pct = 100) {
+    if (ctx) await ctx.close();
+    ctx = await launch({ hasTouch: true, isMobile: true, viewport: { width, height } });
+    await ctx.route('**/data/manifest.json', (route) => route.fulfill({ json: withGap(structuredClone(served)) }));
+    await ctx.route(`**/data/${GAPPED}`, (route) => route.fulfill({ contentType: 'application/json', body: gappedBody }));
+    page = await ctx.newPage();
+    page.on('pageerror', (e) => pageErrors.push(String(e)));
+    page.on('console', (m) => { if (/^\[reader\]/.test(m.text())) said.push(m.text()); });
+    cdp = await ctx.newCDPSession(page);
+    await cdp.send('Page.setFontSizes', { fontSizes: { standard: Math.round(16 * pct / 100), fixed: Math.round(13 * pct / 100) } });
+    step = `${width}x${height} ${pct}%: opening the reader on KJV, solo`;
+    await openReader(page, { ...STUDY, manifest: withGap });
 }
-const NOTICE_SKIPPED = 'the served Catena leaves no verse of Matthew 5 uncovered (#546), so the uncovered-verse notice cannot be shown';
-let noticeShown = true;
 
 const report = [];
-let ctx = null;
 try {
     let ctxPct = null;
     for (const [w, h, pct, need] of ROWS) {
         if (ctxPct !== pct) {
-            if (ctx) await ctx.close();
-            ctx = await launch({ hasTouch: true, isMobile: true, viewport: { width: w, height: h } });
-            page = await ctx.newPage();
-            page.on('pageerror', (e) => pageErrors.push(String(e)));
-            cdp = await ctx.newCDPSession(page);
-            await cdp.send('Page.setFontSizes', { fontSizes: { standard: Math.round(16 * pct / 100), fixed: Math.round(13 * pct / 100) } });
-            // A profile keeps what earlier suites left: a split, another translation
-            step = 'opening the reader on KJV, solo';
-            await openReader(page);
-            if (ctxPct === null) {
-                noticeShown = await noticeVerseUncovered();
-                if (!noticeShown) notMeasured('the states "uncovered-verse notice" and "three tabs, uncovered-verse notice", in every row', NOTICE_SKIPPED, 74);
-            }
+            await phone(w, h, pct);
             ctxPct = pct;
         }
         await page.setViewportSize({ width: w, height: h });
         for (const [state, key] of STATES) {
-            if (!noticeShown && state.includes('notice')) continue;
             const at = `${w}x${h} ${pct}%`;
             const name = `${at} ${state}`;
             await build(state, key);
@@ -543,14 +547,7 @@ try {
         return seen;
     }
     for (const [w, h, pct, animate] of [[360, 640, 100, true], [320, 568, 150, true], [320, 568, 150, false]]) {
-        if (ctx) await ctx.close();
-        ctx = await launch({ hasTouch: true, isMobile: true, viewport: { width: w, height: h } });
-        page = await ctx.newPage();
-        page.on('pageerror', (e) => pageErrors.push(String(e)));
-        cdp = await ctx.newCDPSession(page);
-        await cdp.send('Page.setFontSizes', { fontSizes: { standard: Math.round(16 * pct / 100), fixed: Math.round(13 * pct / 100) } });
-        step = 'opening the reader on KJV, solo';
-        await openReader(page);
+        await phone(w, h, pct);
         await build('Follow off, Go there', 'Matthew 1:1');
         if (!animate) await page.addStyleTag({ content: '.study-rail { interpolate-size: numeric-only !important; }' });
         const at = `${w}x${h} ${pct}%, the sheet ${animate ? 'animated' : 'changing at once'}`;
@@ -585,13 +582,7 @@ try {
 
     // On its side the peek is 45vh for every tab, as on develop (the 40% cap is for portrait only), and the
     // grip, the header and the tab strip share a row, at both stops
-    if (ctx) await ctx.close();
-    ctx = await launch({ hasTouch: true, isMobile: true, viewport: { width: 640, height: 360 } });
-    page = await ctx.newPage();
-    page.on('pageerror', (e) => pageErrors.push(String(e)));
-    cdp = await ctx.newCDPSession(page);
-    step = 'landscape 640x360: opening the reader on KJV, solo';
-    await openReader(page);
+    await phone(640, 360);
     step = 'landscape 640x360: Who\'s here';
     await load('Matt', 1);
     await openRail();

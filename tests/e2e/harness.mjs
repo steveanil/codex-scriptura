@@ -34,6 +34,8 @@ const PROFILE_DIR = process.env.E2E_PROFILE || fileURLToPath(new URL('../../.e2e
  * settings with `settings` on top, KJV on show in one pane at Genesis 1, no
  * rail, no What's New, and no annotations or scratch pad. OEB is in it
  * because its "(partial)" label sets the width of the translation picker.
+ * A suite that serves the app another manifest than the build's, by request
+ * interception, gives the function that makes it as `manifest`.
  */
 export const STUDY = { translations: ['KJV', 'WEB', 'OEB'], settings: {} };
 
@@ -89,7 +91,7 @@ const prepared = new WeakSet();
  */
 export async function openReader(page, fixture = STUDY) {
     if (!prepared.has(page.context())) {
-        await prepareLibrary(page, fixture.translations);
+        await prepareLibrary(page, fixture);
         prepared.add(page.context());
     }
     await resetProfile(page, fixture.settings);
@@ -187,8 +189,8 @@ const lacking = (wanted, held) => wanted.filter((d) => !held.some((r) => r.id ==
  * served manifest. The app installs and removes them itself; this presses
  * its buttons and waits for its receipts.
  */
-async function prepareLibrary(page, translations) {
-    const manifest = await (await fetch(`${BASE}/data/manifest.json`)).json();
+async function prepareLibrary(page, { translations, manifest: served = (m) => m }) {
+    const manifest = served(await (await fetch(`${BASE}/data/manifest.json`)).json());
     const wanted = wantedDatasets(manifest, translations);
     await leaveApp(page);
     await dropStaleCommentaries(page, wanted);
