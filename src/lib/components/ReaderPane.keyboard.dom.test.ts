@@ -178,6 +178,27 @@ describe('selecting', () => {
     });
 });
 
+describe('a press on a number or a name', () => {
+    it('leaves it unfocusable only while the button goes down, so that a drag can start there, and the Tab stop is as it was', async () => {
+        for (const el of [number(1), number(3), document.querySelector<HTMLElement>('.verse[data-verse="2"] mark')!]) {
+            const before = el.getAttribute('tabindex');
+            expect(before).not.toBeNull();
+            await fireEvent.pointerDown(el);
+            await fireEvent.mouseDown(el);
+            expect(el.hasAttribute('tabindex')).toBe(false);
+            await new Promise((r) => setTimeout(r));
+            expect(el.getAttribute('tabindex')).toBe(before);
+        }
+        expect(stops()).toEqual([number(1)]);
+    });
+
+    it('does not turn away a focus that a screen reader puts there afterwards', async () => {
+        await click(3);
+        number(4).focus();
+        expect(focus()).toBe(number(4));
+    });
+});
+
 describe('where the focus goes afterwards', () => {
     const button = (name: string) => [...document.querySelectorAll<HTMLElement>('.selection-toolbar button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent!.trim()) === name)!;
     /** Enter on a button that has the focus is a click with no pointer. */

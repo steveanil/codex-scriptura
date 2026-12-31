@@ -533,8 +533,6 @@
         const verse = verseOf(control);
         if (!verse) return;
         pointerFocus = pointerLast;
-        // Clicking a number or a name has never taken the focus
-        if (pointerLast && control.matches('.verse-num, mark')) return control.blur();
         usedVerse = Number(verse.dataset.verse);
         usedControl = { index: verseControls(verse).indexOf(control), kind: controlKind(control) };
         focusInsideVerse = !control.matches('.verse-num');
@@ -542,6 +540,17 @@
         // It is the Tab stop while it has the focus. With none at all in here,
         // Chrome makes the scroller itself one.
         if (focusInsideVerse) control.tabIndex = 0;
+    }
+    // Clicking a number or a name has never taken the focus, so neither can take
+    // it while the button goes down. Taking the focus away again afterwards
+    // would also end the drag, or the text selection, that starts there.
+    function handleTextMouseDown(e: MouseEvent) {
+        const control = (e.target as Element).closest('.verse-num, mark');
+        const stop = control?.getAttribute('tabindex');
+        if (!control || stop == null) return;
+        control.removeAttribute('tabindex');
+        // Unless the click came first and gave it a new one
+        setTimeout(() => { if (!control.hasAttribute('tabindex')) control.setAttribute('tabindex', stop); });
     }
     function handleTextFocusOut(e: FocusEvent) {
         const control = e.target as HTMLElement;
@@ -966,7 +975,7 @@
                 <!-- svelte-ignore a11y_no_static_element_interactions -->
                 <div class="verse-flow" class:verse-per-line={!paragraphMode} class:hide-verse-numbers={!showVerseNumbers} class:dv-off={!showDivergence}
                     style:padding-bottom={endRoom ? `${endRoom}px` : undefined}
-                    onkeydown={handleTextKeys} onfocusin={handleTextFocusIn} onfocusout={handleTextFocusOut}>
+                    onkeydown={handleTextKeys} onmousedown={handleTextMouseDown} onfocusin={handleTextFocusIn} onfocusout={handleTextFocusOut}>
                     {#each verses as verse}
                         {@const verseRefs = chapterXrefs.get(verse.osisId)}
                         {@const refCount = verseRefs?.length ?? 0}
