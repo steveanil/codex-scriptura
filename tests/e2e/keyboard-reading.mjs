@@ -16,7 +16,7 @@
 import { BASE, ensureServer, ensureTranslationInstalled, launch, makeChecker, openReader } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish } = makeChecker({ plan: 157 });
+const { check, finish } = makeChecker({ plan: 159 });
 
 const ctx = await launch();
 const page = await ctx.newPage();
@@ -239,6 +239,25 @@ await listen();
 }
 
 {
+    // Double-clicks on a number, the four events with no wait between them, as when the page is busy
+    const cdp = await ctx.newCDPSession(page);
+    const lost = [];
+    for (let i = 0; i < 12; i++) {
+        const n = 2 + (i % 6);
+        const [x, y] = await page.locator(`.verse[data-verse="${n}"] .verse-num`).evaluate((e) => { e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+        await page.mouse.move(x, y);
+        await Promise.all([1, 2].flatMap((clickCount) => ['mousePressed', 'mouseReleased'].map((type) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount }))));
+        await settle(120);
+        const stop = await page.locator('.verse-flow [tabindex="0"]').evaluateAll((els) => els.map((e) => e.closest('.verse').dataset.verse).join());
+        if (stop !== String(n)) lost.push(`verse ${n}: ${stop || 'none'}`);
+    }
+    await cdp.detach();
+    const tabs = await tabIntoText();
+    check('double-clicks on a number, however fast, leave the text its Tab stop', lost.length === 0 && tabs > 0, `${lost.length} of 12 wrong: ${lost.join('; ')}; Tab ${say(await at())}`);
+    await page.evaluate(() => document.activeElement.blur());
+    await press('Escape');
+}
+{
     // A toolbar button pressed with the mouse, then a key
     await clickVerse(4);
     const copy = await page.locator('.selection-toolbar .action-btn', { hasText: 'Copy' }).evaluate((e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
@@ -350,6 +369,18 @@ await listen();
     check('and taken off again from the keyboard', !/background/.test(await page.locator('.verse[data-verse="5"]').getAttribute('style') ?? '') && onVerse(await at(), 5), say(await at()));
     said = await heard();
     check('that is one message too, and the verse is "Verse 5" again', said.join('|') === 'Highlight deleted' && (await at()).name === 'Verse 5', `${said.join('|')}; ${(await at()).name}`);
+    await seek('Tab', (a) => a.name === 'Undo');
+    const onUndo = await at();
+    await press('Enter');
+    await inText(5);
+    said = await heard();
+    a = await at();
+    check('Undo says that it is back, and goes back to the verse', onUndo.name === 'Undo' && said.join('|') === 'Highlight restored' && onVerse(a, 5) && a.name === 'Verse 5, highlighted' && a.ring, `${say(onUndo)}; ${said.join('|')}; ${say(a)}`);
+    await press('Space', 'Tab');
+    await seek('ArrowRight', (a) => a.name === 'Remove highlight');
+    await press('Enter');
+    await inText(5);
+    await heard();
 
     await press('Space', 'Tab');
     await seek('ArrowRight', (a) => a.name === 'Theme');
