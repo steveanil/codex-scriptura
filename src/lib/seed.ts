@@ -1,5 +1,5 @@
 import { clearBookMatrixCache } from './engines/graph';
-import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, compareDataset, getInstalledDataset, listInstalledDatasets, installDatasetStream, wholeTablePlan, crossReferencePlan, translationInstallPlan, strongsIndexPlan, lexiconPlan, removeStrongsIndex, syncResourceCatalog, commentaryPlan, type StreamInstallPlan, type DatasetTable, type AggregateId } from '@codex-scriptura/db';
+import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, compareDataset, getInstalledDataset, listInstalledDatasets, installDatasetStream, wholeTablePlan, crossReferencePlan, translationInstallPlan, strongsIndexPlan, lexiconPlan, removeStrongsIndex, syncResourceCatalog, describeInstalled, commentaryPlan, type StreamInstallPlan, type DatasetTable, type AggregateId } from '@codex-scriptura/db';
 import type { VerseRecord, Translation, Person, Place, BibleEvent, DictionaryEntry, CrossReference, Relationship, LexiconEntry, Topic, RawVerse, RawCommentaryEntry, DatasetManifest, DatasetManifestEntry, BookMatrixEntry, VerseDegree, StrongsPosting } from '@codex-scriptura/core';
 import { strongsIndexDatasetId, COMMENTARY_CONTENT_FORMAT, toCommentaryEntry } from '@codex-scriptura/core';
 import { seedStatus } from './stores/seedStatus.svelte';
@@ -350,7 +350,7 @@ async function seedCommentaryLocked(deploy: DatasetManifest, { entry: catalogEnt
     console.log(`[seed] Loading ${resource.title}...`);
     seedStatus.step(`Loading ${resource.title}…`);
     const parts = mapParts(manifestSource<RawCommentaryEntry>(entry, { shape: COMMENTARY_SHAPE }), (r) => toCommentaryEntry(r, entry.resourceId));
-    const count = await streamInstall(entry, commentaryPlan(entry.resourceId), parts);
+    const count = await streamInstall(entry, commentaryPlan(entry.resourceId, resource), parts);
     console.log(`[seed] ${resource.title}: ${count} entries loaded.`);
 }
 
@@ -460,6 +460,7 @@ export async function installTranslation(id: string, onProgress?: (fraction: num
         // The translation is usable without its postings; a failure is theirs alone and the next boot retries
         await run(strongsIndexLabel(manifest), strongsIndexDatasetId(manifest.id), () => seedStrongsIndexLocked(deploy, manifest, cancel));
     });
+    await describe(deploy, manifest.datasetId);
 }
 
 /** Take one translation off the list and leave the rest of it alone. */
@@ -521,6 +522,16 @@ async function run(label: string, id: string, task: () => Promise<void>): Promis
     } catch (err) {
         if (err instanceof RemovedError) datasetStatus.drop(id);
         else await reportFailure(label, id, err);
+    }
+}
+
+/** After an install of one dataset by hand: what this manifest says of it, and of nothing the device holds in another copy. */
+async function describe(manifest: DatasetManifest, id: string): Promise<void> {
+    try {
+        await describeInstalled(manifest, id);
+    } catch (err) {
+        console.error(`[seed] What the catalog says of ${id} could not be stored:`, err);
+        datasetStatus.setResourceCatalogStale(true);
     }
 }
 
@@ -618,10 +629,11 @@ export async function seedCritical(): Promise<void> {
 /**
  * Re-run one dataset's install after a failure (the InlineError's retry).
  * A shared dataset re-runs its own seeder; a translation refreshes through
- * the wanted path so a removal in the meantime still wins.
+ * the wanted path so a removal in the meantime still wins. `ask` is for a
+ * caller that has just read the manifest anew and goes on from that one.
  */
-export async function retryDataset(id: string): Promise<void> {
-    const manifest = await manifestAskedFor();
+export async function retryDataset(id: string, ask: () => Promise<DatasetManifest | null> = manifestAskedFor): Promise<void> {
+    const manifest = await ask();
     const entry = findDataset(manifest, id);
     if (!manifest || !entry) return;
     const catalog = translationCatalog(manifest);
@@ -638,6 +650,7 @@ export async function retryDataset(id: string): Promise<void> {
         : undefined;
     if (!task) return;
     await run(label, id, task);
+    await describe(manifest, id);
 }
 
 let updating: Promise<void> | null = null;

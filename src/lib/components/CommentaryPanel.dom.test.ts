@@ -161,7 +161,7 @@ describe('CommentaryPanel (issues #366, #537)', () => {
             manifest = asManifest([[DATASET, RESOURCE, 'Catena Aurea']]);
             await fireEvent.click(retry(container));
             await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.passage-ref')));
-            expect(vi.mocked(retryDataset).mock.calls).toEqual([[DATASET]]);
+            expect(vi.mocked(retryDataset).mock.calls.map(([id]) => id)).toEqual([DATASET]);
             await receipt(DATASET);
             await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
         });
