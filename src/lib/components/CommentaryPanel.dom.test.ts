@@ -823,6 +823,79 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         expect(refs(container)).toEqual([]);
     });
 
+    describe('when an update replaces it under the reader', () => {
+        const copy = (version: string) => db.datasets.put({ id: DATASET, version, contentHash: 'a'.repeat(64), installedAt: 1, recordCount: 2, resourceId: RESOURCE });
+        const rowsOf = (words: string) => raw.map((e) => toCommentaryEntry({ ...e, content: `${e.content} ${words}`, excerpts: undefined }, RESOURCE));
+
+        it.each<[string, (read: { finds: (rows: ReturnType<typeof rowsOf>) => void; fails: (why: Error) => void }) => void]>([
+            ['finds the old copy', (read) => read.finds(rowsOf('As it was.'))],
+            ['fails', (read) => read.fails(new Error('The connection was closed'))],
+        ])('a read begun before it, that ends after the one for the new copy and %s, changes nothing', async (_what, end) => {
+            const reads: { finds: (rows: ReturnType<typeof rowsOf>) => void; fails: (why: Error) => void }[] = [];
+            chapterQuery = () => new Promise((finds, fails) => { reads.push({ finds, fails }); });
+            await copy('v1');
+            const { container } = mount();
+            await vi.waitFor(() => expect(reads).toHaveLength(1));
+            await copy('v2');
+            await vi.waitFor(() => expect(reads).toHaveLength(2));
+            reads[1].finds(rowsOf('As corrected.'));
+            await vi.waitFor(() => expect(q(container, '.entry').textContent).toContain('As corrected.'));
+
+            end(reads[0]);
+            await new Promise((r) => setTimeout(r, 20));
+            expect(container.querySelector('[role="alert"]')).toBeNull();
+            expect(container.querySelector('.entry')?.textContent).toContain('As corrected.');
+        });
+
+        it('the passage, the scroll and the focus stay, and the text is the new one', async () => {
+            await copy('v1');
+            const { container } = mount({ selectedVerses: [1] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            await fireEvent.click(q(container, '.passage-next'));
+            const [entry, scroller, link] = [q(container, '.entry'), q(container, '.passage-scroll'), q(container, '.passage-next')];
+            scroller.scrollTop = 40;
+            await fireEvent.scroll(scroller);
+            link.focus();
+
+            await db.commentaryEntries.bulkPut(rowsOf('As corrected.'));
+            await copy('v2');
+            await vi.waitFor(() => expect(q(container, '.entry').textContent).toContain('As corrected.'));
+            expect(barText(container)).toBe('John 1:4 2/2, passage 2 of 2');
+            expect(q(container, '.entry')).toBe(entry);
+            expect(scroller.scrollTop).toBe(40);
+            expect(document.activeElement).toBe(link);
+        });
+    });
+
+    it('an update that makes a paragraph above longer leaves the line being read where it is', async () => {
+        const text = (third: string) => `> In him was life.\n\n${Array.from({ length: 12 }, (_, i) => `**Fixture Father.** Paragraph ${i}${i === 2 ? third : ''}.`).join('\n\n')}`;
+        // jsdom lays nothing out: a paragraph is 100px tall, a long one 300px, under a lemma of 100px
+        vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+            const view = this.closest('.passage-scroll');
+            const all = view ? [...view.querySelectorAll('.entry .commentary > p')] : [];
+            const tall = (p: Element) => (p.textContent!.includes('longer') ? 300 : 100);
+            const i = all.indexOf(this);
+            const top = i < 0 ? 0 : 100 + all.slice(0, i).reduce((sum, p) => sum + tall(p), 0) - view!.scrollTop;
+            return { top, bottom: top + (i < 0 ? 100 : tall(this)) } as DOMRect;
+        });
+        try {
+            await addEntry('catena-john-1-4', 'John.1.4', 'John.1.4', text(''));
+            await receipt(DATASET);
+            const { container } = mount({ selectedVerses: [4] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            const scroller = q(container, '.passage-scroll');
+            scroller.scrollTop = 820;
+            await fireEvent.scroll(scroller);
+
+            await addEntry('catena-john-1-4', 'John.1.4', 'John.1.4', text(', now longer'));
+            await db.datasets.update(DATASET, { version: 'v2' });
+            await vi.waitFor(() => expect(q(container, '.entry').textContent).toContain('now longer'));
+            await vi.waitFor(() => expect(scroller.scrollTop).toBe(1020));
+        } finally {
+            vi.restoreAllMocks();
+        }
+    });
+
     it('says plainly when the commentary list cannot be read, instead of loading for ever', async () => {
         manifest = null;
         const spy = vi.spyOn(db.resources, 'toArray').mockRejectedValueOnce(new Error('IndexedDB is closed'));
