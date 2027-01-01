@@ -83,7 +83,7 @@
     .hit-badge {
         font-size: var(--font-size-xs);
         font-weight: 700;
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         background: var(--color-accent-subtle);
         border-radius: var(--radius-pill);
         padding: 1px 6px;

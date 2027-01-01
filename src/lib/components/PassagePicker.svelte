@@ -50,6 +50,15 @@
         highlighted = pane.book;
         requestAnimationFrame(() => inputEl?.focus());
     });
+    // Closing the picker takes the focused field or button away with it, so
+    // focus goes back to the control that opened it, not to the page's start
+    $effect(() => {
+        if (!pane.bookSelectorOpen) return;
+        const opener = document.activeElement as HTMLElement | null;
+        return () => {
+            if (document.activeElement === document.body) opener?.focus();
+        };
+    });
     $effect(() => {
         const list = visible;
         if (!query.trim()) return;
@@ -300,7 +309,7 @@
     }
     .book-btn.active,
     .chapter-btn.active {
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         background: var(--color-accent-subtle);
         font-weight: 700;
     }

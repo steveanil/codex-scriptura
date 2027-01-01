@@ -1,15 +1,26 @@
 <script lang="ts">
     import type { Person, Place, BibleEvent } from '@codex-scriptura/core';
+    import { ENTITY_DATASETS, type ChapterEntities } from '$lib/reader/chapterEntities';
+    import DatasetGate from './DatasetGate.svelte';
+    import EmptyState from './ui/EmptyState.svelte';
+    import InlineError from './ui/InlineError.svelte';
+    import Skeleton from './ui/Skeleton.svelte';
 
     let {
         persons,
         places,
         events,
+        entities,
+        onRetry,
         onEntitySelected,
     }: {
         persons: Person[];
         places: Place[];
         events: BibleEvent[];
+        /** What is known of the chapter: shown in place of the lists, or above them when a later read failed. */
+        entities: ChapterEntities;
+        /** Read them again. */
+        onRetry: () => void;
         onEntitySelected: (payload: { id: string; type: 'person' | 'place' | 'event'; name: string }) => void;
     } = $props();
 
@@ -28,83 +39,99 @@
     let showPersons = $state(false);
     let showPlaces = $state(false);
     let showEvents = $state(false);
+
+    let panel: HTMLElement;
+    function retry() {
+        // The button goes while they are read, and the focus would go with it
+        panel.focus();
+        onRetry();
+    }
 </script>
 
-<div class="panel">
-    {#if persons.length > 0}
-    <section class="entity-section">
-        <button class="section-header" onclick={() => showPersons = !showPersons} aria-expanded={showPersons}>
-            <span class="chevron" class:expanded={showPersons}>▶</span>
-            <span class="section-dot" style="background: var(--cat-person);"></span>
-            <span class="data-label section-label">People</span>
-            <span class="section-count">{persons.length}</span>
-        </button>
-        {#if showPersons}
-        <div class="section-content">
-            {#each persons as person}
-            <button
-                class="entity-row"
-                onclick={() => onEntitySelected({ id: person.id, type: 'person', name: person.name })}
-            >
-                <span class="avatar">{getInitials(person.name)}</span>
-                <span class="entity-row-name">{person.name}</span>
-            </button>
-            {/each}
-        </div>
+<div class="panel" bind:this={panel} tabindex="-1">
+    <DatasetGate datasets={ENTITY_DATASETS} label="people, places and events" skeleton="row" lines={4}>
+        {#if entities.failed}
+            <InlineError message={`${entities.says}.`} onRetry={retry} />
+        {:else if entities.count === null}
+            <Skeleton variant="row" lines={4} label="Loading people, places and events" />
+        {:else if entities.count === 0}
+            <EmptyState message={`${entities.says}.`} />
         {/if}
-    </section>
-    {/if}
+        {#if persons.length > 0}
+        <section class="entity-section">
+            <button class="section-header" onclick={() => showPersons = !showPersons} aria-expanded={showPersons}>
+                <span class="chevron" class:expanded={showPersons}>▶</span>
+                <span class="section-dot" style="background: var(--cat-person);"></span>
+                <span class="data-label section-label">People</span>
+                <span class="section-count">{persons.length}</span>
+            </button>
+            {#if showPersons}
+            <div class="section-content">
+                {#each persons as person}
+                <button
+                    class="entity-row"
+                    onclick={() => onEntitySelected({ id: person.id, type: 'person', name: person.name })}
+                >
+                    <span class="avatar">{getInitials(person.name)}</span>
+                    <span class="entity-row-name">{person.name}</span>
+                </button>
+                {/each}
+            </div>
+            {/if}
+        </section>
+        {/if}
 
-    {#if places.length > 0}
-    <section class="entity-section">
-        <button class="section-header" onclick={() => showPlaces = !showPlaces} aria-expanded={showPlaces}>
-            <span class="chevron" class:expanded={showPlaces}>▶</span>
-            <span class="section-dot" style="background: var(--cat-place);"></span>
-            <span class="data-label section-label">Places</span>
-            <span class="section-count">{places.length}</span>
-        </button>
-        {#if showPlaces}
-        <div class="section-content">
-            {#each places as place}
-            <button
-                class="entity-row"
-                onclick={() => onEntitySelected({ id: place.id, type: 'place', name: place.name })}
-            >
-                <span class="pin-icon">📍</span>
-                <span class="entity-row-name">{place.name}</span>
-                {#if place.confidence !== undefined && confidenceLabel(place.confidence) !== 'certain'}
-                <span class="conf-badge">{confidenceLabel(place.confidence)}</span>
-                {/if}
+        {#if places.length > 0}
+        <section class="entity-section">
+            <button class="section-header" onclick={() => showPlaces = !showPlaces} aria-expanded={showPlaces}>
+                <span class="chevron" class:expanded={showPlaces}>▶</span>
+                <span class="section-dot" style="background: var(--cat-place);"></span>
+                <span class="data-label section-label">Places</span>
+                <span class="section-count">{places.length}</span>
             </button>
-            {/each}
-        </div>
+            {#if showPlaces}
+            <div class="section-content">
+                {#each places as place}
+                <button
+                    class="entity-row"
+                    onclick={() => onEntitySelected({ id: place.id, type: 'place', name: place.name })}
+                >
+                    <span class="pin-icon">📍</span>
+                    <span class="entity-row-name">{place.name}</span>
+                    {#if place.confidence !== undefined && confidenceLabel(place.confidence) !== 'certain'}
+                    <span class="conf-badge">{confidenceLabel(place.confidence)}</span>
+                    {/if}
+                </button>
+                {/each}
+            </div>
+            {/if}
+        </section>
         {/if}
-    </section>
-    {/if}
 
-    {#if events.length > 0}
-    <section class="entity-section">
-        <button class="section-header" onclick={() => showEvents = !showEvents} aria-expanded={showEvents}>
-            <span class="chevron" class:expanded={showEvents}>▶</span>
-            <span class="section-dot" style="background: var(--cat-event);"></span>
-            <span class="data-label section-label">Events</span>
-            <span class="section-count">{events.length}</span>
-        </button>
-        {#if showEvents}
-        <div class="section-content">
-            {#each events as event}
-            <button
-                class="entity-row event-row"
-                onclick={() => onEntitySelected({ id: event.id, type: 'event', name: event.name })}
-            >
-                <span class="event-bar"></span>
-                <span class="entity-row-name">{event.name}</span>
+        {#if events.length > 0}
+        <section class="entity-section">
+            <button class="section-header" onclick={() => showEvents = !showEvents} aria-expanded={showEvents}>
+                <span class="chevron" class:expanded={showEvents}>▶</span>
+                <span class="section-dot" style="background: var(--cat-event);"></span>
+                <span class="data-label section-label">Events</span>
+                <span class="section-count">{events.length}</span>
             </button>
-            {/each}
-        </div>
+            {#if showEvents}
+            <div class="section-content">
+                {#each events as event}
+                <button
+                    class="entity-row event-row"
+                    onclick={() => onEntitySelected({ id: event.id, type: 'event', name: event.name })}
+                >
+                    <span class="event-bar"></span>
+                    <span class="entity-row-name">{event.name}</span>
+                </button>
+                {/each}
+            </div>
+            {/if}
+        </section>
         {/if}
-    </section>
-    {/if}
+    </DatasetGate>
 </div>
 
 <style>

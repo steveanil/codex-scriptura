@@ -2,9 +2,18 @@
     import { toast } from '$lib/stores/toast.svelte';
 </script>
 
-<div class="toaster" role="status" aria-live="polite">
+<!-- A status is read out whole on every change, so without aria-atomic="false" a
+     second toast would have the one still up beside it said again -->
+<div class="toaster" role="status" aria-live="polite" aria-atomic="false">
     {#each toast.items as t (t.id)}
-        <div class="toast">
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+            class="toast"
+            onpointerenter={() => toast.hold(t.id)}
+            onfocusin={() => toast.hold(t.id)}
+            onpointerleave={(e) => { if (!e.currentTarget.contains(document.activeElement)) toast.release(t.id); }}
+            onfocusout={(e) => { if (!e.currentTarget.matches(':hover')) toast.release(t.id); }}
+        >
             <span class="toast-message">{t.message}</span>
             {#if t.action}
                 <button class="toast-action" onclick={() => toast.act(t.id)}>{t.action.label}</button>
@@ -51,9 +60,9 @@
     .toast-action {
         padding: var(--space-1) var(--space-3);
         background: var(--color-accent-subtle);
-        border: 1px solid transparent;
+        border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
         border-radius: var(--radius-sm);
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         font-family: var(--font-ui);
         font-size: var(--font-size-sm);
         font-weight: 600;

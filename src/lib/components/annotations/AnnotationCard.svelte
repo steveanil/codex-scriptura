@@ -191,7 +191,7 @@
         display: inline-flex;
         align-items: center;
         background: color-mix(in srgb, var(--color-accent) 15%, transparent);
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         padding: 2px var(--space-2);
         border-radius: var(--radius-pill);
         font-size: var(--font-size-xs);

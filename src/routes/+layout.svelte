@@ -15,6 +15,7 @@
     import { LATEST_UPDATE_ID } from '$lib/whats-new';
     import CommandPalette from '$lib/components/CommandPalette.svelte';
     import Toaster from '$lib/components/Toaster.svelte';
+    import Announcer from '$lib/components/Announcer.svelte';
     import GenealogyTreeModal from '$lib/components/GenealogyTreeModal.svelte';
     import WhatsNewModal from '$lib/components/WhatsNewModal.svelte';
     import { MOBILE_NAV, NAV_GROUPS, type NavItem } from '$lib/nav';
@@ -395,6 +396,7 @@
 {/if}
 
 <Toaster />
+<Announcer />
 
 <style>
     /* ─── Loading Screen ────────────────────────────── */

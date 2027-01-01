@@ -128,8 +128,9 @@ export const RESOURCES: ResourceDefinition[] = [
         type: 'cross-references',
         title: 'Cross-references',
         description: 'Verse-to-verse links from the Treasury of Scripture Knowledge via OpenBible, typed with the OT-NT Reference Map and the UBS parallel passages',
-        sources: ['openbible-xref', 'otnt-reference-map', 'ubs-parallel-passages'],
-        // The merged dataset is a derivative of all three; the share-alike source governs the whole
+        // morphhb's table of verse numbers places the UBS passages (issue #283)
+        sources: ['openbible-xref', 'otnt-reference-map', 'ubs-parallel-passages', 'oshb-morphhb'],
+        // The merged dataset is a derivative of all four; the share-alike source governs the whole
         license: 'CC-BY-SA-4.0',
     },
     {

@@ -22,9 +22,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { execFileSync } from 'node:child_process';
 import { dataDir } from './core/paths.js';
 
-const dictDir = path.join(dataDir, 'texts', 'naves', 'modules', 'lexdict', 'zld', 'nave');
+const zipPath = path.join(dataDir, 'texts', 'naves', 'Nave.zip');
 const outPath = path.join(dataDir, 'processed', 'naves-topics.json');
 
 type TopicRef = { osis: string; label: string };
@@ -40,9 +41,12 @@ export type TopicRecord = {
 
 // ─── zLD reading ──────────────────────────────────────────
 
+/** A file of the module, from the zip itself: a folder unpacked from an earlier zip would be read in place of the accepted one. */
+const readMember = (name: string): Buffer => execFileSync('unzip', ['-p', zipPath, `modules/lexdict/zld/nave/${name}`], { maxBuffer: 1 << 28 });
+
 function readEntries(): string[] {
-    const zdx = fs.readFileSync(path.join(dictDir, 'dict.zdx'));
-    const zdt = fs.readFileSync(path.join(dictDir, 'dict.zdt'));
+    const zdx = readMember('dict.zdx');
+    const zdt = readMember('dict.zdt');
     const entries: string[] = [];
 
     for (let b = 0; b * 8 + 8 <= zdx.length; b++) {
@@ -166,7 +170,7 @@ export function parseEntry(raw: string): TopicRecord | null {
 // ─── Main ─────────────────────────────────────────────────
 
 function main(): void {
-    if (!fs.existsSync(path.join(dictDir, 'dict.zdt'))) {
+    if (!fs.existsSync(zipPath)) {
         throw new Error('[import-naves] Module not found - run pnpm run fetch:naves first');
     }
 

@@ -239,8 +239,8 @@
     }
     .hide-verse-numbers .verse-num { display: none; }
     .verse-per-line .verse { display: block; }
-    .specimen :global(.wj) { color: var(--color-red-letter, #dc2626); }
-    :global([data-theme="dark"]) .specimen :global(.wj) { color: var(--color-red-letter-dark, #ef4444); }
+    .specimen :global(.wj) { color: var(--color-red-letter); }
+    :global([data-theme="dark"]) .specimen :global(.wj) { color: var(--color-red-letter-dark); }
 
     .select-input {
         appearance: none;

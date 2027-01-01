@@ -109,3 +109,26 @@ describe('navHistory.peekBack (where Back would go, without going)', () => {
         expect(navHistory.peekBack()).toBeUndefined();
     });
 });
+
+describe('the verse a keyboard reader left (issue #515)', () => {
+    it('comes back with the chapter, and is the one of the last visit', () => {
+        navHistory.visit({ book: 'Ps', chapter: 119, scrollTop: 900, verseId: 30 });
+        walk('Ps.111');
+        navHistory.visit({ book: 'Ps', chapter: 119, scrollTop: 4000, verseId: 100 });
+        walk('Ps.112');
+        expect(navHistory.goBack()).toEqual({ book: 'Ps', chapter: 119, scrollTop: 4000, verseId: 100 });
+    });
+
+    it('does not outlive a later visit with the mouse', () => {
+        navHistory.visit({ book: 'Ps', chapter: 119, scrollTop: 900, verseId: 30 });
+        navHistory.visit({ book: 'Ps', chapter: 119, scrollTop: 2000 });
+        walk('Ps.111');
+        expect(navHistory.goBack()!.verseId).toBeUndefined();
+    });
+
+    it('is absent from a trail saved without it, which loads all the same', async () => {
+        db.getKv.mockResolvedValue({ entries: [{ book: 'Ps', chapter: 119, scrollTop: 700 }, { book: 'John', chapter: 3, scrollTop: 0 }], backStack: ['Ps.119', 'John.3'] });
+        await navHistory.load();
+        expect(navHistory.goBack()).toEqual({ book: 'Ps', chapter: 119, scrollTop: 700 });
+    });
+});
