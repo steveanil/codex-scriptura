@@ -53,13 +53,13 @@
                                 {:else}
                                     <span class="license">{r.license.name}</span>
                                 {/if}
-                                {#if item.installed !== 'undescribed'}<span class="version" title="Version of the shipped content">{r.version}</span>{/if}
+                                {#if r.version && item.installed !== 'undescribed'}<span class="version" title="Version of the shipped content">{r.version}</span>{/if}
                                 {#if item.installed !== 'none'}<span class="installed">{item.installed === 'part' ? 'Installed in part' : 'Installed'}</span>{/if}
                             </div>
                         </div>
                         {#if r.description}<p class="desc">{r.description}</p>{/if}
                         {#if item.installed === 'undescribed'}
-                            <p class="copy">The copy on this device is from an earlier version of the app, which stored no description with it. What you read here is about the current edition.</p>
+                            <p class="copy">The copy on this device came without a description of its own. This one is about the current edition; the title, sources and terms of your copy may differ.</p>
                         {:else if item.installed === 'part'}
                             <p class="copy">Part of what is installed is this version, and the rest is another one.</p>
                         {/if}

@@ -56,7 +56,10 @@ function createTranslationLibrary() {
         const described = await getResources(builtInResources);
         // After a failed sync what is stored of a resource that is not installed may be older than its catalog record; the Library then falls back to that
         const sound = described.filter((d) => !(datasetStatus.resourceCatalogStale && d.installed === 'none'));
-        resources = new Map(sound.map(({ resource }) => [resource.id, resource]));
+        // A resource held in parts of two versions is described twice, and a record of either part may name any of its sources
+        const byId = new Map<string, ResourceDescriptor>();
+        for (const { resource } of sound) byId.set(resource.id, { ...resource, provenance: [...(byId.get(resource.id)?.provenance ?? []), ...resource.provenance] });
+        resources = byId;
     }
 
     async function refresh(): Promise<void> {

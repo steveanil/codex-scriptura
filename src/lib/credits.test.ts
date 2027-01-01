@@ -36,7 +36,8 @@ describe('credits (issue #235)', () => {
     });
 
     it('has a whole description built in for every dataset the app ships, for a device that stored none', () => {
-        expect(resources.every(isResourceDescriptor)).toBe(true);
+        // Whole but for the version, which only a manifest knows
+        expect(resources.every((r) => r.version === '' && isResourceDescriptor({ ...r, version: 'r1' }))).toBe(true);
         expect(Object.keys(resourceOf)).toEqual(expect.arrayContaining(['translation:kjv', 'strongs-index:kjv', 'cross-references', 'persons', 'commentary:catena-aurea']));
         expect(new Set(Object.values(resourceOf))).toEqual(new Set(resources.map((r) => r.id)));
         expect(resources.find((r) => r.id === 'web')?.license.name).toBe('CC BY 4.0');

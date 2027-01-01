@@ -11,7 +11,7 @@ import type { RESOURCES, describeResource } from '../packages/data-pipeline/src/
  * the new manifest has arrived and could be stored; Credits names its
  * sources from this until then (issue #634). It is a module of the app
  * bundle, so nothing has to be fetched for it, and it is built like the
- * manifest's own `resources`, except that no version is known here.
+ * manifest's own `resources`, except that no version is known here, so it is empty.
  */
 
 const MODULE = 'virtual:resource-catalog';
@@ -24,7 +24,7 @@ export async function loadResources(): Promise<{ resources: ResourceDescriptor[]
     const described = await runnerImport<{ RESOURCES: typeof RESOURCES; describeResource: typeof describeResource }>(RESOURCE_REGISTRY);
     const datasets = await runnerImport<{ DATASETS: DatasetDefinition[] }>(DATASET_REGISTRY);
     return {
-        resources: described.module.RESOURCES.map((def) => described.module.describeResource(def, 'unknown')),
+        resources: described.module.RESOURCES.map((def) => described.module.describeResource(def, '')),
         resourceOf: Object.fromEntries(datasets.module.DATASETS.map((d) => [d.id, d.resource])),
         dependencies: [...described.dependencies, ...datasets.dependencies],
     };

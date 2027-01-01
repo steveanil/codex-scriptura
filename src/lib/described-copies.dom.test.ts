@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import type { DatasetManifest, DatasetManifestEntry, ResourceDescriptor } from '@codex-scriptura/core';
-import { db } from '@codex-scriptura/db';
+import { db, describeInstalled, syncResourceCatalog } from '@codex-scriptura/db';
 import CommentaryPanel from './components/CommentaryPanel.svelte';
 import CreditsSection from './components/settings/CreditsSection.svelte';
 import { resetDataManifest } from './data-manifest';
@@ -13,6 +13,7 @@ import { installTranslation, removeTranslation, retryDataset, seedCritical, seed
 import { datasetStatus } from './stores/datasetStatus.svelte';
 import { seedStatus } from './stores/seedStatus.svelte';
 import { translationLibrary } from './stores/translationLibrary.svelte';
+import { sourceCredits } from './utils/entityFacts';
 
 // What Credits, the commentary panel and the Library say of a text is what
 // was said of the copy on the device, whatever became of its update (issue
@@ -219,6 +220,34 @@ describe('a correction that has arrived', () => {
         await installTranslation('ASV');
         expect((await credits()).map((c) => c.split(' | ')[1])).toEqual(TITLES.map((t) => (t === 'American Standard Version' ? 'Public domain' : 'CC BY 4.0')));
     });
+
+    it('is not taken back by a run from before it that ends later, in another tab', async () => {
+        const corrected = deployOf('first').manifest;
+        for (const r of corrected.resources) r.license.name = 'CC BY 4.0';
+        // This tab's run has the older manifest and is held up at the one file the device lacks
+        live = deployOf('first');
+        await db.datasets.delete('dictionary');
+        await db.dictionary.clear();
+        let arrives!: () => void, asked!: () => void;
+        const file = new Promise<void>((done) => { arrives = done; }), waiting = new Promise<void>((done) => { asked = done; });
+        const answer = fakeFetch.getMockImplementation()!;
+        fakeFetch.mockImplementation(async (input) => {
+            if (String(input).endsWith('dictionary.json')) { asked(); await file; }
+            return answer(input);
+        });
+        resetDataManifest();
+        const run = seedEnhancements();
+        await waiting;
+        // The other tab started later: what its run writes first, and then last
+        await syncResourceCatalog(corrected);
+        arrives();
+        await run;
+        fakeFetch.mockImplementation(answer);
+        const licences = async () => Object.fromEntries((await credits()).map((c) => [c.split(',')[0], c.split(' | ')[1]]));
+        expect(await licences()).toEqual({ ...Object.fromEntries(TITLES.map((t) => [t, 'CC BY 4.0'])), "Easton's": 'Public domain' });
+        await describeInstalled(corrected, true);
+        expect(await licences()).toEqual(Object.fromEntries(TITLES.map((t) => [t, 'CC BY 4.0'])));
+    });
 });
 
 describe('the sources an open page names for a person or a place', () => {
@@ -233,6 +262,17 @@ describe('the sources an open page names for a person or a place', () => {
         await retryDataset('events');
         await vi.waitFor(() => expect(named()).toBe('Theographic, second edition'));
     });
+
+    it('are those of both versions while a resource is held in parts of two', async () => {
+        const next = live.manifest.resources.find((r) => r.id === 'theographic')!;
+        next.provenance.push({ ...next.provenance[0], sourceId: 'dates', name: 'A table of dates that only the second edition has' });
+        await start({ 'places.json': 'gone' });
+        expect(await held()).toMatchObject({ places: 'first', events: 'second' });
+        await translationLibrary.refresh();
+        const credited = (sourceId: string, field: string) => sourceCredits([{ sourceId, fields: [field] }], translationLibrary.resources, false).map((c) => c.name);
+        expect(credited('dates', 'date')).toEqual(['A table of dates that only the second edition has']);
+        expect(credited('theographic-source', 'verseRefs')).toHaveLength(1);
+    });
 });
 
 describe('one text of another deploy, installed by hand', () => {
@@ -244,6 +284,13 @@ describe('one text of another deploy, installed by hand', () => {
         await installTranslation('ASV');
         expect(await credits()).toEqual(all('first', { 'American Standard Version': [line('American Standard Version', 'second')] }));
     });
+
+    it('a removed text whose update had failed is offered under the name and licence of the one that would be downloaded', async () => {
+        await start({ 'asv.json': 'gone' });
+        expect((await library())[0]).toContain('American Standard Version, first edition');
+        await removeTranslation('ASV');
+        expect((await library())[0]).toBe('ASV - American Standard Version, second edition | Translation · Strong\'s numbers withdrawn as unreliable · CC BY 4.0');
+    });
 });
 
 describe('a device from v0.4.3, whose receipts say nothing of a resource', () => {
@@ -251,7 +298,7 @@ describe('a device from v0.4.3, whose receipts say nothing of a resource', () =>
     const borrowed = async () => {
         const { container, unmount } = render(CreditsSection);
         await vi.waitFor(() => expect(container.querySelector('.item')).not.toBeNull());
-        const items = [...container.querySelectorAll('.item')].filter((i) => i.querySelector('.copy')?.textContent?.includes('from an earlier version of the app'));
+        const items = [...container.querySelectorAll('.item')].filter((i) => i.querySelector('.copy')?.textContent?.includes('came without a description of its own'));
         const said = items.map((i) => [i.querySelector('.t')!.textContent, i.querySelector('.installed')?.textContent, i.querySelector('.version, .fixed')?.textContent ?? 'no version'].join(' | '));
         const silent = [...container.querySelectorAll('.item')].filter((i) => i.querySelector('.installed') && i.querySelectorAll('.source').length === 0);
         expect(silent).toEqual([]);
@@ -270,6 +317,10 @@ describe('a device from v0.4.3, whose receipts say nothing of a resource', () =>
     it('credits what it holds though the manifest never came, in the words of the app', async () => {
         await start(offline);
         expect(await borrowed()).toEqual(before);
+        // No manifest has said which version of the rest there is to install
+        const { container } = render(CreditsSection);
+        await vi.waitFor(() => expect(container.querySelector('.item')).not.toBeNull());
+        expect([...container.querySelectorAll('.version')].map((v) => v.textContent)).toEqual([]);
     });
 
     it('credits it on a full disk, where nothing that came could be stored', async () => {

@@ -57,7 +57,8 @@ export function libraryItems(catalog: Translation[], installed: Set<string>, res
     return catalog.map((t) => ({
         id: t.id,
         kind: 'translation',
-        title: `${t.abbreviation} - ${t.name}`,
+        // The record of a removed text may still be that of the older copy
+        title: `${t.abbreviation} - ${(!installed.has(t.id) && t.resourceId && resources.get(t.resourceId)?.title) || t.name}`,
         meta: ['Translation', t.coverage, taggingNote(t), t.id === 'WEB' ? 'red letter' : '', (t.resourceId && resources.get(t.resourceId)?.license.name) || t.license].filter(Boolean).join(' · '),
         verseCount: t.verseCount,
         installed: installed.has(t.id),

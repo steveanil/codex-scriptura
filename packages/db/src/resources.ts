@@ -24,14 +24,14 @@ import { compareDataset } from './datasets.js';
  */
 export async function syncResourceCatalog(manifest: DatasetManifest): Promise<boolean> {
     return db.transaction('rw', [db.resources, db.datasets], async () => {
+        const held = new Map((await db.resources.toArray()).map((r) => [r.id, r]));
+        const changed = manifest.resources.filter((r) => JSON.stringify(r) !== JSON.stringify(held.get(r.id)));
+        if (changed.length > 0) await db.resources.bulkPut(changed);
         const restated = await describeInstalled(manifest, true);
         const shipped = new Set(manifest.resources.map((r) => r.id));
         const stillInstalled = new Set((await db.datasets.toArray()).flatMap((r) => (r.resourceId ? [r.resourceId] : [])));
-        const held = new Map((await db.resources.toArray()).map((r) => [r.id, r]));
         const stale = [...held.keys()].filter((id) => !shipped.has(id) && !stillInstalled.has(id));
-        const changed = manifest.resources.filter((r) => JSON.stringify(r) !== JSON.stringify(held.get(r.id)));
         if (stale.length > 0) await db.resources.bulkDelete(stale);
-        if (changed.length > 0) await db.resources.bulkPut(changed);
         return restated || stale.length > 0 || changed.length > 0;
     });
 }
@@ -41,18 +41,21 @@ export async function syncResourceCatalog(manifest: DatasetManifest): Promise<bo
  * nothing is said yet: a receipt from before descriptions were stored gets
  * its own. With `anew`, for a run that brings the whole device in line, one
  * that has its words gets the manifest's too, so a corrected licence
- * arrives without a download. A copy the manifest has another version of
- * keeps what it came with; if that is nothing, it is only told which
- * resource it belongs to, so the catalogue can answer for it. What was
- * computed from another dataset goes with that one: an unchanged index
- * beside the old verses is still the old text's.
+ * arrives without a download; but not where the catalogue says something
+ * else, because then a run from a newer manifest has been here, in another
+ * tab. A copy the manifest has another version of keeps what it came with;
+ * if that is nothing, it is only told which resource it belongs to, so the
+ * catalogue can answer for it. What was computed from another dataset goes
+ * with that one: an unchanged index beside the old verses is still the old
+ * text's.
  *
  * Resolves to whether a receipt changed.
  */
 export async function describeInstalled(manifest: DatasetManifest, anew = false): Promise<boolean> {
-    return db.transaction('rw', db.datasets, async () => {
+    return db.transaction('rw', [db.resources, db.datasets], async () => {
         const entries = new Map(manifest.datasets.map((d) => [d.id, d]));
         const resources = new Map(manifest.resources.map((r) => [r.id, r]));
+        const catalogue = new Map((await db.resources.toArray()).map((r) => [r.id, JSON.stringify(r)]));
         const receipts = new Map((await db.datasets.toArray()).map((r) => [r.id, r]));
         const current = (entry: DatasetManifestEntry | undefined): boolean => !!entry && compareDataset(receipts.get(entry.id), entry) === 'current';
         let changed = false;
@@ -62,6 +65,7 @@ export async function describeInstalled(manifest: DatasetManifest, anew = false)
             const same = current(entry) && (!entry.derivedFrom || current(entries.get(entry.derivedFrom.id)));
             if (receipt.resource && !(same && anew)) continue;
             const resource = same ? resources.get(entry.resourceId) : undefined;
+            if (receipt.resource && catalogue.get(entry.resourceId) !== JSON.stringify(resource)) continue;
             if (receipt.resourceId === entry.resourceId && JSON.stringify(receipt.resource) === JSON.stringify(resource)) continue;
             await db.datasets.update(receipt.id, { resourceId: entry.resourceId, ...(resource ? { resource } : {}) });
             changed = true;
