@@ -13,6 +13,8 @@
     import { readCatalog } from '$lib/translation-capabilities';
     import SearchStatus from './SearchStatus.svelte';
     import VerseResultCard from './VerseResultCard.svelte';
+    import type { LexiconMatch } from '@codex-scriptura/db';
+    import { escapeRegex } from '@codex-scriptura/core';
 
     /**
      * Word Study mode: every occurrence of an English word, grouped by the
@@ -99,7 +101,7 @@
     let lemmaGroups = $state<LemmaGroup[]>([]);
     let groupedTotals = $state<{ hits: number; verses: number; shared: number } | null>(null);
     let expandedGroups = $state<Set<string>>(new Set());
-    let lexiconExtras = $state<LexiconEntry[]>([]);
+    let lexiconExtras = $state<LexiconMatch[]>([]);
     let expandedExtraId = $state<string | null>(null);
     let taggedGroupCount = $derived(lemmaGroups.filter((g) => g.strongsId !== null).length);
 
@@ -235,9 +237,13 @@
                 // lemma didn't already appear as a group above.
                 const covered = new Set(combined.groups.map((g) => g.strongsId));
                 const glossPattern = buildWordPattern(q, includeVariants);
-                const lexResults = await searchLexicon(q, glossPattern ? { gloss: glossPattern } : undefined);
+                const lexResults = (await searchLexicon(q, { gloss: glossPattern ?? undefined, otherSpellings: !isWordOfTheText(q, combined.groups) }))
+                    .filter((e) => !covered.has(e.strongsNumber));
                 if (gen !== generation) return;
-                const extras = lexResults.filter((e) => !covered.has(e.strongsNumber)).slice(0, 8);
+                // Eight as typed, then eight that only a looser spelling matches
+                const asTyped = lexResults.filter((e) => !e.otherSpelling).slice(0, 8);
+                const listed = new Set(asTyped.map((e) => e.id));
+                const extras = [...asTyped, ...lexResults.filter((e) => e.otherSpelling && !listed.has(e.id)).slice(0, 8)];
                 const numbers = [...covered].filter((id) => id !== null).concat(extras.map((e) => e.strongsNumber));
                 const reaches = await Promise.all(groupTargets.map((id) => strongsReach(id, numbers)));
                 if (gen !== generation) return;
@@ -259,6 +265,17 @@
         results = merged.sort((a, b) =>
             compareCanonical(a.verse, b.verse) || a.verse.translationId.localeCompare(b.verse.translationId),
         );
+    }
+
+    /**
+     * Whether a verse just found uses the query as an ordinary word: in lower
+     * case and not inside a joined name. "took" is one, and a Hebrew word that
+     * looks like it (tok, oppression) says nothing about it. "shalom" is not,
+     * though the KJV has Jehovah-shalom.
+     */
+    function isWordOfTheText(word: string, groups: LemmaGroup[]): boolean {
+        const alone = new RegExp(`(?<![\\p{L}\\p{Pd}])${escapeRegex(word.toLowerCase())}(?![\\p{L}\\p{Pd}])`, 'u');
+        return groups.some((g) => g.results.some((r) => alone.test(r.verse.text)));
     }
 
     function groupKey(g: LemmaGroup): string {
@@ -428,8 +445,10 @@
                 </div>
             {/each}
             {#if lexiconExtras.length > 0}
-                <h2 class="section-heading extras-heading">From the lexicon</h2>
-                {#each lexiconExtras as entry (entry.id)}
+                {#each lexiconExtras as entry, i (entry.id)}
+                    {#if i === 0 || entry.otherSpelling !== lexiconExtras[i - 1].otherSpelling}
+                        <h2 class="section-heading extras-heading">{entry.otherSpelling ? 'Similar spellings in the lexicon' : 'From the lexicon'}</h2>
+                    {/if}
                     <div class="lex-card" class:lex-selected={expandedExtraId === entry.id}>
                         <button
                             class="lex-toggle"
