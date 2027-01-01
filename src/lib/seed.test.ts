@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
-import type { DatasetManifest, DatasetManifestEntry, ResourceDescriptor } from '@codex-scriptura/core';
-import { db, getInstalledDataset, listInstalledDatasets, getInstalledTranslationIds, searchTopics, strongsSearch, getCommentaryForChapter } from '@codex-scriptura/db';
+import type { CrossReference, DatasetManifest, DatasetManifestEntry, ResourceDescriptor } from '@codex-scriptura/core';
+import { db, getInstalledDataset, listInstalledDatasets, observeInstalledDatasets, getInstalledTranslationIds, searchTopics, strongsSearch, getCommentaryForChapter } from '@codex-scriptura/db';
 import { getBookCrossReferenceMatrix } from './engines/graph';
 import { resetDataManifest } from './data-manifest';
 import { datasetStatus } from './stores/datasetStatus.svelte';
@@ -248,8 +248,10 @@ describe('boot phases (issues #168, #244)', () => {
         seedStatus.failures.length = 0;
     });
 
-    it('each shared dataset is its own failure boundary: places failing does not stop events, and is not blamed on persons', async () => {
+    it('each shared dataset is its own failure boundary: places failing does not stop events, is not blamed on persons, and leaves the places the device has (issue #440)', async () => {
         const bump = (d: DatasetManifestEntry, seed: string) => ({ ...d, version: seed.padEnd(12, '0'), contentHash: hash(seed) });
+        const before = await getInstalledDataset('places');
+        expect(before).toBeDefined();
         await withFiles((f) => {
             // Cross-references is whole again; places and events both moved to new versions, places' file is gone
             f['manifest.json'] = { ...manifest, datasets: manifest.datasets.map((d) => (d.id === 'places' ? bump(d, 'ace1') : d.id === 'events' ? bump(d, 'ace2') : d)) };
@@ -260,30 +262,34 @@ describe('boot phases (issues #168, #244)', () => {
         });
 
         expect(Object.keys(datasetStatus.failed)).toEqual(['places']);
-        expect(seedStatus.failures.map((f) => f.dataset)).toEqual(['Places']);
+        // The banner says the copy on the device is still in use; the places are on offer and nothing says they are on their way
+        expect(seedStatus.failures).toEqual([{ dataset: 'Places', message: expect.stringMatching(/places\.json is missing or not JSON/), kept: true }]);
         expect(datasetStatus.state('persons')).toBe('installed');
-        expect(await getInstalledDataset('places')).toBeUndefined();
+        expect(await getInstalledDataset('places')).toEqual(before);
+        expect(await db.places.count()).toBe(1);
+        expect([datasetStatus.state('places'), datasetStatus.isUpdating('places'), datasetStatus.remaining.map((d) => d.id)]).toEqual(['installed', false, []]);
         // Events, listed after places, still got its new receipt
         expect((await getInstalledDataset('events'))?.version).toBe('ace2'.padEnd(12, '0'));
         expect((await getInstalledDataset('cross-references'))?.recordCount).toBe(3);
     });
 
     it('retryDataset re-runs only the failed dataset and clears its failure', async () => {
-        // Carried over from the test above: places failed, its file is back now
-        expect(datasetStatus.state('places')).toBe('failed');
+        // Carried over from the test above: the update of places failed, its file is back now
+        expect(Object.keys(datasetStatus.failed)).toEqual(['places']);
         expect(seedStatus.failures.map((f) => f.dataset)).toEqual(['Places']);
         requested.length = 0;
 
-        await retryDataset('places');
+        const update = { version: 'ace1'.padEnd(12, '0'), contentHash: hash('ace1') };
+        await withFiles((f) => { f['manifest.json'] = { ...manifest, datasets: manifest.datasets.map((d) => (d.id === 'places' ? { ...d, ...update } : d)) }; }, () => retryDataset('places'));
 
         expect(requested.filter((f) => f !== 'manifest.json')).toEqual(['places.json']);
         expect(datasetStatus.failed).toEqual({});
         expect(seedStatus.failures).toEqual([]);
-        expect(await getInstalledDataset('places')).toBeDefined();
+        expect(await getInstalledDataset('places')).toMatchObject(update);
         await vi.waitFor(() => expect(datasetStatus.state('places')).toBe('installed'));
     });
 
-    it('a populated cache is cleared before a stale dataset is replaced, so a woken consumer never sees the old version', async () => {
+    it('a stale dataset answers until it is replaced, and a consumer woken by the new receipt never gets the old version from a cache', async () => {
         // Warm both caches on the installed versions
         expect((await searchTopics('faith')).map((t) => t.id)).toEqual(['faith']);
         expect((await getBookCrossReferenceMatrix()).size).toBeGreaterThan(0);
@@ -294,9 +300,16 @@ describe('boot phases (issues #168, #244)', () => {
         const bump = (d: DatasetManifestEntry, seed: string) => ({ ...d, version: seed.padEnd(12, '0'), contentHash: hash(seed) });
         let release!: () => void;
         gates['naves-topics.json'] = new Promise<void>((r) => { release = r; });
+        // What a view does that watches which copy is installed: it asks again the moment that changes
+        const woken: string[][] = [];
+        const old = (await getInstalledDataset('naves-topics'))!.version;
+        const watching = observeInstalledDatasets().subscribe((rows) => {
+            const now = rows.find((r) => r.id === 'naves-topics')?.version;
+            if (now !== old) void Promise.all([searchTopics('faith'), searchTopics('hope')]).then((answers) => { woken.push(answers.flat().map((t) => t.id)); });
+        });
         try {
             await withFiles((f) => {
-                f['manifest.json'] = { ...manifest, datasets: manifest.datasets.map((d) => (d.id === 'naves-topics' ? bump(d, 'ca11') : d.id === 'book-matrix' ? bump(d, 'ca12') : d)) };
+                f['manifest.json'] = { ...manifest, datasets: manifest.datasets.map((d) => (d.id === 'naves-topics' ? bump(d, 'ca11') : d.id === 'book-matrix' ? { ...bump(d, 'ca12'), recordCount: 1 } : d)) };
                 f['naves-topics.json'] = [{ id: 'hope', name: 'Hope', refCount: 2, sections: [], seeAlso: [] }];
                 f['book-matrix.json'] = [{ from: 'Rev', to: 'Gen', count: 1 }];
             }, async () => {
@@ -306,14 +319,19 @@ describe('boot phases (issues #168, #244)', () => {
                 await vi.waitFor(() => expect(requested).toContain('naves-topics.json'));
                 // The book matrix landed a moment ago: a consumer woken by its receipt gets v2, never the cached v1
                 expect([...(await getBookCrossReferenceMatrix()).keys()]).toEqual(['Rev']);
-                // Topics is mid-replacement: the old copy and its cache are already gone, so nothing answers with v1
-                expect(await searchTopics('faith')).toEqual([]);
+                // Topics is still downloading: the old copy answers, which puts it back into the cache
+                expect((await searchTopics('faith')).map((t) => t.id)).toEqual(['faith']);
+                expect(await searchTopics('hope')).toEqual([]);
+                expect(woken).toEqual([]);
                 release();
                 await enhancing;
+                await vi.waitFor(() => expect(woken.length).toBeGreaterThan(0));
             });
         } finally {
             delete gates['naves-topics.json'];
+            watching.unsubscribe();
         }
+        expect(new Set(woken.map((ids) => ids.join()))).toEqual(new Set(['hope']));
         expect(seedStatus.failures.map((f) => `${f.dataset}: ${f.message}`)).toEqual([]);
         // After landing, readers get v2, not a cache of v1
         expect((await searchTopics('hope')).map((t) => t.id)).toEqual(['hope']);
@@ -326,15 +344,31 @@ describe('boot phases (issues #168, #244)', () => {
         expect((await searchTopics('faith')).map((t) => t.id)).toEqual(['faith']);
     });
 
+    it('cross-references that do not lead to a verse are refused, and the ones on the device stay (issue #441)', async () => {
+        const before = [await getInstalledDataset('cross-references'), await db.crossReferences.toArray()];
+        await withFiles((f) => {
+            f['manifest.json'] = { ...manifest, datasets: manifest.datasets.map((d) => (d.id === 'cross-references' ? { ...d, version: 'bad5'.padEnd(12, '0'), contentHash: hash('bad5') } : d)) };
+            const [first, ...rest] = files['cross-references-part1.json'] as CrossReference[];
+            f['cross-references-part1.json'] = [{ ...first, sourceVerse: 'nonsense' }, ...rest];
+        }, async () => {
+            await seedCritical();
+            await seedEnhancements();
+        });
+        expect(datasetStatus.failed['cross-references']).toMatch(/cross-references-part1\.json: .* leads from "nonsense" to /);
+        expect([await getInstalledDataset('cross-references'), await db.crossReferences.toArray()]).toEqual(before);
+        seedStatus.failures.length = 0;
+    });
+
     it('with the manifest unreachable, a profile holding a complete translation opens on it without a banner', async () => {
         await withFiles((f) => { delete f['manifest.json']; }, async () => {
-            await seedCritical();
             requested.length = 0;
+            await seedCritical();
+            expect(requested).toEqual([]);
             await seedEnhancements();
         });
         expect(datasetStatus.phase).toBe('done');
         expect(seedStatus.failures).toEqual([]);
-        expect(requested).toEqual([]);
+        expect(requested).toEqual(['manifest.json']);
     });
 
     it('installTranslation on demand streams the translation and adds it to the wanted set', async () => {
@@ -349,7 +383,7 @@ describe('boot phases (issues #168, #244)', () => {
         expect((await db.kv.get('wantedTranslations'))?.value).toEqual(['KJV', 'WEB']);
     });
 
-    it('a removal that arrives while the same translation is installing waits for it and wins', async () => {
+    it('a removal that arrives while the same translation is downloading cuts that short and wins', async () => {
         const bump = (d: DatasetManifestEntry, seed: string) => ({ ...d, version: seed.padEnd(12, '0'), contentHash: hash(seed) });
         let release!: () => void;
         gates['web-verses.json'] = new Promise<void>((r) => { release = r; });
@@ -359,15 +393,14 @@ describe('boot phases (issues #168, #244)', () => {
             }, async () => {
                 const order: string[] = [];
                 requested.length = 0;
-                const install = installTranslation('WEB').then(() => order.push('install'));
+                const install = installTranslation('WEB').then(() => order.push('installed'), () => order.push('cut short'));
                 // Let the install reach its (gated) part download, then ask for removal
                 await vi.waitFor(() => expect(requested).toContain('web-verses.json'));
-                const remove = removeTranslation('WEB').then(() => order.push('remove'));
-                await new Promise((r) => setTimeout(r, 20));
-                expect(order).toEqual([]);
-                release();
+                const remove = removeTranslation('WEB').then(() => order.push('removed'));
+                // The download is still held: nothing waits for it (issue #596)
                 await Promise.all([install, remove]);
-                expect(order).toEqual(['install', 'remove']);
+                expect(order).toEqual(['cut short', 'removed']);
+                release();
             });
         } finally {
             delete gates['web-verses.json'];
@@ -399,12 +432,12 @@ describe('boot phases (issues #168, #244)', () => {
                 };
             }, async () => {
                 await seedCritical();
-                expect(datasetStatus.queue.map((q) => q.id).slice(0, 3)).toEqual(['translation:kjv', 'translation:asv', 'translation:web']);
 
                 requested.length = 0;
                 const enhancing = seedEnhancements();
                 // The loop is stuck on ASV, so it cannot have reached WEB yet
                 await vi.waitFor(() => expect(requested).toContain('asv-verses.json'));
+                expect(datasetStatus.queue.map((q) => q.id).slice(0, 3)).toEqual(['translation:kjv', 'translation:asv', 'translation:web']);
                 expect(requested).not.toContain('web-verses.json');
 
                 // WEB's lock is free: the removal runs to completion now
@@ -441,7 +474,9 @@ describe('commentary datasets (issue #83)', () => {
         f['manifest.json'] = { ...manifest, datasets: manifest.datasets.map((d) => (d.id === e.id ? e : d)) };
     };
 
-    it('a malformed entry aborts the install, leaves no receipt, and is reported against the commentary alone', async () => {
+    it('a malformed entry aborts the update, leaves the entries the device has, and is reported against the commentary alone', async () => {
+        const before = [await getInstalledDataset('commentary:matthew-henry'), await db.commentaryEntries.toArray()];
+        expect(before[1]).toHaveLength(2);
         await withFiles((f) => {
             withEntry(bumped({}))(f);
             f['commentary-matthew-henry.json'] = [{ id: 'bad', startRef: 'Gen.1', endRef: 'Gen.1.2', content: 'x' }];
@@ -451,6 +486,20 @@ describe('commentary datasets (issue #83)', () => {
             expect(seedStatus.failures.map((x) => x.dataset)).toEqual(['Matthew Henry']);
             expect(datasetStatus.failed['commentary:matthew-henry']).toMatch(/not a strict OSIS verse id/);
         });
+        expect([await getInstalledDataset('commentary:matthew-henry'), await db.commentaryEntries.toArray()]).toEqual(before);
+        expect(datasetStatus.state('commentary:matthew-henry')).toBe('installed');
+    });
+
+    it('a malformed entry aborts a first install and leaves no receipt', async () => {
+        await db.transaction('rw', [db.commentaryEntries, db.datasets], async () => {
+            await db.commentaryEntries.clear();
+            await db.datasets.delete('commentary:matthew-henry');
+        });
+        await withFiles((f) => { f['commentary-matthew-henry.json'] = [{ id: 'bad', startRef: 'Gen.1', endRef: 'Gen.1.2', content: 'x' }]; }, async () => {
+            await seedCritical();
+            await seedEnhancements();
+        });
+        expect(datasetStatus.failed['commentary:matthew-henry']).toMatch(/not a strict OSIS verse id/);
         expect(await getInstalledDataset('commentary:matthew-henry')).toBeUndefined();
         expect(await db.commentaryEntries.count()).toBe(0);
     });
@@ -573,6 +622,18 @@ describe("Strong's postings install beside their translation (issue #166)", () =
         });
         expect(seedStatus.failures).toEqual([]);
         expect((await strongsSearch('DBY', 'H1254')).map((r) => r.verse.osisId)).toEqual(['Gen.1.2']);
+    });
+
+    it('postings whose own update fails keep answering beside the verses they were built from', async () => {
+        const before = await getInstalledDataset('strongs-index:dby');
+        await withFiles((f) => { deploy(f, dbyV2, indexFor(dbyV2, '1d04'), [], []); delete f['strongs-index-dby.json']; }, async () => {
+            await seedCritical();
+            await seedEnhancements();
+        });
+        expect(seedStatus.failures).toEqual([{ dataset: 'DBY Strong’s index', message: expect.any(String), kept: true }]);
+        expect(await getInstalledDataset('strongs-index:dby')).toEqual(before);
+        expect((await strongsSearch('DBY', 'H1254')).map((r) => r.verse.osisId)).toEqual(['Gen.1.2']);
+        seedStatus.failures.length = 0;
     });
 
     it('removing the translation removes its postings and their receipt', async () => {

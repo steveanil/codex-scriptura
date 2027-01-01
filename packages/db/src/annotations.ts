@@ -1,6 +1,6 @@
 import { liveQuery, type Observable } from 'dexie';
 import type { Annotation, AnnotationType } from '@codex-scriptura/core';
-import { db } from './database.js';
+import { db, writeAndEnd } from './database.js';
 
 // ─── Annotation Helpers ───────────────────────────────────
 
@@ -29,12 +29,29 @@ export function observeAnnotationsForBook(book: string): Observable<Annotation[]
 /** Save or update an annotation. */
 export async function saveAnnotation(annotation: Annotation): Promise<void> {
     annotation.modified = Date.now();
-    await db.annotations.put(annotation);
+    await writeAndEnd(() => db.annotations.put(annotation));
 }
 
 /** Delete an annotation. */
 export async function deleteAnnotation(id: string): Promise<void> {
-    await db.annotations.delete(id);
+    await writeAndEnd(() => db.annotations.delete(id));
+}
+
+// Several at once are written in one transaction, so that a write that fails
+// leaves none of them. A bulk call without one keeps those before the failure.
+
+/** Save several annotations, or none of them. */
+export async function saveAnnotations(annotations: Annotation[]): Promise<void> {
+    if (annotations.length === 1) return saveAnnotation(annotations[0]);
+    const modified = Date.now();
+    for (const a of annotations) a.modified = modified;
+    await db.transaction('rw', db.annotations, () => db.annotations.bulkPut(annotations));
+}
+
+/** Delete several annotations, or none of them. */
+export async function deleteAnnotations(ids: string[]): Promise<void> {
+    if (ids.length === 1) return deleteAnnotation(ids[0]);
+    await db.transaction('rw', db.annotations, () => db.annotations.bulkDelete(ids));
 }
 
 // ─── Clearing by type (issue #277) ────────────────────────
@@ -52,11 +69,11 @@ export async function deleteAnnotationsOfType(type: AnnotationType): Promise<Ann
 }
 
 /**
- * Put records back exactly as they were. Unlike saveAnnotation this keeps
+ * Put records back exactly as they were, all or none of them. Unlike saveAnnotation this keeps
  * `modified`: an undo is not an edit.
  */
 export async function restoreAnnotations(records: Annotation[]): Promise<void> {
-    await db.annotations.bulkPut(records);
+    await db.transaction('rw', db.annotations, () => db.annotations.bulkPut(records));
 }
 
 /** Live count of annotations per type, for the given types. */

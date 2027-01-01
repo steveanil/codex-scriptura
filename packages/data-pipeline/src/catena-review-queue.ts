@@ -28,7 +28,9 @@
  *   one-as-I-by-pair and lone-digit make opposite proposals about the same character, so the two are one thing to
  *   read and are counted once, each keeping its own id, rule and verdict.
  */
+import path from 'node:path';
 import type { LineCorrection } from './importers/catena-aurea.js';
+import { loadRecords, notAWord, pageReadingProblems, recordProblems, unsaid, type Fields } from './importers/catena-records.js';
 import type { RapidOcrPage } from './importers/rapidocr-json.js';
 import type { Transform } from './importers/transform-log.js';
 
@@ -187,21 +189,46 @@ export function unreadableProgress(pages: QueuePage[]): { pages: number; pagesOp
     return { pages: withLines.length, pagesOpen: withLines.filter((p) => openLines(p) > 0).length, lines: all.length, linesOpen: all.filter(isOpen).length, linesUnread: all.filter((l) => l.state === 'unread').length, footnoteLines: pages.flatMap((p) => p.lines).filter((l) => l.state === 'footnote').length };
 }
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/, SHA = /^[0-9a-f]{64}$/;
+const SHA = /^[0-9a-f]{64}$/;
+const REVIEW_FIELDS: Fields<PageReview> = {
+    item: true, leaf: true, scope: true, reviewer: true, reviewed: true, reviewerKind: true, image: { bundle: true, sha256: true, file: true }, ocr: { document: true, sha256: true }, revision: true,
+    corrections: true, verdicts: true, questions: true, outcome: true, blockers: true,
+};
+const FOOTNOTE_FIELDS: Fields<FootnoteLine> = { item: true, leaf: true, y: true, reading: true, reviewed: true, note: true, issue: true };
 
-/** Refuses a review log that leaves out what a review must say. */
-export function checkPageReviews(reviews: PageReview[]): PageReview[] {
-    for (const r of reviews) {
-        const where = `[catena] page review of ${r.item} ${r.leaf}`;
-        if (!r.item || !Number.isInteger(r.leaf)) throw new Error(`${where}: names no scan and leaf`);
-        if (r.scope !== 'whole page' && r.scope !== 'strips' && r.scope !== 'margin citations') throw new Error(`${where}: scope is "whole page", "strips" or "margin citations", not "${r.scope}"`);
-        if (!r.reviewer?.trim() || !DATE.test(r.reviewed ?? '')) throw new Error(`${where}: names no reviewer and date`);
-        if (!r.image?.bundle || !SHA.test(r.image?.sha256 ?? '') || !r.image?.file) throw new Error(`${where}: does not identify the page image it was read from`);
-        if (!r.ocr?.document || !SHA.test(r.ocr?.sha256 ?? '') || !/^[0-9a-f]{7,40}$/.test(r.revision ?? '')) throw new Error(`${where}: does not identify the OCR document and the import's revision`);
-        if (!Array.isArray(r.corrections) || !Array.isArray(r.verdicts) || !Array.isArray(r.questions) || !Array.isArray(r.blockers)) throw new Error(`${where}: lists its corrections, verdicts, questions and blockers, empty where there are none`);
-        if (!r.outcome?.trim()) throw new Error(`${where}: states no outcome`);
-    }
-    return reviews;
+/**
+ * What a review of a page leaves out or misstates, one line per record. The
+ * import and the queue both read the log through this: a whole-page or a
+ * margin reading is what makes a citation "checked" to the reader, and
+ * `reviewerKind` is what tells the reader a person read it.
+ */
+export function pageReviewProblems(reviews: PageReview[], items?: string[]): string[] {
+    return recordProblems(reviews, 'page review', REVIEW_FIELDS, (r) => `${r.item} leaf ${r.leaf}`, (r) => [
+        ...pageReadingProblems(r, { reviewer: r.reviewer }, items),
+        ...notAWord('scope', r.scope, ['whole page', 'strips', 'margin citations'] satisfies ReviewScope[]),
+        ...(r.reviewerKind === undefined ? [] : notAWord('reviewerKind', r.reviewerKind, ['ai', 'human'])),
+        ...(r.image?.bundle && SHA.test(r.image.sha256 ?? '') && r.image.file ? [] : ['does not identify the page image it was read from']),
+        ...(r.ocr?.document && SHA.test(r.ocr.sha256 ?? '') && /^[0-9a-f]{7,40}$/.test(r.revision ?? '') ? [] : ["does not identify the OCR document and the import's revision"]),
+        ...([r.corrections, r.verdicts, r.questions, r.blockers].every(Array.isArray) ? [] : ['lists its corrections, verdicts, questions and blockers, empty where there are none']),
+        ...unsaid({ outcome: r.outcome }),
+    ]);
+}
+
+/** What a footnote line's record leaves out or misstates, one line per record; that it names a line on the page is checked by the queue. */
+export function footnoteLineProblems(lines: FootnoteLine[], items?: string[]): string[] {
+    return recordProblems(lines, 'footnote line', FOOTNOTE_FIELDS, (f) => `${f.item} leaf ${f.leaf} y ${f.y}`, (f) => [...pageReadingProblems(f, { reading: f.reading, note: f.note }, items), ...(Number.isInteger(f.y) ? [] : [`y ${JSON.stringify(f.y)} is not a line's y`])]);
+}
+
+const CORRECTIONS = path.resolve(import.meta.dirname, '..', 'corrections');
+export const PAGE_REVIEWS_FILE = path.join(CORRECTIONS, 'catena-aurea.page-reviews.json');
+export const FOOTNOTE_LINES_FILE = path.join(CORRECTIONS, 'catena-aurea.footnote-lines.json');
+
+export function loadPageReviews(file: string = PAGE_REVIEWS_FILE): PageReview[] {
+    return loadRecords(file, pageReviewProblems);
+}
+
+export function loadFootnoteLines(file: string = FOOTNOTE_LINES_FILE): FootnoteLine[] {
+    return loadRecords(file, footnoteLineProblems);
 }
 
 /** How a page's text has been read: whole if any review of it was of the whole page, by strips if one was, else not at all. A reading of the margin notes alone says nothing of the text, and is the answer only when it is all there is. */

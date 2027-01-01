@@ -198,6 +198,38 @@ describe('findings on a verse range the edition prints as two blocks', () => {
     });
 });
 
+describe('an excerpt the transcription has and ours lacks, in a range the edition prints as two blocks', () => {
+    it('is filed under the block it stands in there, or that of the excerpt before it, not always the first', async () => {
+        const fs = await import('node:fs');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const { verify } = await import('./verify-catena-oracle.js');
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'catena-oracle-'));
+        let dir = root;
+        const chain = (...names: string[]) => names.map((n) => `<p><span style="color:blue">${n}</span>.: ${text[n]}`).join('');
+        const text: Record<string, string> = { Aug: 'The first excerpt has these words.', Remig: 'A second one speaks of other things entirely.', Hilary: 'Our reading of the page lost this Father and all he says.', Bede: 'The last tells of the generation of Christ.' };
+        const transcription = (...blocks: string[][]) => fs.writeFileSync(path.join((dir = fs.mkdtempSync(path.join(root, 't-'))), 'CAMatthew.htm'), `<span style="color:green">Gospel of Matthew, Chapter 1</span>${blocks.map((names) => `<p><span style="color:red">1. The book</span><hr>${chain(...names)}`).join('')}`);
+        const block = (id: string, leaf: number, ...excerpts: string[]) => ({ id, startRef: 'Matt.1.1', endRef: 'Matt.1.1', content: ['> The book', ...excerpts].join('\n\n'), source: { item: 'scan', leafStart: leaf, leafEnd: leaf + 1, pageStart: String(leaf), pageEnd: String(leaf + 1) } });
+        const aug = `**Augustine.** ${text.Aug}`, remig = `**Remigius.** ${text.Remig}`, bede = `**Bede.** ${text.Bede}`;
+        const missing = (first: string[], second: string[]) => verify([block('catena-matt-1-1', 10, ...first), block('catena-matt-1-1_2', 12, ...second)], dir, { 'catena-matt-1-1': { item: 'scan', excerptLeaves: first.map(() => 10) }, 'catena-matt-1-1_2': { item: 'scan', excerptLeaves: second.map(() => 12) } })
+            .findings.map((f) => [f.kind, f.id, f.leaf, f.page]);
+        try {
+            // One block there: the excerpt before it decides
+            transcription(['Aug', 'Remig', 'Hilary', 'Bede']);
+            expect(missing([aug], [remig, bede])).toEqual([['missing-excerpt', 'catena-matt-1-1_2#oracle3', 12, 'https://archive.org/details/scan/page/n12 (p. 12-13)']]);
+            expect(missing([aug, remig], [bede])).toEqual([['missing-excerpt', 'catena-matt-1-1#oracle3', 10, 'https://archive.org/details/scan/page/n10 (p. 10-11)']]);
+            // Two blocks there, as in the edition: the first excerpt of the second block is missing from the second
+            transcription(['Aug', 'Remig'], ['Hilary', 'Bede']);
+            expect(missing([aug, remig], [bede])).toEqual([['missing-excerpt', 'catena-matt-1-1_2#oracle3', 12, 'https://archive.org/details/scan/page/n12 (p. 12-13)']]);
+            // And the last of the first block from the first
+            transcription(['Aug', 'Remig', 'Hilary'], ['Bede']);
+            expect(missing([aug, remig], [bede])).toEqual([['missing-excerpt', 'catena-matt-1-1#oracle3', 10, 'https://archive.org/details/scan/page/n10 (p. 10-11)']]);
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
+});
+
 describe('a passage over a chapter end (issue #541)', () => {
     it('is compared once with the transcription\'s blocks in both chapters, and counted in both chapters\' boundaries', async () => {
         const fs = await import('node:fs');

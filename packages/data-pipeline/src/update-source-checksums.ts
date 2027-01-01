@@ -2,9 +2,9 @@
  * Regenerates core/source-checksums.ts from the files currently in
  * data/texts/ (issue #30).
  *
- * Run this ONLY after deliberately accepting an upstream change: fetch the
- * new build, re-run the imports, validation, and golden tests, review the
- * diffs - then accept. Entries keep their original accepted date while the
+ * Run this ONLY after deliberately accepting an upstream change: put the
+ * refused download (the fetch names it) in place of the accepted file, re-run
+ * the imports, validation, and golden tests, review the diffs - then accept. Entries keep their original accepted date while the
  * hash is unchanged; files missing locally keep their previous entry.
  *
  * Run from repo root:

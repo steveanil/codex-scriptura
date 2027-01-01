@@ -1,20 +1,10 @@
 import type { LexiconEntry } from '@codex-scriptura/core';
 import { db } from './database.js';
+import { foldDiacritics, otherSpellingOf } from './lexicon-spelling.js';
 
 /** Look up a Strong's entry by its ID (e.g. "H430"). */
 export async function getLexiconEntry(id: string): Promise<LexiconEntry | undefined> {
     return db.lexicon.get(id);
-}
-
-const FINAL_FORMS: Record<string, string> = { 'ς': 'σ', 'ך': 'כ', 'ם': 'מ', 'ן': 'נ', 'ף': 'פ', 'ץ': 'צ' };
-
-/**
- * Lowercase, strip every combining mark and write final letters in their
- * usual form: "agápē" → "agape", "אָהַב" → "אהב", "λόγος" → "λογοσ". A
- * final letter is the same letter, so "λογοσ" still finds λόγος.
- */
-function foldDiacritics(s: string): string {
-    return s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[ςךםןףץ]/g, (c) => FINAL_FORMS[c]);
 }
 
 function escapeRegex(s: string): string {
@@ -28,6 +18,22 @@ export interface LexiconSearchOptions {
      * the same word family the text search does.
      */
     gloss?: RegExp;
+    /**
+     * Also list, after every other match, the entries that are the query in
+     * another spelling (see lexicon-spelling.ts), each marked `otherSpelling`.
+     * An English word that a gloss holds gets none; a gloss that only names
+     * the word itself does not make it English ("Chesed, an Israelite"), and
+     * then does not keep the word of that transliteration out either. An
+     * entry already listed because a longer word starts with the query is
+     * listed here again when the whole word is the query respelled: "ki" is
+     * kiy, and fifty other entries start with those letters.
+     */
+    otherSpellings?: boolean;
+}
+
+/** An entry `searchLexicon` found; `otherSpelling` when it is listed as the query in another spelling, which one listed before may be as well. */
+export interface LexiconMatch extends LexiconEntry {
+    otherSpelling?: true;
 }
 
 /**
@@ -36,8 +42,10 @@ export interface LexiconSearchOptions {
  * query as a whole word or phrase ("sin" does not match "sincerely"), or
  * whatever `opts.gloss` accepts. Then, only when no gloss matches, entries
  * whose transliteration has a word starting with the query ("agap" finds
- * agápē). Last, entries with a lemma form starting with it ("αγαπ" finds
- * ἀγάπη), whether or not a gloss matched; in both, exact matches lead
+ * agápē); with `opts.otherSpellings` also beside glosses that only name the
+ * query, but then only those that have it as a word, whole ("ohel", a tent,
+ * beside Ohel). Last, entries with a lemma form starting with it ("αγαπ"
+ * finds ἀγάπη), whether or not a gloss matched; in both, exact matches lead
  * (see closeness below). Query and fields are folded first:
  * lower case, accents, breathings and vowel points dropped, final letters
  * written as usual.
@@ -45,7 +53,7 @@ export interface LexiconSearchOptions {
  * This is a full table scan (~14K rows) - suitable for interactive search with
  * debouncing but not for high-frequency programmatic use.
  */
-export async function searchLexicon(query: string, opts: LexiconSearchOptions = {}): Promise<LexiconEntry[]> {
+export async function searchLexicon(query: string, opts: LexiconSearchOptions = {}): Promise<LexiconMatch[]> {
     const q = foldDiacritics(query.trim()).replace(/\s+/g, ' ');
     // Punctuation alone ("(") is not a word to look for
     if (!/[\p{L}\p{N}]/u.test(q)) return [];
@@ -73,20 +81,39 @@ export async function searchLexicon(query: string, opts: LexiconSearchOptions = 
     const glosses: LexiconEntry[] = [];
     const translits: LexiconEntry[][] = [[], [], []];
     const lemmas: LexiconEntry[][] = [[], [], []];
+    const spelledAs = opts.otherSpellings ? otherSpellingOf(query) : null;
+    const respelled = { whole: [] as LexiconMatch[], part: [] as LexiconMatch[] };
+    let english = false;
+    const respell = (entry: LexiconEntry) => {
+        const as = !english && spelledAs?.(entry);
+        if (as) respelled[as].push({ ...entry, otherSpelling: true });
+    };
     await db.lexicon.each(entry => {
         if (entry.strongsNumber.toLowerCase() === q) { strongs.push(entry); return; }
-        if (glossMatches(entry.gloss)) { glosses.push(entry); return; }
+        if (glossMatches(entry.gloss)) { glosses.push(entry); english ||= !spelledAs?.(entry); return; }
         const translit = foldDiacritics(entry.transliteration).trim();
         if (wordStart.test(translit)) {
-            translits[closeness(translit, translit.split(nonWord).filter(Boolean), q)].push(entry);
+            const rank = closeness(translit, translit.split(nonWord).filter(Boolean), q);
+            translits[rank].push(entry);
+            if (rank === 2) respell(entry);
             return;
         }
         const forms = foldDiacritics(entry.lemma).split(nonWord).filter(Boolean);
         const whole = forms.join(' ');
-        if (whole.startsWith(qLemma) || forms.some(form => form.startsWith(qLemma))) lemmas[closeness(whole, forms, qLemma)].push(entry);
+        if (whole.startsWith(qLemma) || forms.some(form => form.startsWith(qLemma))) {
+            const rank = closeness(whole, forms, qLemma);
+            lemmas[rank].push(entry);
+            if (rank < 2) return;
+        }
+        respell(entry);
     });
     // An English word should not also offer mustard for "sin" (sinapi). A
     // lemma match stays: a few glosses cite a Greek or Hebrew word
     // ("with G2192 (ἔχω)"), and typing that word must still find its entry.
-    return [...strongs, ...glosses, ...(glosses.length > 0 ? [] : translits.flat()), ...lemmas.flat()];
+    // Where the glosses only name the word ("Ohel, an Israelite") it is not
+    // English, and ohel, a tent, stays beside the name; a word that merely
+    // begins with it does not: beside Sina, sinapi is as wrong as for "sin".
+    const beside = glosses.length > 0 ? translits.slice(0, 2) : translits;
+    return [...strongs, ...glosses, ...(english ? [] : beside.flat()), ...lemmas.flat(),
+        ...(english ? [] : [...respelled.whole, ...respelled.part])];
 }

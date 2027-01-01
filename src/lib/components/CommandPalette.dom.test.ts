@@ -85,6 +85,36 @@ describe('CommandPalette index ownership (issue #164)', () => {
     });
 });
 
+describe('CommandPalette verse search after a change of translation', () => {
+    const indexOf = (id: string) => ({ search: () => [{ id }] });
+    const found = () => [...document.querySelectorAll('.verse-icon')].map((i) => i.closest('.result-item')!.querySelector('.result-sublabel')!.textContent);
+
+    it('answers from the new translation, though the index of the one before is still being built', async () => {
+        let built!: () => void;
+        const [kjv, web] = [indexOf('John.3.16.KJV'), indexOf('John.3.16.WEB')];
+        (manager.getOrBuildIndex as ReturnType<typeof vi.fn>).mockImplementation((id: string) => (id === 'KJV' ? new Promise((r) => { built = () => r(kjv); }) : Promise.resolve(web)));
+        try {
+            render(CommandPalette);
+            await toggle();
+            await waitFor(() => expect(built).toBeTypeOf('function'));
+            await toggle();
+            prefs.value.activeTranslation = 'WEB';
+            await toggle();
+            await fireEvent.input(await screen.findByPlaceholderText(/Search verses, books, or notes/), { target: { value: 'world' } });
+            await waitFor(() => expect(found()).toEqual(['text of John.3.16.WEB']));
+
+            built();
+            await new Promise((r) => setTimeout(r, 20));
+            await fireEvent.input(screen.getByPlaceholderText(/Search verses, books, or notes/), { target: { value: 'the world' } });
+            await new Promise((r) => setTimeout(r, 200));
+            expect(found()).toEqual(['text of John.3.16.WEB']);
+            expect(manager.releaseIndex.mock.calls).toEqual([['KJV']]);
+        } finally {
+            manager.getOrBuildIndex.mockImplementation(async () => ({ search: () => verseHits.ids.map((id) => ({ id })) }));
+        }
+    });
+});
+
 describe('CommandPalette note search (issue #47)', () => {
     const note = (id: string, verseStart: string, data: string, tags: string[] = []): Annotation => ({
         id, type: 'note', book: verseStart.split('.')[0], verseStart, verseEnd: verseStart, data, tags, created: 1, modified: 1, synced: false,
@@ -235,5 +265,39 @@ describe('CommandPalette Open commentary (issue #570)', () => {
         expect(ui.commentaryRequest).toBe(before + 1);
         expect(nav.goto).not.toHaveBeenCalled();
         expect(screen.queryByPlaceholderText(/Search verses, books, or notes/)).toBeNull();
+    });
+});
+
+describe('CommandPalette focus when it closes (issue #515)', () => {
+    async function openFrom(opener: HTMLElement) {
+        document.body.append(opener);
+        opener.focus();
+        render(CommandPalette);
+        await toggle();
+        await waitFor(() => expect(document.activeElement?.tagName).toBe('INPUT'));
+        return opener;
+    }
+    const opener = () => document.createElement('button');
+
+    it('goes back to what had it, on Escape and on the shortcut', async () => {
+        const button = await openFrom(opener());
+        await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+        expect(document.querySelector('.palette')).toBeNull();
+        expect(document.activeElement).toBe(button);
+        await toggle();
+        await waitFor(() => expect(document.activeElement?.tagName).toBe('INPUT'));
+        await toggle();
+        expect(document.activeElement).toBe(button);
+        button.remove();
+    });
+
+    it('does not after a jump, which goes somewhere itself', async () => {
+        const button = await openFrom(opener());
+        await fireEvent.input(document.activeElement!, { target: { value: 'John 3:16' } });
+        await waitFor(() => expect(screen.getByText('Jump to reference')).toBeTruthy());
+        await fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+        expect(nav.goto).toHaveBeenCalled();
+        expect(document.activeElement).not.toBe(button);
+        button.remove();
     });
 });

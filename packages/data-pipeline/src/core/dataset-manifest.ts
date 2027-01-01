@@ -6,7 +6,8 @@
  * so the hash is stable whatever the part layout. The version is derived
  * from that hash: regenerating from identical inputs yields an identical
  * manifest. The client stores id + version + contentHash as the installed
- * identity without re-hashing anything in the browser.
+ * identity. It never computes the content hash; what it checks is the hash
+ * of each published file (`fileHashes`), before it installs any of it.
  */
 
 import fs from 'node:fs';
@@ -221,6 +222,7 @@ export function publishDatasets(opts: PublishOptions): PublishResult {
             recordCount: records.length,
             bytes,
             files,
+            fileHashes: files.map((f) => sha256File(path.join(destDir, f))),
             ...(def.translation ? { books: countByBook(records), translation: def.translation } : {}),
             ...(derivedFrom ? { derivedFrom } : {}),
             ...(def.contentFormat ? { contentFormat: def.contentFormat } : {}),
@@ -265,6 +267,9 @@ export function validateManifest(manifest: DatasetManifest, destDir: string): st
         if (ids.has(entry.id)) problems.push(`duplicate dataset id "${entry.id}"`);
         ids.add(entry.id);
         if (entry.files.length === 0) problems.push(`"${entry.id}" lists no files`);
+        if (entry.fileHashes && entry.fileHashes.length !== entry.files.length) problems.push(`"${entry.id}" lists ${entry.files.length} files and ${entry.fileHashes.length} hashes`);
+        // The app ignores a manifest that lists one, so a deploy of it would update nobody and install nothing
+        if (entry.translation && entry.recordCount === 0) problems.push(`"${entry.id}" is a translation without verses`);
         if (!resources.has(entry.resourceId)) problems.push(`"${entry.id}" belongs to resource "${entry.resourceId}", which the manifest does not describe`);
         owned.add(entry.resourceId);
         for (const file of entry.files) {

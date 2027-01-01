@@ -58,7 +58,7 @@ describe('SelectionToolbar', () => {
         expect(screen.getByText(`${(3).toLocaleString()} verses selected`)).toBeTruthy();
         pane.selectedVerses = [2];
         await waitFor(() => expect(screen.getByText(`${(1).toLocaleString()} verse selected`)).toBeTruthy());
-        expect(document.querySelector('#scratch-pad-send')).toBeNull();
+        expect(document.querySelector('.scratch-send')).toBeNull();
         expect(document.querySelector('.selection-toolbar .action-btn:last-child')?.textContent?.trim()).toBe('Clear');
     });
 
@@ -86,7 +86,7 @@ describe('SelectionToolbar', () => {
         expect(document.querySelector('.theme-popover')).toBeNull();
         await fireEvent.click(screen.getByRole('button', { name: /Theme/ }));
         const input = await waitFor(() => screen.getByPlaceholderText('Theme, e.g. covenant') as HTMLInputElement);
-        await waitFor(() => expect(document.querySelector('#theme-suggestions option')?.getAttribute('value')).toBe('Covenant'));
+        await waitFor(() => expect(document.querySelector('.theme-popover datalist option')?.getAttribute('value')).toBe('Covenant'));
         expect((screen.getByRole('button', { name: 'Tag' }) as HTMLButtonElement).disabled).toBe(true);
 
         await fireEvent.input(input, { target: { value: 'Covenant' } });

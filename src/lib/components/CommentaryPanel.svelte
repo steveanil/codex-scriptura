@@ -2,7 +2,8 @@
     import { tick, untrack } from 'svelte';
     import { bookDisplayName, commentaryLemma, parseCommentaryMarkdown, sourceLocatorUrl, type CommentaryEntry, type ResourceDescriptor } from '@codex-scriptura/core';
     import { getCommentaryForChapter, getInstalledCommentaries } from '@codex-scriptura/db';
-    import { getDataManifest, commentaryCatalog } from '$lib/data-manifest';
+    import { getDataManifest, refreshDataManifest, commentaryCatalog } from '$lib/data-manifest';
+    import { retryDataset } from '$lib/seed';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import {
         answerReader, choosePassage, chooseResource, joinReader, lemmaPreview, newPlace, passageNames, rangeLabel, readerLine, resolvePassage, samePlace, selectedPassages, takeBack,
@@ -76,15 +77,65 @@
         place = next;
     }
 
-    let catalog = $state<{ datasetId: string; resource: ResourceDescriptor }[] | null>(null);
+    type Listed = { datasetId: string; resource: ResourceDescriptor };
+    let catalog = $state.raw<Listed[] | null>(null);
     let catalogFailed = $state<string | null>(null);
+    /** What is new goes at the end: with none chosen the first is the one being read, and it must stay that. */
+    const extend = (list: Listed[], more: Listed[]) => [...list, ...more.filter((m) => !list.some((c) => c.datasetId === m.datasetId))];
+    // What is installed shows at once. The manifest is fetched, which can take long or fail, and adds the rest (issue #596)
+    async function readList(ask: typeof getDataManifest) {
+        const installed = getInstalledCommentaries();
+        const known = (list: Listed[]) => { catalog = list; catalogFailed = null; };
+        installed.then((held) => { if (held.length > 0) known(extend(catalog ?? [], held)); }, () => {});
+        try {
+            const m = await ask();
+            const listed = m ? commentaryCatalog(m).map((c) => ({ datasetId: c.entry.id, resource: c.resource })) : await installed;
+            // Its descriptors are the newer ones
+            if (m || listed.length > 0) known(extend((catalog ?? []).map((c) => listed.find((l) => l.datasetId === c.datasetId) ?? c), listed));
+            else if (catalog === null) catalogFailed = 'The library data could not be reached.';
+        } catch (err) {
+            if (catalog === null) catalogFailed = String(err);
+        }
+    }
+    // Once when it opens, and again with a later run: the connection is back
+    const running = $derived(datasetStatus.phase === 'enhancing');
+    let read = false;
     $effect(() => {
-        // The manifest is fetched, so with no network the list comes from what is installed
-        getDataManifest()
-            .then(async (m) => {
-                catalog = m ? commentaryCatalog(m).map((c) => ({ datasetId: c.entry.id, resource: c.resource })) : await getInstalledCommentaries();
-            })
-            .catch((err) => { catalogFailed = String(err); });
+        if (!running && read) return;
+        read = true;
+        untrack(() => { void readList(getDataManifest); });
+    });
+    let retryingList = $state(false);
+    async function retryList() {
+        if (retryingList) return;
+        retryingList = true;
+        await readList(refreshDataManifest);
+        retryingList = false;
+        if (!current) return;
+        // The run that could not reach the library installed nothing either. From the manifest this list was
+        // made of, so a deploy that lands now cannot put another text under what is said of this one
+        if (!datasetStatus.isInstalled(current.datasetId)) void retryDataset(current.datasetId, getDataManifest);
+        // The button goes away with the error
+        focusRef();
+    }
+    // Another copy of a listed commentary can land under this list: by the Retry in its place, which asks for a new
+    // manifest because a deploy renames the files, or by another tab. What is said of it is stored with the text
+    const copies = new Map<string, string | undefined>();
+    let listReads = 0;
+    $effect(() => {
+        let landed = false;
+        for (const { datasetId: id } of catalog ?? []) {
+            const copy = datasetStatus.copyOf(id);
+            if (copies.has(id) && copy && copy !== copies.get(id)) landed = true;
+            copies.set(id, copy);
+        }
+        if (!landed) return;
+        const read = ++listReads;
+        getInstalledCommentaries().then((held) => {
+            if (read !== listReads || !catalog) return;
+            const list = catalog.map((c) => held.find((h) => h.datasetId === c.datasetId) ?? c);
+            if (JSON.stringify(list) !== JSON.stringify(catalog)) catalog = list;
+        }, () => {});
     });
     const resourceId = $derived(place.resourceId);
     const current = $derived(catalog?.find((c) => c.resource.id === resourceId) ?? catalog?.[0] ?? null);
@@ -100,14 +151,34 @@
     const panelChapter = $derived(place.chapter);
     const bookName = $derived(bookDisplayName(panelBook));
     const want = $derived(current && datasetStatus.isInstalled(current.datasetId) ? `${current.resource.id}|${panelBook}.${panelChapter}` : '');
+    // An update replaces the entries under the reader; they are read again in place, with the old ones up until then
+    const copy = $derived(current ? datasetStatus.copyOf(current.datasetId) : undefined);
     let loaded = $state<{ key: string; rows?: CommentaryEntry[]; error?: string } | null>(null);
     $effect(() => {
+        void copy;
         const key = want, c = current, book = panelBook, ch = panelChapter;
         if (!key || !c) return;
+        // The key does not say which copy was read, so the answer that counts is the one to the newest question
+        let newest = true;
         getCommentaryForChapter(book, ch, c.resource.id).then(
-            (rows) => { if (key === want) loaded = { key, rows }; },
-            (err) => { if (key === want) loaded = { key, error: String(err) }; },
+            (rows) => {
+                if (!newest) return;
+                // The same passage again, with other words above the line being read: that line stays where it is.
+                // Its paragraph is found by its text, since one may have come or gone above, or by its place if it changed itself
+                const el = scroller, shown = view;
+                const top = el && loaded?.key === key && entry && !outlineShown ? topBlock(el) : null;
+                const words = top ? blocksOf(el!)[top.block].textContent : null;
+                loaded = { key, rows };
+                if (top) tick().then(() => {
+                    if (view !== shown) return;
+                    const blocks = blocksOf(el!);
+                    const moved = blocks[top.block]?.textContent === words ? -1 : blocks.findIndex((b) => b.textContent === words);
+                    toBlock(el!, moved < 0 ? top : { ...top, block: moved });
+                });
+            },
+            (err) => { if (newest) loaded = { key, error: String(err) }; },
         );
+        return () => { newest = false; };
     });
     const settled = $derived(loaded && loaded.key === want ? loaded : null);
     const entries = $derived(settled?.rows ?? []);
@@ -284,6 +355,18 @@
     // ─── Scroll: a move starts at the top, a return restores the block that was at the top ───
     let scroller = $state<HTMLDivElement>();
     const blocksOf = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('.entry .commentary > p, .entry .commentary > blockquote, .entry .commentary > h4')];
+    /** The block at the top of the view and how far it is scrolled past; null at the very top. */
+    function topBlock(el: HTMLElement): CommentaryPlace['top'] {
+        if (el.scrollTop <= 0) return null;
+        const viewTop = el.getBoundingClientRect().top;
+        const blocks = blocksOf(el);
+        const i = blocks.findIndex((b) => b.getBoundingClientRect().bottom > viewTop);
+        return i < 0 ? null : { block: i, offset: Math.round(viewTop - blocks[i].getBoundingClientRect().top) };
+    }
+    function toBlock(el: HTMLElement, top: NonNullable<CommentaryPlace['top']>) {
+        const b = blocksOf(el)[top.block];
+        if (b) el.scrollTop += b.getBoundingClientRect().top - el.getBoundingClientRect().top + top.offset;
+    }
     const view = $derived(`${want}|${entry?.id ?? ''}|${outlineShown}`);
     $effect(() => {
         void view;
@@ -300,8 +383,7 @@
             // Until the block is back in place, a scroll event is the old view's
             restoring = true;
             tick().then(() => {
-                const b = blocksOf(el)[top.block];
-                if (b) el.scrollTop += b.getBoundingClientRect().top - el.getBoundingClientRect().top + top.offset;
+                toBlock(el, top);
                 restoring = false;
             });
         });
@@ -313,14 +395,7 @@
     function onScroll() {
         const el = scroller;
         if (!el || restoring || outlineShown || !entry) return;
-        let top: CommentaryPlace['top'] = null;
-        if (el.scrollTop > 0) {
-            const viewTop = el.getBoundingClientRect().top;
-            const blocks = blocksOf(el);
-            const i = blocks.findIndex((b) => b.getBoundingClientRect().bottom > viewTop);
-            if (i >= 0) top = { block: i, offset: Math.round(viewTop - blocks[i].getBoundingClientRect().top) };
-        }
-        pendingTop = top;
+        pendingTop = topBlock(el);
         clearTimeout(topTimer);
         topTimer = setTimeout(commitTop, 150);
     }
@@ -358,7 +433,7 @@
     {#if catalogFailed || catalog === null || !current}
         <div class="panel-state">
             {#if catalogFailed}
-                <InlineError message="The commentary list could not be read." detail={catalogFailed} />
+                <InlineError message="The commentary list could not be read." detail={catalogFailed} onRetry={retryList} retrying={retryingList} />
             {:else if catalog === null}
                 <p class="note" role="status">Loading the commentary list</p>
             {:else}
@@ -419,9 +494,10 @@
                                 <p class="byline">
                                     {current.resource.license.name}{#if sources.length}{sources.length === 1 ? ' · source: ' : ' · sources: '}{/if}{#each sources as p, i (p.sourceId)}{i ? ', ' : ''}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.name}</a>{/each}
                                 </p>
+                                {#if current.resource.description}<p class="note description">{current.resource.description}</p>{/if}
                                 {#if hasProvenance}
                                     <p class="note provenance-note">
-                                        This text was read from scans by OCR. A margin citation is the OCR's reading unless it is marked as checked against the page; each excerpt links to the page it was read from.
+                                        A margin citation is the OCR's reading unless it is marked as checked against the page; each excerpt links to the page it was read from.
                                     </p>
                                 {/if}
                             </details>
@@ -548,7 +624,7 @@
     .ref-place { flex: none; white-space: nowrap; font-weight: 400; color: var(--color-text-secondary); }
     .passage-ref svg { flex: none; margin-left: auto; color: var(--color-text-secondary); }
     .follow-toggle { padding: 0 var(--space-2); font-family: var(--font-ui); font-size: 0.75rem; font-weight: 500; }
-    .follow-toggle[aria-pressed='true'] { color: var(--color-accent); background: var(--color-accent-subtle); border-color: var(--color-accent); }
+    .follow-toggle[aria-pressed='true'] { color: var(--color-text-primary); background: var(--color-accent-subtle); border-color: var(--color-accent); }
     .follow-toggle[aria-pressed='false'] { border-color: var(--color-border); }
 
     .reader-line {
@@ -632,6 +708,7 @@
 
     .resource h3 { margin: 0; font-size: var(--font-size-base, 1rem); font-weight: 600; }
     .byline, .note { margin: var(--space-1) 0 0; font-size: 0.75rem; color: var(--color-text-secondary); }
+    .description { margin: var(--space-2) 0 0; line-height: 1.5; }
     .provenance-note { margin: var(--space-2) 0 0; padding: var(--space-2) var(--space-3); border-left: 2px solid var(--color-border); }
     .resource { margin-bottom: var(--space-3); }
     .resource-pick { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); font-size: 0.75rem; color: var(--color-text-secondary); }
@@ -661,7 +738,7 @@
     .row-head { display: flex; align-items: baseline; gap: var(--space-2); }
     .row-ref { font-family: var(--font-mono, monospace); font-size: 0.75rem; font-weight: 600; }
     /* Echoes the outline a selected verse has in the Bible text, and is not the current row's fill */
-    .row-mark { flex: none; padding: 0 4px; font-size: 0.6875rem; line-height: 1.4; white-space: nowrap; color: var(--color-accent); border: 1px solid var(--color-accent); border-radius: var(--radius-xs); }
+    .row-mark { flex: none; padding: 0 4px; font-size: 0.6875rem; line-height: 1.4; white-space: nowrap; color: var(--color-text-primary); border: 1px solid var(--color-accent); border-radius: var(--radius-xs); }
     .row-count { margin-left: auto; font-size: 0.75rem; color: var(--color-text-secondary); white-space: nowrap; }
     .row-lemma { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; font-size: 0.75rem; line-height: 1.5; color: var(--color-text-secondary); }
 

@@ -531,7 +531,8 @@ await ctx.route('**/data/manifest.json', async (route) => {
     const catena = manifest.resources.find((r) => r.id === 'catena-aurea');
     const dataset = manifest.datasets.find((d) => d.id === 'commentary:catena-aurea');
     manifest.resources.push({ ...catena, id: FIX.resource, title: 'Fixture Commentary', author: 'Fixture Author', publisher: 'Fixture Press, 1900', description: 'A second commentary for the switcher test', provenance: [{ ...catena.provenance[0], sourceId: 'fixture-source', name: 'Fixture source', url: 'https://example.org/fixture' }] });
-    manifest.datasets.push({ ...dataset, id: FIX.dataset, resourceId: FIX.resource, version: 'fixture00001', contentHash: 'f'.repeat(64), recordCount: entries.length, bytes: JSON.stringify(entries).length, files: [FIX.file] });
+    // The Catena's own hashes are not this file's
+    manifest.datasets.push({ ...dataset, fileHashes: undefined, id: FIX.dataset, resourceId: FIX.resource, version: 'fixture00001', contentHash: 'f'.repeat(64), recordCount: entries.length, bytes: JSON.stringify(entries).length, files: [FIX.file] });
     await route.fulfill({ json: manifest });
 });
 await ctx.route(`**/data/${FIX.file}`, (route) => route.fulfill({ json: entries }));

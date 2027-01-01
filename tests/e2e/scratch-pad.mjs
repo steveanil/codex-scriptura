@@ -68,8 +68,8 @@ check('content survives navigation', (await padText().inputValue()).includes('my
 
 // ── Send a selected verse (now in Gen 2) ──
 await page.click('.verse[data-verse="1"]');
-await page.waitForSelector('#scratch-pad-send', { timeout: 10000 });
-await page.click('#scratch-pad-send');
+await page.waitForSelector('.scratch-send', { timeout: 10000 });
+await page.click('.scratch-send');
 await padHolds('> - Gen 2:1 (');
 const afterSend = await padText().inputValue();
 check('sent verse lands as a quoted block', afterSend.includes('> - Gen 2:1 ('), afterSend.slice(-80));

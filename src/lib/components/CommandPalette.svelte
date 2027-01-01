@@ -20,6 +20,7 @@
     // Lazy search index - rebuilt whenever the active translation changes
     let searchIndex = $state<SearchIndex | null>(null);
     let indexBuilding = $state(false);
+    /** The translation the palette last asked an index for: it holds that one, or it is on its way. */
     let indexedTranslation: string | null = null;
 
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -50,7 +51,7 @@
     // ── Index ─────────────────────────────────────────────
     async function buildIndex() {
         const activeTranslation = preferences.value?.activeTranslation ?? 'KJV';
-        if (indexBuilding) return;
+        if (indexBuilding && indexedTranslation === activeTranslation) return;
 
         // Asked on every open: the manager hands back the held index when it
         // is still current and a fresh one after a translation switch, a
@@ -59,25 +60,28 @@
             // The palette holds one index at a time; give the old translation's back
             releaseIndex(indexedTranslation);
             searchIndex = null;
-            indexedTranslation = null;
         }
+        indexedTranslation = activeTranslation;
         indexBuilding = searchIndex === null;
+        let index: SearchIndex | null = null;
         try {
-            searchIndex = await getOrBuildIndex(activeTranslation);
-            indexedTranslation = activeTranslation;
+            index = await getOrBuildIndex(activeTranslation);
         } catch (err) {
             // Navigation and note results still work without verse search
             console.error(`Search index build failed for ${activeTranslation}`, err);
-            searchIndex = null;
-            indexedTranslation = null;
-        } finally {
-            indexBuilding = false;
         }
+        // The reader changed translation while it was built, and the palette has asked for that one
+        if (indexedTranslation !== activeTranslation) return;
+        searchIndex = index;
+        indexBuilding = false;
         if (query.trim().length >= 3) computeResults();
     }
 
     // ── Open / Close ──────────────────────────────────────
+    /** What had the focus when it opened. */
+    let opener: Element | null = null;
     function open() {
+        opener = document.activeElement;
         isOpen = true;
         query = '';
         navResults = [];
@@ -102,6 +106,12 @@
         noteResults = [];
     }
 
+    /** Closed from the keyboard without going anywhere: the field takes the focus with it, so hand it back. */
+    function dismiss() {
+        close();
+        if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    }
+
     // Open on request from the visible search affordance (known-issues #31).
     // ui.commandPaletteRequest is a one-shot counter; comparing against the
     // last handled value (plain variable, untracked) means each increment
@@ -118,12 +128,12 @@
     function handleGlobalKeydown(e: KeyboardEvent) {
         if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
             e.preventDefault();
-            isOpen ? close() : open();
+            isOpen ? dismiss() : open();
         }
     }
 
     function handlePaletteKeydown(e: KeyboardEvent) {
-        if (e.key === 'Escape') { close(); return; }
+        if (e.key === 'Escape') { dismiss(); return; }
         const total = allResults.length;
         if (total === 0) return;
         if (e.key === 'ArrowDown') {

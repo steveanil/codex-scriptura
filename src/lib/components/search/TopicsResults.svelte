@@ -27,11 +27,11 @@
         return topic.seeAlso.filter((slug) => !topic.sections.some((s) => s.seeAlso.includes(slug)));
     });
 
-    let topicsInstalled = $derived(datasetStatus.isInstalled('naves-topics'));
+    let topicsCopy = $derived(datasetStatus.copyOf('naves-topics'));
 
     $effect(() => {
         void seq;
-        void topicsInstalled;
+        void topicsCopy;
         untrack(() => { void run(); });
     });
 
@@ -250,13 +250,13 @@
         color: var(--color-text-muted);
     }
     .seealso-chip {
-        padding: 3px 10px;
+        padding: 2px 9px;
         background: var(--color-accent-subtle);
-        border: none;
+        border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
         border-radius: var(--radius-pill);
         font-family: var(--font-ui);
         font-size: var(--font-size-xs);
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         cursor: pointer;
         text-transform: capitalize;
     }

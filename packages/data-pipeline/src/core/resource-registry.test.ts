@@ -132,7 +132,7 @@ describe('resource registry (issue #51)', () => {
     it('lets a mixed-license resource state the license that governs the whole', () => {
         const xrefs = describeResource(getResourceDefinition('cross-references'), 'v1');
         expect(xrefs.license.spdx).toBe('CC-BY-SA-4.0');
-        expect(xrefs.provenance.map((p) => p.license)).toEqual(['CC-BY-4.0', 'BSD-2-Clause', 'CC-BY-SA-4.0']);
+        expect(xrefs.provenance.map((p) => p.license)).toEqual(['CC-BY-4.0', 'BSD-2-Clause', 'CC-BY-SA-4.0', 'CC-BY-4.0']);
         const oeb = describeResource(getResourceDefinition('oeb'), 'v1');
         expect(oeb.license).toMatchObject({ spdx: 'CC0-1.0', name: 'Public domain (CC0)' });
     });

@@ -5,12 +5,12 @@ import { toCommentaryEntry } from '@codex-scriptura/core';
 import { db, commentaryPlan, getCommentaryForChapter, installDatasetStream, removeCommentaryData, singlePart } from './index.js';
 
 const hash = (seed: string) => seed.padEnd(64, '0');
-const entry = (id: string, seed: string): DatasetManifestEntry =>
-    ({ id, version: seed.padEnd(12, '0'), contentHash: hash(seed), recordCount: 1, files: [`${id}.json`], resourceId: id.replace('commentary:', ''), contentFormat: 'codex-commentary-markdown/1' });
+const entry = (id: string, seed: string, recordCount: number): DatasetManifestEntry =>
+    ({ id, version: seed.padEnd(12, '0'), contentHash: hash(seed), recordCount, files: [`${id}.json`], resourceId: id.replace('commentary:', ''), contentFormat: 'codex-commentary-markdown/1' });
 const raw = (id: string, startRef: string, endRef: string): RawCommentaryEntry => ({ id, startRef, endRef, content: `On ${startRef}` });
 
 async function install(resourceId: string, records: RawCommentaryEntry[], seed = 'a') {
-    const e = entry(`commentary:${resourceId}`, seed);
+    const e = entry(`commentary:${resourceId}`, seed, records.length);
     return installDatasetStream(e, commentaryPlan(resourceId), singlePart(records.map((r) => toCommentaryEntry(r, resourceId))), undefined, resourceId);
 }
 

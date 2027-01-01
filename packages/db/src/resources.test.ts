@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { DatasetManifest, DatasetManifestEntry, ResourceDescriptor } from '@codex-scriptura/core';
-import { db, getInstalledResourceIds, getResource, getResources, syncResourceCatalog } from './index.js';
+import { db, describeInstalled, getInstalledResourceIds, getResource, getResources, syncResourceCatalog } from './index.js';
 
 const hash = (seed: string) => seed.padEnd(64, '0');
 const entry = (id: string, resourceId: string): DatasetManifestEntry =>
@@ -52,6 +52,18 @@ describe('syncResourceCatalog (issue #51)', () => {
         expect((await getResource('kjv'))?.version).toBe('r2');
     });
 
+    it('says whether a descriptor came, changed or went, and writes none that did not', async () => {
+        const kjv = (version: string) => manifest([resource('kjv', version)], [entry('translation:kjv', 'kjv')]);
+        expect(await syncResourceCatalog(kjv('r1'))).toBe(true);
+        const put = vi.spyOn(db.resources, 'bulkPut');
+        expect(await syncResourceCatalog(kjv('r1'))).toBe(false);
+        expect(put).not.toHaveBeenCalled();
+        expect(await syncResourceCatalog(kjv('r2'))).toBe(true);
+        expect(await syncResourceCatalog(manifest([resource('web')], [entry('translation:web', 'web')]))).toBe(true);
+        expect(put.mock.calls.map(([rows]) => rows.map((r) => r.id))).toEqual([['kjv'], ['web']]);
+        put.mockRestore();
+    });
+
     it('drops a descriptor the deploy no longer ships, unless its content is still installed', async () => {
         await db.datasets.put({ id: 'translation:web', version: 'v1', contentHash: hash('c'), installedAt: 1, recordCount: 1, resourceId: 'web' });
         await syncResourceCatalog(manifest([resource('kjv'), resource('web'), resource('oeb')], [entry('translation:kjv', 'kjv'), entry('translation:web', 'web'), entry('translation:oeb', 'oeb')]));
@@ -59,5 +71,29 @@ describe('syncResourceCatalog (issue #51)', () => {
 
         await syncResourceCatalog(manifest([resource('kjv')], [entry('translation:kjv', 'kjv')]));
         expect((await getResources()).map((r) => r.id).sort()).toEqual(['kjv', 'web']);
+    });
+});
+
+describe('describeInstalled, for one dataset installed by hand', () => {
+    const receipt = (id: string, copy: string, resourceId?: string) => ({ id, version: 'v1', contentHash: hash(copy), installedAt: 1, recordCount: 1, ...(resourceId ? { resourceId } : {}) });
+    const deploy = manifest([resource('kjv', 'new'), resource('web', 'new'), resource('people', 'new'), resource('ylt', 'new'), resource('oeb', 'new')],
+        [entry('translation:kjv', 'kjv'), entry('translation:web', 'web'), entry('persons', 'people'), entry('places', 'people'), entry('translation:ylt', 'ylt'), entry('translation:oeb', 'oeb')]);
+    const described = async () => Object.fromEntries((await getResources()).map((r) => [r.id, r.version]));
+
+    it('describes it, and of the rest only what has no descriptor and is held in this very copy', async () => {
+        await db.resources.bulkPut([resource('kjv', 'old'), resource('web', 'old')]);
+        // The WEB is another copy, the YLT the same; of the people one dataset is and one is not; there is no OEB
+        await db.datasets.bulkPut([receipt('translation:kjv', 'a', 'kjv'), receipt('translation:web', 'z', 'web'), receipt('persons', 'a'), receipt('places', 'z'), receipt('translation:ylt', 'a')]);
+        await describeInstalled(deploy, 'translation:kjv');
+        expect(await described()).toEqual({ kjv: 'new', web: 'old', ylt: 'new' });
+        expect((await db.datasets.toArray()).map((r) => [r.id, r.resourceId])).toEqual([['persons', 'people'], ['places', undefined], ['translation:kjv', 'kjv'], ['translation:web', 'web'], ['translation:ylt', 'ylt']]);
+    });
+
+    it('changes nothing about it while the device holds another copy, or none', async () => {
+        await db.resources.bulkPut([resource('web', 'old'), resource('oeb', 'old')]);
+        await db.datasets.put(receipt('translation:web', 'z', 'web'));
+        await describeInstalled(deploy, 'translation:web');
+        await describeInstalled(deploy, 'translation:oeb');
+        expect(await described()).toEqual({ web: 'old', oeb: 'old' });
     });
 });

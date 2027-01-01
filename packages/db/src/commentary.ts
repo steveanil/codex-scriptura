@@ -10,10 +10,16 @@ import type { StreamInstallPlan } from './datasets.js';
 
 const BATCH = 2_000;
 
-/** Install plan for one commentary resource's entries: its own rows only. Records arrive already validated and stamped (toCommentaryEntry). */
-export function commentaryPlan(resourceId: string): StreamInstallPlan<CommentaryEntry> {
+/**
+ * Install plan for one commentary resource's entries: its own rows only.
+ * Records arrive already validated and stamped (toCommentaryEntry). The
+ * `descriptor` is stored with the receipt or not at all: a commentary
+ * installed without it could not be found again with no network.
+ */
+export function commentaryPlan(resourceId: string, descriptor?: ResourceDescriptor): StreamInstallPlan<CommentaryEntry> {
     return {
-        tables: [db.commentaryEntries],
+        tables: [db.commentaryEntries, db.resources],
+        finish: async () => { if (descriptor) await db.resources.put(descriptor); },
         clear: () => db.commentaryEntries.where('resourceId').equals(resourceId).delete(),
         insertPart: async (records, report) => {
             for (let i = 0; i < records.length; i += BATCH) {
@@ -22,6 +28,9 @@ export function commentaryPlan(resourceId: string): StreamInstallPlan<Commentary
             }
             return records.length;
         },
+        keyOf: (e) => e.id,
+        stored: () => db.commentaryEntries.where('resourceId').equals(resourceId).count(),
+        keepUntilReplaced: 'in-one-file',
     };
 }
 

@@ -349,7 +349,7 @@ describe('isVerseInAnnotation', () => {
 describe('footnote callouts (issue #39)', () => {
     const opts = { redLetters: false };
     const call = (i: number, letter: string) =>
-        `<sup class="fn-call" role="button" tabindex="0" data-note="${i}" aria-expanded="false" aria-label="Footnote ${letter}">${letter}</sup>`;
+        `<sup class="fn-call" role="button" tabindex="-1" data-note="${i}" aria-expanded="false" aria-label="Footnote ${letter}">${letter}</sup>`;
     /** The text with each callout reduced to [letter], for readable placement assertions. */
     const placed = (html: string) => stripTags(html.replace(/<sup class="fn-call"[^>]*>([a-z]+)<\/sup>/g, '[$1]'));
 
@@ -455,5 +455,18 @@ describe('rowVerseFor', () => {
 
     it('a record of its own wins over a bridge that also covers the verse', () => {
         expect(rowVerseFor([rec(15, 16), rec(16)], 16)).toBe(16);
+    });
+});
+
+describe('names as controls (issue #515)', () => {
+    const noah: EntityRef = { id: 'noah', type: 'lineage', name: 'Noah' };
+    const abram: EntityRef = { id: 'abram', type: 'person', name: 'Abram' };
+    const roles = (html: string) => [...html.matchAll(/<mark class="([^"]*)"( role="button" tabindex="-1")? data/g)].map((m) => [m[1], !!m[2]]);
+
+    it('a lineage name always is one, any other only while pressing it opens it, and none is a Tab stop', () => {
+        const text = 'Noah and Abram';
+        expect(roles(renderVerseHtml(text, [noah, abram], undefined, { redLetters: false }))).toEqual([['entity lineage', true], ['entity', false]]);
+        expect(roles(renderVerseHtml(text, [noah, abram], undefined, { redLetters: false, openNames: true }))).toEqual([['entity lineage', true], ['entity', true]]);
+        expect(renderVerseHtml(text, [noah, abram], undefined, { redLetters: false, openNames: true })).not.toContain('tabindex="0"');
     });
 });

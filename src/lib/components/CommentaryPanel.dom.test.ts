@@ -5,13 +5,14 @@ import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { commentaryBlockKeys, toCommentaryEntry, type DatasetManifest, type RawCommentaryEntry } from '@codex-scriptura/core';
 import { db, type getCommentaryForChapter as GetChapter } from '@codex-scriptura/db';
 import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
+import { retryDataset } from '$lib/seed';
 import type { CommentaryPlace } from '$lib/commentary-reading';
 import CommentaryPanel from './CommentaryPanel.svelte';
 
 vi.mock('$lib/seed', () => ({ retryDataset: vi.fn() }));
 // A promise here holds the list back until the test settles it
 let manifest: DatasetManifest | null | Promise<DatasetManifest | null> = null;
-vi.mock('$lib/data-manifest', async (original) => ({ ...(await original<typeof import('$lib/data-manifest')>()), getDataManifest: async () => manifest }));
+vi.mock('$lib/data-manifest', async (original) => ({ ...(await original<typeof import('$lib/data-manifest')>()), getDataManifest: async () => manifest, refreshDataManifest: async () => manifest }));
 // A test can stand in for the chapter query to hold it pending or make it fail; otherwise the real one runs
 let chapterQuery: typeof GetChapter | null = null;
 vi.mock('@codex-scriptura/db', async (original) => {
@@ -58,7 +59,7 @@ beforeEach(async () => {
     await db.resources.clear();
     await db.commentaryEntries.bulkPut(raw.map((e) => toCommentaryEntry(e, RESOURCE)));
 });
-afterEach(() => { cleanup(); chapterQuery = null; });
+afterEach(() => { cleanup(); chapterQuery = null; vi.mocked(retryDataset).mockClear(); });
 
 describe('CommentaryPanel (issues #366, #537)', () => {
     it('shows one passage under a passage bar, and the outline holds every passage with the work\'s author, source and licence', async () => {
@@ -99,11 +100,88 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         expect(container.textContent).not.toContain('carries no commentary');
     });
 
-    it('with no manifest and nothing installed, says the build carries no commentary', async () => {
-        manifest = null;
-        await db.resources.clear();
+    it('shows an installed commentary while the manifest is still out, and keeps showing it when more are listed', async () => {
+        await db.resources.put(resource(RESOURCE, 'Catena Aurea') as never);
+        await receipt(DATASET);
+        let arrives!: (m: DatasetManifest) => void;
+        manifest = new Promise((r) => { arrives = r; });
+        const onResource = vi.fn<(title: string | null) => void>();
+        const { container } = mount({ onResource });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        await fireEvent.click(q(container, '.passage-next'));
+        await openOutline(container);
+        expect(container.querySelector('.resource-pick')).toBeNull();
+
+        const deploy = asManifest([['commentary:haydock', 'haydock', 'Haydock'], [DATASET, RESOURCE, 'Catena Aurea']]);
+        deploy.resources[1].license.name = 'Public domain, as corrected';
+        arrives(deploy);
+        await vi.waitFor(() => expect([...container.querySelectorAll('.resource-pick option')].map((o) => o.textContent)).toEqual(['Catena Aurea', 'Haydock']));
+        expect(container.querySelector('.resource h3')?.textContent).toBe('Catena Aurea');
+        expect(container.querySelector('.resource .about')?.textContent).toContain('Public domain, as corrected');
+        expect(barText(container)).toBe('John 1:4 2/2, passage 2 of 2');
+        expect(onResource.mock.calls).toEqual([['Catena Aurea']]);
+    });
+
+    it('keeps an installed commentary that the deploy no longer lists', async () => {
+        manifest = asManifest([]);
+        await db.resources.put(resource(RESOURCE, 'Catena Aurea') as never);
+        await receipt(DATASET);
         const { container } = mount();
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        expect(container.textContent).not.toContain('carries no commentary');
+    });
+
+    it('with nothing installed, does not say that there is none before the manifest has said so', async () => {
+        let arrives!: (m: DatasetManifest) => void;
+        manifest = new Promise((r) => { arrives = r; });
+        const { container } = mount();
+        await new Promise((r) => setTimeout(r, 30));
+        expect(container.textContent).toContain('Loading the commentary list');
+        arrives(asManifest([]));
         await vi.waitFor(() => expect(container.textContent).toContain('This build carries no commentary yet.'));
+    });
+
+    describe('with no manifest and nothing installed', () => {
+        const retry = (c: HTMLElement) => c.querySelector<HTMLButtonElement>('.panel-state [role="alert"] button')!;
+        async function unreached() {
+            manifest = null;
+            const view = mount();
+            await vi.waitFor(() => expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('The library data could not be reached.'));
+            expect(view.container.textContent).not.toContain('carries no commentary');
+            return view;
+        }
+
+        it('says that the library could not be reached, and a retry that reaches it lists and installs what it has', async () => {
+            const { container } = await unreached();
+            await fireEvent.click(retry(container));
+            await vi.waitFor(() => expect(retry(container).textContent?.trim()).toBe('Retry'));
+            expect(container.textContent).toContain('The library data could not be reached.');
+            expect(retryDataset).not.toHaveBeenCalled();
+
+            manifest = asManifest([[DATASET, RESOURCE, 'Catena Aurea']]);
+            await fireEvent.click(retry(container));
+            await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.passage-ref')));
+            expect(vi.mocked(retryDataset).mock.calls.map(([id]) => id)).toEqual([DATASET]);
+            await receipt(DATASET);
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        });
+
+        it('and a manifest that lists none, says that the build carries none', async () => {
+            const { container } = await unreached();
+            manifest = asManifest([]);
+            await fireEvent.click(retry(container));
+            await vi.waitFor(() => expect(container.textContent).toContain('This build carries no commentary yet.'));
+            expect(container.querySelector('[role="alert"]')).toBeNull();
+        });
+
+        it('lists by itself what a later run finds when the connection is back', async () => {
+            const { container } = await unreached();
+            manifest = asManifest([[DATASET, RESOURCE, 'Catena Aurea']]);
+            datasetStatus.setPhase('enhancing');
+            await vi.waitFor(() => expect(container.querySelector('.passage-bar')).not.toBeNull());
+            expect(container.querySelector('.panel-state')).toBeNull();
+            expect(retryDataset).not.toHaveBeenCalled();
+        });
     });
 
     it('says once that citations are OCR readings unless marked, and marks each one', async () => {
@@ -123,6 +201,17 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         await openOutline(container);
         expect(container.querySelectorAll('.provenance-note')).toHaveLength(1);
         expect(container.querySelector('.provenance-note')!.textContent).toContain('unless it is marked as checked against the page');
+    });
+
+    it('says under "About this text" what the resource says of itself, and nothing of its own about how the text was made', async () => {
+        const said = 'Read from scans by OCR. The Greek words of the edition are not reproduced.';
+        manifest = asManifest([[DATASET, RESOURCE, 'Catena Aurea']]);
+        manifest.resources[0].description = said;
+        await receipt(DATASET);
+        const { container } = mount();
+        await vi.waitFor(() => expect(refs(container)).toHaveLength(1));
+        await openOutline(container);
+        expect([...container.querySelectorAll('.about .note')].map((p) => p.textContent!.trim())).toEqual([said, "A margin citation is the OCR's reading unless it is marked as checked against the page; each excerpt links to the page it was read from."]);
     });
 
     it('steps with previous and next, which stay focusable and do nothing at either end', async () => {
@@ -821,6 +910,89 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         await rerender({ chapter: 2 });
         await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('The commentary on John 2 could not be read.'));
         expect(refs(container)).toEqual([]);
+    });
+
+    describe('when an update replaces it under the reader', () => {
+        const copy = (version: string) => db.datasets.put({ id: DATASET, version, contentHash: 'a'.repeat(64), installedAt: 1, recordCount: 2, resourceId: RESOURCE });
+        const rowsOf = (words: string) => raw.map((e) => toCommentaryEntry({ ...e, content: `${e.content} ${words}`, excerpts: undefined }, RESOURCE));
+
+        it.each<[string, (read: { finds: (rows: ReturnType<typeof rowsOf>) => void; fails: (why: Error) => void }) => void]>([
+            ['finds the old copy', (read) => read.finds(rowsOf('As it was.'))],
+            ['fails', (read) => read.fails(new Error('The connection was closed'))],
+        ])('a read begun before it, that ends after the one for the new copy and %s, changes nothing', async (_what, end) => {
+            const reads: { finds: (rows: ReturnType<typeof rowsOf>) => void; fails: (why: Error) => void }[] = [];
+            chapterQuery = () => new Promise((finds, fails) => { reads.push({ finds, fails }); });
+            await copy('v1');
+            const { container } = mount();
+            await vi.waitFor(() => expect(reads).toHaveLength(1));
+            await copy('v2');
+            await vi.waitFor(() => expect(reads).toHaveLength(2));
+            reads[1].finds(rowsOf('As corrected.'));
+            await vi.waitFor(() => expect(q(container, '.entry').textContent).toContain('As corrected.'));
+
+            end(reads[0]);
+            await new Promise((r) => setTimeout(r, 20));
+            expect(container.querySelector('[role="alert"]')).toBeNull();
+            expect(container.querySelector('.entry')?.textContent).toContain('As corrected.');
+        });
+
+        it('the passage, the scroll and the focus stay, and the text is the new one', async () => {
+            await copy('v1');
+            const { container } = mount({ selectedVerses: [1] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            await fireEvent.click(q(container, '.passage-next'));
+            const [entry, scroller, link] = [q(container, '.entry'), q(container, '.passage-scroll'), q(container, '.passage-next')];
+            scroller.scrollTop = 40;
+            await fireEvent.scroll(scroller);
+            link.focus();
+
+            await db.commentaryEntries.bulkPut(rowsOf('As corrected.'));
+            await copy('v2');
+            await vi.waitFor(() => expect(q(container, '.entry').textContent).toContain('As corrected.'));
+            expect(barText(container)).toBe('John 1:4 2/2, passage 2 of 2');
+            expect(q(container, '.entry')).toBe(entry);
+            expect(scroller.scrollTop).toBe(40);
+            expect(document.activeElement).toBe(link);
+        });
+    });
+
+    describe('the line being read stays where it is when an update', () => {
+        const paragraphs = Array.from({ length: 12 }, (_, i) => `**Fixture Father.** Paragraph ${i}.`);
+        const text = (list: string[]) => `> In him was life.\n\n${list.join('\n\n')}`;
+        const LONG = '**Fixture Father.** Paragraph 2, now longer.', ADDED = '**Fixture Father.** An added one.';
+        // jsdom lays nothing out: a paragraph is 100px tall, a long one 300px, under a lemma of 100px
+        beforeEach(() => {
+            vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+                const view = this.closest('.passage-scroll');
+                const all = view ? [...view.querySelectorAll('.entry .commentary > p')] : [];
+                const tall = (p: Element) => (p.textContent!.includes('longer') ? 300 : 100);
+                const i = all.indexOf(this);
+                const top = i < 0 ? 0 : 100 + all.slice(0, i).reduce((sum, p) => sum + tall(p), 0) - view!.scrollTop;
+                return { top, bottom: top + (i < 0 ? 100 : tall(this)) } as DOMRect;
+            });
+        });
+        afterEach(() => vi.restoreAllMocks());
+
+        // Paragraph 7 is read, 20px of it scrolled past
+        it.each<[string, string[], number]>([
+            ['makes a paragraph above longer', paragraphs.with(2, LONG), 1020],
+            ['adds a paragraph above', paragraphs.toSpliced(2, 0, ADDED), 920],
+            ['takes a paragraph above away', paragraphs.toSpliced(2, 1), 720],
+            ['corrects the paragraph itself', paragraphs.with(7, '**Fixture Father.** Paragraph 7, corrected.'), 820],
+        ])('%s', async (_what, next, at) => {
+            await addEntry('catena-john-1-4', 'John.1.4', 'John.1.4', text(paragraphs));
+            await receipt(DATASET);
+            const { container } = mount({ selectedVerses: [4] });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+            const scroller = q(container, '.passage-scroll');
+            scroller.scrollTop = 820;
+            await fireEvent.scroll(scroller);
+
+            await addEntry('catena-john-1-4', 'John.1.4', 'John.1.4', text(next));
+            await db.datasets.update(DATASET, { version: 'v2' });
+            await vi.waitFor(() => expect([...container.querySelectorAll('.entry .commentary > p')].map((p) => p.textContent!.trim())).toEqual(next.map((p) => p.replaceAll('**', ''))));
+            await vi.waitFor(() => expect(scroller.scrollTop).toBe(at));
+        });
     });
 
     it('says plainly when the commentary list cannot be read, instead of loading for ever', async () => {

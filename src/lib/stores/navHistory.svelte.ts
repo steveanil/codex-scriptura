@@ -7,6 +7,7 @@ import { getKv, setKv } from '@codex-scriptura/db';
 export type NavEntry = {
     book: string;
     chapter: number;
+    /** The verse a keyboard reader left from; a mouse reader has only the scroll place. */
     verseId?: number;
     scrollTop: number;
 };
@@ -26,7 +27,7 @@ function createNavHistoryStore() {
     /**
      * Record a visit to a chapter.
      * - If new: appends to entries (evicts oldest if at limit).
-     * - If already in entries: updates scrollTop, no reorder.
+     * - If already in entries: updates scrollTop and verseId, no reorder.
      * - Always pushes to backStack (unless same as current top).
      */
     function visit(entry: NavEntry) {
@@ -36,9 +37,9 @@ function createNavHistoryStore() {
         );
 
         if (idx >= 0) {
-            // Already visited - update scrollTop in place
+            // Already visited - update the place in it
             entries = entries.map((e, i) =>
-                i === idx ? { ...e, scrollTop: entry.scrollTop } : e
+                i === idx ? { ...e, scrollTop: entry.scrollTop, verseId: entry.verseId } : e
             );
         } else {
             // New chapter - append (evict oldest if at limit)

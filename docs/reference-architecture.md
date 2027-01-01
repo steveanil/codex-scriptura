@@ -302,13 +302,13 @@ The review listed seven failures a resource manager must survive and proposed an
 |---|---|---|
 | Download incomplete | The receipt is written last, so an incomplete install has none and reads as absent | built |
 | Browser closed mid-install | Same mechanism. The next boot reinstalls | built |
-| Checksum or record count wrong | Fail the install, write no receipt | planned, #441 |
-| A manifest and its parts from different deploys | Content-addressed part URLs | planned, #442 |
+| Checksum or record count wrong | Fail the install, write no receipt | built, #441 |
+| A manifest and its parts from different deploys | The file is refused by its hash and the next attempt works from a new manifest (built, #441). Content-addressed part URLs, so that the first attempt can finish | planned, #442 |
 | Storage runs out | Tested as a fault; staged update falls back to destructive when space is short, and says so | planned, #440, #444 |
-| A failed update takes the working copy with it | Keep the old copy until a verified replacement is ready | planned, #440 |
+| A failed update takes the working copy with it | Keep the old copy until a verified replacement is ready | partly: every dataset but the cross-references, which keep the old copy only until the first part arrives, #440 |
 | Update incompatible with the app | Format, schema and minimum app version checked before install | planned, #52, #367 |
 | Removed while something depends on it | Derived datasets go with their parent (built). Dependencies between packages are parked until one exists | #367, #438 |
-| Two tabs install at once | Reproduce first, then an origin-wide lock if needed | planned, #445 |
+| Two tabs install at once | One tab at a time per dataset (Web Locks), and a receipt only over all of its rows, for browsers without them | built; the rest of #445 is planned |
 
 Where this design differs from the review is in what gets stored. The review's diagram reads as eight persisted states. Persisting a phase is how an installer ends up stuck in "Downloading" forever after a crash. Here the device stores facts, and the phases exist only in memory:
 

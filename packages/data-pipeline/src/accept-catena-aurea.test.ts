@@ -15,7 +15,7 @@ describe('Catena acceptance gate (issue #85)', () => {
     const text = { id: 'catena-matt-3-5-6#3', kind: 'text', detail: 'Jerome vs Jerome: similarity 0.9; extra [a] missing [b]' };
     const author = { id: 'catena-matt-3-5-6#3', kind: 'author', detail: 'ours Jerome | oracle Aug.' };
     const other = { id: 'catena-john-1-1#2', kind: 'text', detail: 'x' };
-    const reviewed = [{ id: text.id, kind: 'text', findingFingerprint: findingFingerprint(text), note: 'oracle carries an editorial note the page lacks', reviewed: '2026-09-28' }];
+    const reviewed = [{ id: text.id, kind: 'text', findingFingerprint: findingFingerprint(text), item: 'scan', leaf: 60, note: 'oracle carries an editorial note the page lacks', reviewed: '2026-09-28' }];
 
     it('lets only the reviewed finding through, bound to its kind, id and disagreement', () => {
         expect(unresolved([text, author, other], reviewed)).toEqual([author, other]);
@@ -64,7 +64,7 @@ describe('sequential tiers', () => {
 
 describe('suspected omissions', () => {
     const f = { id: 'catena-mark-2-1-12#4', kind: 'text', detail: 'd', compared: 'Bede: a b\nBede: a w x y z b', omissions: ['w x y z'] };
-    const record = { id: f.id, kind: 'text', findingFingerprint: findingFingerprint(f), note: 'the page does not print it', reviewed: '2026-11-15' };
+    const record = { id: f.id, kind: 'text', findingFingerprint: findingFingerprint(f), item: 'scan', leaf: 30, note: 'the page does not print it', reviewed: '2026-11-15' };
 
     it('are cleared only by a review of that finding naming every omitted run', async () => {
         const { openOmissions } = await import('./accept-catena-aurea.js');
@@ -159,6 +159,33 @@ describe('recorded fields of gate exceptions and questions', () => {
         const questions = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '..', 'corrections', 'catena-aurea.questions.json'), 'utf-8'));
         expect(questions.length).toBeGreaterThan(0);
         expect(questionRecordProblems(questions, CATENA_SCANS.map((s) => s.item))).toEqual([]);
+    });
+});
+
+describe('recorded fields of reviewed discrepancies', () => {
+    const good = { id: 'catena-matt-3-5-6#3', kind: 'text', findingFingerprint: '6c6166177d979a5c', item: 'a6788682p201thomuoft', leaf: 177, note: 'the page does not print it', reviewed: '2026-11-15' };
+
+    it('refuse a review that does not say which page was read, when, or what it shows, when the file is loaded', async () => {
+        const { loadDiscrepancies } = await import('./accept-catena-aurea.js');
+        const fs = await import('node:fs');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catena-discrepancies-'));
+        let files = 0;
+        const load = (record: object) => {
+            const file = path.join(dir, `d-${++files}.json`);
+            fs.writeFileSync(file, JSON.stringify([good, record]));
+            return () => loadDiscrepancies(file);
+        };
+        try {
+            expect(load(good)()).toEqual([good, good]);
+            expect(load({ ...good, leaf: undefined })).toThrow('reviewed discrepancy 2 (text catena-matt-3-5-6#3): leaf undefined is not a leaf number');
+            expect(load({ ...good, leaf: '177', item: 'a6788682p201thomouft' })).toThrow('item "a6788682p201thomouft" is not a scan part; leaf "177" is not a leaf number');
+            expect(load({ ...good, note: '', reviewed: '15 Nov 2026' })).toThrow('no note; reviewed is not a YYYY-MM-DD date');
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+        expect(loadDiscrepancies().length).toBeGreaterThan(0);
     });
 });
 

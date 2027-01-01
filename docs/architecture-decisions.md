@@ -21,7 +21,7 @@ Entries are numbered in the order they were made, so a topic can be spread over 
 | Canon and versification | D18 | Mapping tables and the books outside the KJV numbering: #435. Canon lists as data: #206 |
 | Resource package format | D5 | The specification: #52 |
 | Resource descriptor and capabilities | D2, D14 | Capabilities are added with their first consumer: #349 |
-| Install lifecycle and integrity | D1, D6 | Staged updates. The translation half exists as of #587: an installed translation's update is collected, checked and swapped in within one transaction. Shared datasets are still #440, to be recorded here when their mechanism is chosen |
+| Install lifecycle and integrity | D1, D6 | Staged updates. The translation half exists as of #587: an installed translation's update is collected, checked and swapped in within one transaction. The shared datasets that come in one file do the same; the cross-references keep the old copy only until the first checked part, and what they need beyond that is still #440, to be recorded here when the mechanism is chosen |
 | User data isolation and durability | D3, [backup-format.md](backup-format.md) | Sync: [sync-and-accounts.md](sync-and-accounts.md) |
 | Search and indexing | D10, and the search paragraph under v0.4.3 in D15 | Cross-corpus queries: #439 |
 | Entity and relationship identity | [data-architecture.md](data-architecture.md) section 6, D20 | The refresh check: #462 |
@@ -250,12 +250,12 @@ interface InstalledDataset {
   version: string;        // from the shipped manifest
   contentHash: string | null;
   installedAt: number;
-  recordCount: number;    // sanity check only, no longer the identity
+  recordCount: number;    // no part of the identity; checked against the manifest
   resourceId?: string;    // once D2 lands
 }
 ```
 
-The manifest is written by `copy-to-static.ts`, hashing each logical dataset before splitting, and served next to the data. Identity is `id + version + contentHash`. Record count stays as a sanity check.
+The manifest is written by `copy-to-static.ts`, hashing each logical dataset before splitting, and served next to the data. Identity is `id + version + contentHash`. Record count is no part of it, but it is checked: since #441 an install that does not match it is refused, and an installed copy whose receipt has another number than the manifest is replaced like an old one.
 
 **Migration.** One last data-driven bump, v30, adds the table and backfills a row per seeded dataset with `version: "legacy"` and `contentHash: null`. On the next boot every legacy row mismatches the manifest and is replaced once. After that there should be zero legacy rows.
 
@@ -338,6 +338,8 @@ interface PackageSource {
 ### D6. Identity is trusted from the manifest, verification is for untrusted input
 
 Same-origin first-party content: the pipeline hashes each logical dataset before splitting, the manifest carries the hash, the browser stores it as identity without re-hashing 146 MB on first boot.
+
+Since #441 the manifest also carries the SHA-256 of each published file, and the browser checks every file against it as it arrives. That costs under 0.5 percent of a first install, because the bytes are in hand anyway. It finds a damaged file and a file from another deploy. It does not change who is trusted: manifest and files come from the same origin, so it says nothing about a deploy that is itself wrong.
 
 External `.csdata`: validate the manifest, stream files, verify hashes, and eventually verify a publisher signature, before import. The threat model changes the moment content arrives from anywhere other than the deploy.
 

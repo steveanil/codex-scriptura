@@ -1,4 +1,5 @@
 import type { RESOURCE_TYPES } from './datasets.js';
+import type { StrongsTagging } from './strongs-tagging.js';
 
 // ─── Source & Provenance ──────────────────────────────────
 //
@@ -158,6 +159,12 @@ export type Translation = {
      */
     aligned?: boolean;
     /**
+     * How the numbers were assigned, which decides what may be counted and
+     * marked (issue #576; see strongs-tagging.ts). Absent on records
+     * written before it existed, and then supplied by the app's policy.
+     */
+    strongsTagging?: StrongsTagging;
+    /**
      * True when this translation's source carries Strong's numbers that we
      * found unreliable and do not ship (issue #562), so `strongs` and
      * `aligned` are off for a reason the UI should state, not because the
@@ -273,8 +280,9 @@ export type TranslationMeta = Omit<Translation, 'verseCount'>;
 
 /**
  * One logical dataset as shipped by the pipeline. Identity is
- * `id + version + contentHash`; `recordCount` and `books` are sanity checks
- * only, never identity (#310).
+ * `id + version + contentHash`; `recordCount` and `books` are no part of it
+ * (#310), but an install that does not hold `recordCount` records is refused,
+ * and an installed copy whose receipt has another number is replaced.
  */
 export type DatasetManifestEntry = {
     /** Stable dataset identifier, e.g. "translation:kjv", "cross-references". */
@@ -288,6 +296,8 @@ export type DatasetManifestEntry = {
     bytes?: number;
     /** Files under /data/ that make up the dataset, in concatenation order. */
     files: string[];
+    /** SHA-256 of each of `files`, byte for byte and in the same order. Absent in a manifest published before the field existed. */
+    fileHashes?: string[];
     /** Verse count per book, present for datasets with a book shape (translations). */
     books?: Record<string, number>;
     /** Present when the dataset is a translation: the catalog record minus verseCount. */
@@ -316,8 +326,13 @@ export type InstalledDataset = {
     version: string;
     contentHash: string | null;
     installedAt: number;
-    /** Records written by the install; a sanity check, never identity. */
+    /** Records written by the install. No part of the identity, but a copy with another number than the manifest's is replaced. */
     recordCount: number;
+    /**
+     * A look at this receipt after the install found that many rows on the
+     * device, so they are not counted again (issue #445).
+     */
+    counted?: true;
     /**
      * The resource this dataset is part of (D2, issue #51). Written by every
      * install and backfilled from the manifest on boot; absent only on a
@@ -420,7 +435,12 @@ export type VerseDegree = { osisId: string; degree: number };
 export type AggregateRecord = { id: string; records: unknown[] };
 
 /** Every verse of one translation whose lemmas carry a Strong's id, as the pipeline ships it (issue #166). */
-export type StrongsPosting = { strongsId: string; osisIds: string[] };
+export type StrongsPosting = {
+    strongsId: string;
+    osisIds: string[];
+    /** Verses the original texts have the number in, given only where the translation's tagging falls far short of it (issue #599). */
+    inOriginal?: number;
+};
 
 /** A posting as stored, keyed by translation and Strong's id. */
 export type StrongsPostingRecord = StrongsPosting & { translationId: string };
@@ -633,8 +653,8 @@ export type ConcordanceSearchResult = {
     verse: VerseRecord;
     /** Distinct surface forms of the query term found in this verse. */
     matches: LexicalMatch[];
-    /** Total occurrences of all matched forms combined. */
-    hitCount: number;
+    /** Total occurrences of all matched forms combined, or null where the tagging cannot count them (issue #576). */
+    hitCount: number | null;
 };
 
 /** A parsed word-alignment span: characters [start, end) of VerseRecord.text belong to `strongs`. */

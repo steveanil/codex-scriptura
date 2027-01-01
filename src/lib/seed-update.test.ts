@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
+import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatasetManifest, DatasetManifestEntry, RawVerse, ResourceDescriptor, StrongsPosting, TranslationMeta } from '@codex-scriptura/core';
-import { strongsIndexDatasetId, translationDatasetId } from '@codex-scriptura/core';
+import { countsOccurrences, strongsIndexDatasetId, translationDatasetId } from '@codex-scriptura/core';
 import { db, getChapter, getInstalledDataset, installTranslationDataset, removeTranslationData, strongsSearch } from '@codex-scriptura/db';
 import { resetDataManifest } from './data-manifest';
 import { seedCritical, seedEnhancements } from './seed';
@@ -135,6 +136,7 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s with numbers, starti
         const put = vi.spyOn(db.translations, 'put');
 
         await start({});
+        await seedEnhancements();
 
         expect(put).not.toHaveBeenCalled();
         put.mockRestore();
@@ -151,6 +153,7 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s with numbers, starti
         // Same text, so the only write this start asks for is the catalog record
         const sameText = deployOf(id, { ...tagged, postings: undefined, flags: { strongsWithdrawn: true } });
         await start(sameText);
+        await seedEnhancements();
 
         put.mockRestore();
         expect(warn.mock.calls.filter(([message]) => String(message).includes(`catalog record of ${id} `))).toHaveLength(1);
@@ -166,6 +169,11 @@ const corrected: Copy = { release: 'new', flags: { strongsWithdrawn: true }, par
 type Fault = { over?: (d: Deploy, id: string) => void; statuses?: (id: string) => Record<string, number>; breakWrites?: () => () => void; reason: RegExp };
 const part = (id: string, n: number) => `${id.toLowerCase()}-verses-new-part${n}.json`;
 
+/** Write the hash of every file into the manifest, as the pipeline does. A file changed after this is not the one the manifest describes. */
+function hashFiles(d: Deploy): void {
+    for (const e of (d['manifest.json'] as DatasetManifest).datasets) e.fileHashes = e.files.map((f) => createHash('sha256').update(JSON.stringify(d[f])).digest('hex'));
+}
+
 /** Everything that can go wrong between a new manifest and a finished replacement. */
 const FAULTS: Record<string, Fault> = {
     'the second file answers HTTP 503': { statuses: (id) => ({ [part(id, 2)]: 503 }), reason: /part2\.json is missing or not JSON/ },
@@ -173,8 +181,15 @@ const FAULTS: Record<string, Fault> = {
     'the host answers with the app page instead of a file': { over: (d, id) => { delete d[part(id, 2)]; }, reason: /part2\.json is missing or not JSON/ },
     'the files hold fewer verses than the manifest says': { over: (d, id) => { d[part(id, 2)] = NEW_VERSES.slice(2, 3); }, reason: /holds 3 records and the manifest says 4/ },
     'a later verse has no text': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], { ...NEW_VERSES[3], text: '' }]; }, reason: /record 4 \(Gen\.1\.4\) is not a complete verse/ },
-    'a later record is not a verse at all': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], null]; }, reason: /TypeError/ },
+    'a later record is not a verse at all': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], null]; }, reason: /part2\.json records lack the expected keys .*first at record 2/ },
     'a verse arrives twice': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], NEW_VERSES[2]]; }, reason: /Gen\.1\.3 is in it twice/ },
+    // The right number of records, and none of them the verses they say they are (issue #441)
+    'a later verse is numbered 0': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], { ...NEW_VERSES[3], osisId: 'Gen.1.0', verse: 0 }]; }, reason: /record 4 \(Gen\.1\.0\) has a chapter or verse number below 1/ },
+    'a later verse is in no known book': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], { ...NEW_VERSES[3], osisId: 'Hez.1.4', book: 'Hez' }]; }, reason: /record 4 \(Hez\.1\.4\) is in the unknown book "Hez"/ },
+    'a later verse is not the one its reference names': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], { ...NEW_VERSES[3], chapter: 2 }]; }, reason: /record 4 \(Gen\.1\.4\) contradicts itself: its fields say Gen\.2\.4/ },
+    "the second file is another translation's": { over: (d, id) => { d[part(id, 2)] = NEW_VERSES.slice(2).map((v) => ({ ...v, translation: 'WEB' })); }, reason: /part2\.json holds verses of WEB/ },
+    // As many verses, each sound, with other words: only the hash of the file tells
+    'the second file is from another deploy': { over: (d, id) => { hashFiles(d); d[part(id, 2)] = [NEW_VERSES[2], { ...NEW_VERSES[3], text: 'And God saw the night.' }]; }, reason: /part2\.json is not the file the manifest describes/ },
     'the database fails half way through the swap': {
         breakWrites: () => {
             const write = db.verses.bulkPut.bind(db.verses) as (items: readonly unknown[]) => PromiseLike<unknown>;
@@ -209,6 +224,7 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s, when its update goe
 
         // A later start without a network opens on the same copy
         await start({});
+        await seedEnhancements();
         expect(await held(id)).toEqual(kept);
         expect(translationLibrary.isInstalled(id)).toBe(true);
         expect(await capabilities(id)).toEqual(WITHDRAWN);
@@ -223,6 +239,60 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s, when its update goe
         expect(after.receipt?.contentHash).not.toBe(before.receipt?.contentHash);
         expect([after.postings, after.indexes, after.postingsReceipt]).toEqual([[], [], undefined]);
         expect(await capabilities(id)).toEqual(WITHDRAWN);
+    });
+});
+
+// v0.4.3 warned about a wrong number of records, installed them all the same, and wrote the identity of the manifest over them
+describe('a device whose receipt has the identity of the deploy and another number of verses', () => {
+    async function installShort() {
+        await installOnly('KJV');
+        await db.verses.delete('KJV.Gen.1.3');
+        await db.datasets.update('translation:kjv', { recordCount: 2 });
+        return held('KJV');
+    }
+
+    it('gets the text again, with its postings, and is then left alone', async () => {
+        await installShort();
+        await start(deployOf('KJV', tagged));
+        await seedEnhancements();
+        const after = await held('KJV');
+        expect([after.verses.length, after.receipt?.recordCount, after.postings.length]).toEqual([3, 3, 2]);
+        expect(seedStatus.failures).toEqual([]);
+
+        fakeFetch.mockClear();
+        await start(deployOf('KJV', tagged));
+        await seedEnhancements();
+        expect(fakeFetch.mock.calls.map(([url]) => String(url))).toEqual(['/data/manifest.json']);
+    });
+
+    it('keeps what it has when the text cannot be had, and gets no postings made for the whole text', async () => {
+        const before = await installShort();
+        await db.transaction('rw', db.strongsPostings, db.datasets, async () => { await db.strongsPostings.clear(); await db.datasets.delete('strongs-index:kjv'); });
+        await start(deployOf('KJV', tagged), { 'kjv-verses-old-part1.json': 503 });
+        await seedEnhancements();
+        expect(await held('KJV')).toEqual({ ...before, postings: [], postingsReceipt: undefined });
+        expect(seedStatus.failures).toEqual([expect.objectContaining({ dataset: 'KJV text', kept: true })]);
+    });
+});
+
+describe.each(['ASV', 'BSB'])('a device holding only the %s, when the deploy says that text has no verses (issue #441)', (id) => {
+    it('the manifest is refused and the text stays as it is, until a manifest that can be believed', async () => {
+        await installOnly(id);
+        const before = await held(id);
+
+        await start(deployOf(id, { ...corrected, parts: [[]] }));
+        await seedEnhancements();
+        expect(await held(id)).toEqual(before);
+        expect((await getChapter(id, 'Gen', 1)).map((v) => v.text)).toEqual(OLD_VERSES.map((v) => v.text));
+        expect((await db.translations.get(id))?.verseCount).toBe(3);
+        expect(versesAsked()).toEqual([]);
+        expect(warn.mock.calls.map(([message]) => String(message))).toContainEqual(expect.stringContaining('manifest.json has an unexpected shape'));
+        expect(await capabilities(id)).toEqual(WITHDRAWN);
+
+        await start(deployOf(id, corrected));
+        await seedEnhancements();
+        expect((await getChapter(id, 'Gen', 1)).map((v) => v.text)).toEqual(NEW_VERSES.map((v) => v.text));
+        expect(seedStatus.failures).toEqual([]);
     });
 });
 
@@ -336,10 +406,55 @@ describe('the flags on offer are those of the verses on the device', () => {
 
     it('a translation loses them as soon as the manifest says so, before its update', async () => {
         await installOnly('KJV');
+        let answer!: () => void;
+        onVerses = () => new Promise<void>((resolve) => { answer = resolve; });
         await start(deployOf('KJV', { ...untagged, release: 'new' }));
+        const update = seedEnhancements();
+        await vi.waitFor(() => expect(versesAsked()).toHaveLength(1));
         await translationLibrary.refresh();
         expect(flags()).toEqual({ strongs: undefined, aligned: undefined });
         expect((await held('KJV')).verses).toHaveLength(3);
+        answer();
+        await update;
+    });
+});
+
+// The app's own policy calls the KJV tagged per word, so any limit seen here comes from the record on the device
+describe('how a translation was tagged is recorded with the copy it is true of (issue #576)', () => {
+    const typed: Copy = { ...tagged, flags: { strongs: true, aligned: true, strongsTagging: 'word-type' } };
+    const retagged: Copy = { release: 'new', flags: { strongs: true, aligned: true, strongsTagging: 'word' }, parts: [OLD_VERSES], postings: OLD_POSTINGS };
+    const recorded = async () => (await db.translations.get('KJV'))!.strongsTagging;
+    const offered = async () => { await translationLibrary.refresh(); return translationLibrary.catalog.find((t) => t.id === 'KJV')!.strongsTagging; };
+    const holdOld = async (copy: Copy) => {
+        await db.kv.put({ id: 'wantedTranslations', value: ['KJV'] });
+        await start(deployOf('KJV', copy));
+        await seedEnhancements();
+    };
+
+    it('the install writes it, and a retagged translation stays limited until its new copy is on the device', async () => {
+        await holdOld(typed);
+        expect([await recorded(), await offered()]).toEqual(['word-type', 'word-type']);
+
+        await start(deployOf('KJV', retagged), { 'kjv-verses-new-part1.json': 503 });
+        await seedEnhancements();
+        expect((await held('KJV')).verses).toHaveLength(3);
+        expect([await recorded(), await offered()]).toEqual(['word-type', 'word-type']);
+
+        await start(deployOf('KJV', retagged));
+        await seedEnhancements();
+        expect(await recorded()).toBe('word');
+        expect(countsOccurrences(await offered())).toBe(true);
+    });
+
+    it('a copy from before it was declared takes a limit from the manifest, but is never called tagged per word', async () => {
+        await holdOld(tagged);
+        expect(await recorded()).toBeUndefined();
+        await start(deployOf('KJV', retagged), { 'kjv-verses-new-part1.json': 503 });
+        await seedEnhancements();
+        expect(await recorded()).toBeUndefined();
+        await start(deployOf('KJV', { ...retagged, flags: typed.flags }), { 'kjv-verses-new-part1.json': 503 });
+        await seedEnhancements();
+        expect(await recorded()).toBe('word-type');
     });
 });
 

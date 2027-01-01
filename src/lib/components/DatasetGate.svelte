@@ -1,7 +1,8 @@
 <script lang="ts">
     import type { Snippet } from 'svelte';
-    import { datasetStatus, type DatasetUiState } from '$lib/stores/datasetStatus.svelte';
+    import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import { retryDataset } from '$lib/seed';
+    import { worstState } from '$lib/utils/datasetState';
     import Skeleton from './ui/Skeleton.svelte';
     import EmptyState from './ui/EmptyState.svelte';
     import InlineError from './ui/InlineError.svelte';
@@ -32,13 +33,7 @@
 
     const ids = $derived(Array.isArray(datasets) ? datasets : [datasets]);
 
-    // The worst state wins: one failed dataset fails the feature, one still
-    // loading keeps it loading, all installed renders it.
-    const ORDER: DatasetUiState[] = ['failed', 'loading', 'absent', 'installed'];
-    const gateState = $derived.by(() => {
-        const states = ids.map((id) => datasetStatus.state(id));
-        return ORDER.find((s) => states.includes(s)) ?? 'installed';
-    });
+    const gateState = $derived(worstState(ids.map((id) => datasetStatus.state(id))));
     const failedId = $derived(ids.find((id) => datasetStatus.state(id) === 'failed'));
     const failure = $derived(failedId ? datasetStatus.failed[failedId] : undefined);
 
@@ -47,9 +42,8 @@
         if (retrying) return;
         retrying = true;
         try {
-            for (const id of ids) {
-                if (datasetStatus.state(id) === 'failed') await retryDataset(id);
-            }
+            // Together, so they share one request for the manifest: on a silent line each of its own would be 30 s
+            await Promise.all(ids.filter((id) => datasetStatus.state(id) === 'failed').map((id) => retryDataset(id)));
         } finally {
             retrying = false;
         }

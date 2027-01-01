@@ -1,6 +1,7 @@
 <script lang="ts">
     import { getNeighborhood, DEFAULT_MAX_NODES } from '$lib/engines/graph';
     import Button from '$lib/components/ui/Button.svelte';
+    import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import {
         layoutNeighborhood,
         nodeShape,
@@ -36,9 +37,14 @@
     let layout = $state<NeighborhoodLayout | null>(null);
     let selectedId = $state<string | null>(null);
 
+    // An update replaces them while this is open. The cross-references need no line here: they are gone for a
+    // moment, and the gate around this component takes it away and puts it back
+    const copies = $derived(['persons', 'places', 'events'].map((id) => datasetStatus.copyOf(id)).join());
+
     // Guards interleaved loads on rapid recenter/hops clicks
     let loadGeneration = 0;
     $effect(() => {
+        void copies;
         const s = seed;
         const h = hops;
         const gen = ++loadGeneration;
