@@ -58,6 +58,8 @@ beforeEach(async () => {
     await db.datasets.clear();
     await db.resources.clear();
     await db.commentaryEntries.bulkPut(raw.map((e) => toCommentaryEntry(e, RESOURCE)));
+    // The store hears of the emptied table a moment later. Mounted before that, the panel would first read the last test's copy
+    await vi.waitFor(() => expect(datasetStatus.installed.size).toBe(0), { interval: 5 });
 });
 afterEach(() => { cleanup(); chapterQuery = null; vi.mocked(retryDataset).mockClear(); });
 
