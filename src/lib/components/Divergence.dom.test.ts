@@ -87,6 +87,19 @@ describe('compare view and a word whose article shares its span', () => {
         await waitFor(() => expect(lex()?.textContent).toContain('lemma-G3588'));
     });
 
+    it('the popover names no original for a small word whose main word was not clicked (issue #630)', async () => {
+        // Proverbs 10:26
+        const sluggard = verse('KJV', 'the sluggard to them that send him', '[[0,12,"H6102"],[13,30,"H7971"]]');
+        open(sluggard, 26, 30);
+        await waitFor(() => expect(lex()?.textContent).toContain('lemma-H7971'));
+        cleanup();
+        open(sluggard, 16, 25);
+        await new Promise((r) => setTimeout(r, 50));
+        expect(lex()).toBeNull();
+        expect(document.querySelector('.dv-popover-word')?.textContent).toBe('"them that"');
+        expect(document.querySelectorAll('.dv-render')).toHaveLength(2);
+    });
+
     it('the map names the word as well', async () => {
         const spans = new Map([['Gen.1.1', { verseId: 'Gen.1.1', severity: 'high', spans: { KJV: [[22, 28]] } }]]) as Map<string, Divergence>;
         const { container } = render(DivergenceMap, { props: { panes: [pane('KJV', acts), pane('ASV', asv)], translations, divergence: spans, onJump: () => {} } });

@@ -73,18 +73,21 @@ describe.runIf(available)('golden word study - KJV', () => {
             const { groups } = await lemmaGroupSearch(ids[word], words[word], 'word');
             const credited = new Set(groups.flatMap((g) => g.results.map((r) => `${r.verse.id} ${g.strongsId}`)));
             const named = (await db.verses.bulkGet(ids[word])).flatMap((v) => [...v!.text.matchAll(words[word])]
-                .map((m) => `${v!.id} ${originalBehind(v!, m.index, m.index + m[0].length, 'word') ?? null}`));
+                .flatMap((m) => originalBehind(v!, m.index, m.index + m[0].length, 'word') ?? []).map((id) => `${v!.id} ${id}`));
+            expect(named.length, word).toBeGreaterThan(150);
             expect(named.filter((n) => !credited.has(n)), word).toEqual([]);
         }
     });
 
-    /** Words clicked in the comparison, and the original named for them. The article where it is what the words render. */
-    const CLICKED: [string, string, string][] = [
+    /** Words clicked in the comparison, and the original named for them: the article where the words stand for it, none where no main word was clicked. */
+    const CLICKED: [string, string, string | undefined][] = [
         ['Acts.27.34', 'the head', 'G2776'], ['1John.5.3', 'the love of', 'G26'], ['1Cor.11.16', 'the churches of God.', 'G1577'], ['Acts.8.3', 'church,', 'G1577'], ['Gen.1.1', 'created', 'H1254'],
         ['Matt.5.44', 'them that', 'G3588'], ['John.11.30', 'that place', 'G5117'], ['Luke.3.33', 'which was', 'G3588'], ['Luke.20.25', 'which be', 'G3588'], ['Luke.20.25', 'which be God’s.', 'G2316'],
-        ['Col.1.2', 'which are', 'G3588'], ['1Cor.7.32', 'belong', 'G3588'], ['Rom.14.19', 'make', 'G3588'], ['Rom.2.14', 'contained', 'G3588'], ['Acts.21.8', 'company', 'G3588'], ['John.14.11', 'very', 'G3588'], ['John.8.44', 'own:', 'G2398'],
+        ['Col.1.2', 'which are', 'G3588'], ['John.8.44', 'own:', 'G2398'], ['Acts.9.2', 'this way', 'G3598'], ['Acts.9.2', 'this', 'G3588'], ['John.11.3', 'his sisters', 'G79'], ['John.11.3', 'his', 'G3588'],
+        ['Prov.10.26', 'send', 'H7971'], ['Gen.4.3', 'Cain', 'H7014'], ['Gen.8.21', 'imagination', 'H3336'], ['Gen.1.1', 'the', undefined], ['Prov.10.26', 'them that', undefined], ['Gen.4.3', 'pass', undefined],
+        ['1Cor.7.32', 'belong', undefined], ['Acts.21.8', 'company', undefined], ['John.14.11', 'very', undefined], ['1Thess.5.9', 'hath', undefined], ['1Thess.5.9', 'appointed', 'G5087'],
     ];
-    it('the comparison names a main word\'s own original, and the article for the words that render it', () => {
+    it('the comparison names a main word\'s own original, the article for the words that render it, and nothing for the rest', () => {
         const text = new Map((JSON.parse(fs.readFileSync(filePath, 'utf-8')) as { osisId: string; text: string; align?: string }[]).map((v) => [v.osisId, v]));
         const named = CLICKED.map(([osisId, words]) => {
             const v = text.get(osisId)!;
