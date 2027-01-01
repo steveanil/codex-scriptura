@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount } from 'svelte';
-    import { getResources, getInstalledResourceIds } from '@codex-scriptura/db';
+    import { observeResources } from '@codex-scriptura/db';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import SettingsCard from './SettingsCard.svelte';
     import { creditGroups, sourceIdentity, type CreditGroup } from '$lib/credits';
@@ -8,21 +8,23 @@
     let groups = $state<CreditGroup[] | null>(null);
     let error = $state<string | null>(null);
 
-    onMount(async () => {
-        try {
-            const [resources, installed] = await Promise.all([getResources(), getInstalledResourceIds()]);
-            groups = creditGroups(resources, installed);
-        } catch (err) {
-            console.error('[credits] Could not read the resource catalog:', err);
-            error = err instanceof Error ? err.message : String(err);
-        }
+    // Followed, not read once: on a start they are brought in line, or arrive for the first time, behind the open page
+    onMount(() => {
+        const following = observeResources().subscribe({
+            next: ({ resources, installed }) => { groups = creditGroups(resources, installed); },
+            error: (err) => {
+                console.error('[credits] Could not read the resource catalog:', err);
+                error = err instanceof Error ? err.message : String(err);
+            },
+        });
+        return () => following.unsubscribe();
     });
 </script>
 
 <SettingsCard id="credits" kicker="Credits">
     <p class="note">Every text and dataset in Codex Scriptura is open data. This is what each one is, where it came from and under which terms, as recorded when it was built.</p>
     {#if datasetStatus.resourceCatalogStale}
-        <p class="note stale" role="status">This device could not refresh the catalog on the last start, so an entry may lag the installed data.</p>
+        <p class="note stale" role="status">This device could not store all of the catalog, so an entry may lag the installed data.</p>
     {/if}
 
     {#if error}
