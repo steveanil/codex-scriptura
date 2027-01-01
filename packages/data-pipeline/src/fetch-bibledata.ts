@@ -18,6 +18,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir } from './core/paths.js';
+import { fetchWholeText, saveDownload } from './core/download.js';
 
 // Pinned 2026-07-03 for reproducible fetches.
 // Bump: gh api repos/BradyStephenson/bible-data/commits --jq '.[0].sha'
@@ -47,18 +48,8 @@ async function download(remote: string, localPath: string): Promise<void> {
     const url = `${GITHUB_RAW}/${remote}`;
     console.log(`[fetch-bibledata] Downloading ${path.basename(localPath)} ...`);
 
-    const res = await fetch(url);
-
-    if (!res.ok) {
-        throw new Error(
-            `HTTP ${res.status} fetching ${url}\n` +
-            `If the file path has changed, edit GITHUB_RAW / FILES in fetch-bibledata.ts\n` +
-            `or download the CSV files manually into data/texts/bibledata/.`
-        );
-    }
-
-    const text = await res.text();
-    fs.writeFileSync(localPath, text, 'utf-8');
+    const text = await fetchWholeText(url);
+    saveDownload(localPath, text);
     const kb = (Buffer.byteLength(text, 'utf-8') / 1024).toFixed(1);
     console.log(`[fetch-bibledata] Saved: ${path.basename(localPath)} (${kb} KB)`);
 }

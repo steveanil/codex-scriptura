@@ -29,6 +29,20 @@ Two governing habits:
 - The accent means "interactive or selected" and nothing else.
   `--color-mark` is the one attention colour (search hit, jump flash,
   lineage seed). Categorical colour comes from the `--cat-*` pool.
+- Text on an accent wash (`--color-accent-subtle`, or a `color-mix` of the
+  accent with transparent) is `--color-text-primary`, never the accent: the
+  accent is tuned for text on a plain surface, and its own tint behind it
+  takes that away. A selected state or a link on a wash also has a border,
+  a weight, an underline or an icon, so nothing hangs on the text colour.
+  A mark whose colour means something else (red letter, the Hebrew and
+  Greek badges) keeps its hue, in a shade that holds there too, with one
+  exception: red letter in the dark theme on divergence shading inside a
+  hovered or selected verse, where one wash lies on another. It is 3.6:1 at
+  worst there, because the first red that holds is a pink.
+  `src/lib/accent-wash.test.ts` looks for every wash in the sources and
+  fails when text on one is under 4.5:1 (an icon under 3:1, the exception
+  under 3.5:1) in either theme with any of the six presets. An accent the
+  reader picks freely is not covered, and Settings says so.
 
 ## Elevation
 
@@ -351,7 +365,8 @@ the column.
   another selected passage and the next passage as quiet bordered buttons,
   since they move the panel. The
   **outline** takes the passage's place: the commentary's title, the
-  selector, "About this text" (byline, licence, source, the OCR notice),
+  selector, "About this text" (byline, licence, source, the resource's own
+  description with what this copy lacks, how citations are marked),
   then one row per passage (reference, the start of its lemma, its number
   of excerpts), the current row marked with `aria-current` and a row that
   covers a selected verse tagged "selected". Choosing another commentary

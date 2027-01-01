@@ -26,10 +26,12 @@
  *     LXX (Matt 8:17 / Isa 53:4 matches 0 words) - so a weak UBS pair never
  *     outranks an OT-NT-Reference-Map quotation.
  *   - Same-testament groups → "parallel"
- * UBS keys Hebrew-Bible verses by BHS versification (Ps 22:2, Joel 3:1),
- * which differs from OpenBible's English numbering in Psalms and a few
- * prophets; those pairs miss the verse-pair lookup and fall through to the
- * chapter pair.
+ * UBS numbers Hebrew-Bible verses as the BHS does (Ps 22:2, Joel 3:1), so
+ * each HEB reference is turned into its canonical verse first (issue #283).
+ * One that has none (a Psalm title the Hebrew counts as a verse) or several
+ * gives no pair: the match digits describe the whole Hebrew verse, and which
+ * English verse they belong to would be a guess. Those are listed in
+ * stats.ubsUnplaced.
  *
  * ── Lookup map ───────────────────────────────────────────────
  *
@@ -57,7 +59,16 @@ export interface TypeOverlay {
         otntEntries: number;
         ubsGroups: number;
         ubsVersePairs: number;
+        /** HEB references without exactly one canonical verse, which key no pair. */
+        ubsUnplaced: UnplacedReference[];
     };
+}
+
+export interface UnplacedReference {
+    /** As the source prints it: "PSA 18:1". */
+    reference: string;
+    /** The canonical verses it runs over; empty when it has none. */
+    verses: string[];
 }
 
 // ── OT-NT-Reference-Map book code → OSIS mapping ────────────
@@ -218,11 +229,13 @@ function parseUbsRef(text: string): string | null {
     return `${book}.${m[2]}.${m[3]}`;
 }
 
-function parseUbsParallelPassages(content: string): {
+function parseUbsParallelPassages(content: string, toCanonical: (osisId: string) => string[]): {
     versePairs: Map<string, OverlayType>;
     groupCount: number;
+    unplaced: UnplacedReference[];
 } {
     const versePairs = new Map<string, OverlayType>();
+    const unplaced: UnplacedReference[] = [];
     let groupCount = 0;
 
     // Simple XML parsing - extract <Passage> groups
@@ -239,14 +252,24 @@ function parseUbsParallelPassages(content: string): {
 
         const otVerses: string[] = [];
         const ntVerses: Array<{ ref: string; digits: string }> = [];
+        let missesHebrewVerse = false;
 
         while ((verseMatch = verseRegex.exec(passageBody)) !== null) {
             const lang = verseMatch[1];
             const ref = parseUbsRef(verseMatch[3]);
             if (!ref) continue;
 
-            if (lang === 'HEB') otVerses.push(ref);
-            else ntVerses.push({ ref, digits: verseMatch[2] });
+            if (lang === 'HEB') {
+                const verses = toCanonical(ref);
+                if (verses.length === 1) {
+                    otVerses.push(verses[0]);
+                } else {
+                    missesHebrewVerse = true;
+                    unplaced.push({ reference: verseMatch[3].trim(), verses });
+                }
+            } else {
+                ntVerses.push({ ref, digits: verseMatch[2] });
+            }
         }
 
         // Determine type based on testament composition
@@ -263,8 +286,9 @@ function parseUbsParallelPassages(content: string): {
                     }
                 }
             }
-        } else {
-            // Same-testament group → parallel
+        } else if (ntVerses.length === 0 || !missesHebrewVerse) {
+            // Same-testament group → parallel. NT verses left without the
+            // Hebrew verse they quote are not a parallel of each other.
             const all = [...otVerses, ...ntVerses.map((v) => v.ref)];
             for (let i = 0; i < all.length; i++) {
                 for (let j = i + 1; j < all.length; j++) {
@@ -277,7 +301,7 @@ function parseUbsParallelPassages(content: string): {
         }
     }
 
-    return { versePairs, groupCount };
+    return { versePairs, groupCount, unplaced };
 }
 
 // ── Public API ───────────────────────────────────────────────
@@ -287,9 +311,10 @@ function parseUbsParallelPassages(content: string): {
  *
  * @param otntPath  Path to otnt-reference-map.js
  * @param ubsPath   Path to ParallelPassages.xml
+ * @param toCanonical  The canonical verses of a Hebrew-Bible reference as UBS numbers it (bhsToCanonical)
  * @returns Unified TypeOverlay for the importer to consult
  */
-export function buildTypeOverlay(otntPath: string, ubsPath: string): TypeOverlay {
+export function buildTypeOverlay(otntPath: string, ubsPath: string, toCanonical: (osisId: string) => string[]): TypeOverlay {
     let chapterPairs = new Map<string, OverlayType>();
     let otntEntries = 0;
 
@@ -304,12 +329,14 @@ export function buildTypeOverlay(otntPath: string, ubsPath: string): TypeOverlay
 
     let versePairs = new Map<string, OverlayType>();
     let ubsGroups = 0;
+    let ubsUnplaced: UnplacedReference[] = [];
 
     if (fs.existsSync(ubsPath)) {
         const content = fs.readFileSync(ubsPath, 'utf-8');
-        const ubs = parseUbsParallelPassages(content);
+        const ubs = parseUbsParallelPassages(content, toCanonical);
         versePairs = ubs.versePairs;
         ubsGroups = ubs.groupCount;
+        ubsUnplaced = ubs.unplaced;
         console.log(`[typed-overlay] UBS Parallel Passages: ${ubsGroups} groups → ${versePairs.size / 2} verse-pair entries`);
     } else {
         console.log(`[typed-overlay] UBS Parallel Passages not found at ${ubsPath} - skipping`);
@@ -322,6 +349,7 @@ export function buildTypeOverlay(otntPath: string, ubsPath: string): TypeOverlay
             otntEntries,
             ubsGroups,
             ubsVersePairs: versePairs.size / 2,
+            ubsUnplaced,
         },
     };
 }

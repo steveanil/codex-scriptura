@@ -215,5 +215,5 @@ Two of the restored lines carried an author's name the OCR had lost (AMBROSIASTE
 
 The deferred finding is Matthew 15:32-38, excerpt 2, whose text runs on to leaf 177 of the second Matthew part. The comparison has about ten words there that ours does not, and by the pattern above they are probably a lost line. The maintainer decided on 2026-11-15 to keep the leaf held out. The finding stays open under an exception recorded in `corrections/catena-aurea.gate-exceptions.json`, bound to the finding as it stood, and the reader shows the excerpt as possibly incomplete with links to both scanned pages. Neither the page nor its transcription was read for it.
 
-After this the gate passes: no structural, identity or open omission findings. 4,697 excerpts still differ in words from the comparison (7,189 differences by shape, of which 3,979 are single words and 912 are spacing); they are reported, not waived, and the sample above is what is known about them.
+After this the gate passes: no structural, identity or open omission findings. 4,696 excerpts still differ in words from the comparison (7,188 differences by shape, of which 3,978 are single words and 912 are spacing); they are reported, not waived, and the sample above is what is known about them.
 

@@ -211,6 +211,9 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
         url: 'https://ebible.org/engDBY/',
         domains: ['text'],
         precedence: { text: 1 },
+        // Measured 2026-12-31: of the numbers on the 1,808 tagged verses the Hebrew gives to another verse or to a Psalm title,
+        // 99.9% are those of the Hebrew verse with the same number and 26% those of the verse they stand on
+        strongsNumbering: 'bhs',
         checksum: 'eng-dby.usfx.xml',
     },
     // Catena Aurea (issue #85): the Oxford edition of Newman's translation, 1841 to 1845,
