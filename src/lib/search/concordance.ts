@@ -8,7 +8,7 @@
 
 import type { Query } from 'minisearch';
 import { findBook } from '@codex-scriptura/core';
-import type { ConcordanceSearchResult, LemmaSearchResult } from '@codex-scriptura/core';
+import type { ConcordanceSearchResult, LemmaSearchResult, StrongsTagging } from '@codex-scriptura/core';
 import { wordSearch, lemmaGroupSearch } from '@codex-scriptura/db';
 import { buildWordPattern, candidateStems, STEMS_SEARCH_OPTIONS } from './config';
 import { bookOfVerseId, type Testament } from './fulltext';
@@ -43,8 +43,9 @@ export async function searchWordByLemma(
     word: string,
     includeVariants = false,
     testament: Testament = 'all',
+    tagging?: StrongsTagging,
 ): Promise<LemmaSearchResult> {
     const pattern = buildWordPattern(word, includeVariants);
     if (!pattern) return { groups: [], totalHits: 0, totalVerses: 0, sharedHits: 0 };
-    return lemmaGroupSearch(await candidateVerseIds(translationId, word, includeVariants, testament), pattern);
+    return lemmaGroupSearch(await candidateVerseIds(translationId, word, includeVariants, testament), pattern, tagging);
 }

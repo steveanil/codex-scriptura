@@ -1017,17 +1017,23 @@
         border-radius: var(--radius-xs);
         padding: 1px 2px;
         cursor: pointer;
+        /* What the verse's own marks are written in when they stand out: the
+           accent, but not on a tint of itself */
+        --mark-ink: var(--color-accent);
     }
     .verse:hover {
         background: var(--color-accent-subtle);
+        --mark-ink: var(--color-text-primary);
     }
     /* Cross-pane hover link: the sibling pane's hovered verse, echoed
        here so the eye can match verses across differently-wrapped panes */
     .verse.linked-hover {
         background: var(--color-accent-subtle);
+        --mark-ink: var(--color-text-primary);
     }
     .verse.selected {
         background: var(--color-accent-subtle) !important;
+        --mark-ink: var(--color-text-primary);
         outline: 2px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
         outline-offset: 1px;
         border-radius: var(--radius-xs);
@@ -1045,11 +1051,11 @@
 
     /* ─── Red Letter (Words of Jesus) ──────────────── */
     .verse-flow :global(.wj) {
-        color: var(--color-red-letter, #dc2626);
+        color: var(--color-red-letter);
     }
 
     :global([data-theme="dark"]) .verse-flow :global(.wj) {
-        color: var(--color-red-letter-dark, #ef4444);
+        color: var(--color-red-letter-dark);
     }
 
     .hide-verse-numbers .verse-num {
@@ -1085,11 +1091,11 @@
         margin-left: 0.25em;
     }
     .verse-flow :global(.fn-call:hover) {
-        color: var(--color-accent);
+        color: var(--mark-ink);
     }
 
     .verse-num.has-note {
-        color: var(--color-accent);
+        color: var(--mark-ink);
         text-decoration: underline;
         text-decoration-thickness: 2px;
         text-underline-offset: 2px;
@@ -1153,7 +1159,8 @@
         transition: color var(--transition-fast), background var(--transition-fast);
     }
     .xref-more-btn:hover {
-        color: var(--color-accent);
+        color: var(--color-text-primary);
+        text-decoration: underline;
         background: var(--color-accent-subtle);
     }
     .xref-graph-link {
@@ -1195,7 +1202,7 @@
     .xref-indicator:hover,
     .xref-indicator.xref-active {
         opacity: 1;
-        color: var(--color-accent);
+        color: var(--mark-ink);
     }
     .xref-indicator:focus-visible,
     .quotation-badge:focus-visible {
@@ -1383,7 +1390,7 @@
         display: inline-flex;
         align-items: center;
         gap: var(--space-1);
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         font-size: var(--font-size-sm);
         font-weight: 500;
         text-decoration: none;

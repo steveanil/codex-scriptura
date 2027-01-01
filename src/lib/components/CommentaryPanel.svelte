@@ -419,9 +419,10 @@
                                 <p class="byline">
                                     {current.resource.license.name}{#if sources.length}{sources.length === 1 ? ' · source: ' : ' · sources: '}{/if}{#each sources as p, i (p.sourceId)}{i ? ', ' : ''}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.name}</a>{/each}
                                 </p>
+                                {#if current.resource.description}<p class="note description">{current.resource.description}</p>{/if}
                                 {#if hasProvenance}
                                     <p class="note provenance-note">
-                                        This text was read from scans by OCR. A margin citation is the OCR's reading unless it is marked as checked against the page; each excerpt links to the page it was read from.
+                                        A margin citation is the OCR's reading unless it is marked as checked against the page; each excerpt links to the page it was read from.
                                     </p>
                                 {/if}
                             </details>
@@ -548,7 +549,7 @@
     .ref-place { flex: none; white-space: nowrap; font-weight: 400; color: var(--color-text-secondary); }
     .passage-ref svg { flex: none; margin-left: auto; color: var(--color-text-secondary); }
     .follow-toggle { padding: 0 var(--space-2); font-family: var(--font-ui); font-size: 0.75rem; font-weight: 500; }
-    .follow-toggle[aria-pressed='true'] { color: var(--color-accent); background: var(--color-accent-subtle); border-color: var(--color-accent); }
+    .follow-toggle[aria-pressed='true'] { color: var(--color-text-primary); background: var(--color-accent-subtle); border-color: var(--color-accent); }
     .follow-toggle[aria-pressed='false'] { border-color: var(--color-border); }
 
     .reader-line {
@@ -632,6 +633,7 @@
 
     .resource h3 { margin: 0; font-size: var(--font-size-base, 1rem); font-weight: 600; }
     .byline, .note { margin: var(--space-1) 0 0; font-size: 0.75rem; color: var(--color-text-secondary); }
+    .description { margin: var(--space-2) 0 0; line-height: 1.5; }
     .provenance-note { margin: var(--space-2) 0 0; padding: var(--space-2) var(--space-3); border-left: 2px solid var(--color-border); }
     .resource { margin-bottom: var(--space-3); }
     .resource-pick { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); font-size: 0.75rem; color: var(--color-text-secondary); }
@@ -661,7 +663,7 @@
     .row-head { display: flex; align-items: baseline; gap: var(--space-2); }
     .row-ref { font-family: var(--font-mono, monospace); font-size: 0.75rem; font-weight: 600; }
     /* Echoes the outline a selected verse has in the Bible text, and is not the current row's fill */
-    .row-mark { flex: none; padding: 0 4px; font-size: 0.6875rem; line-height: 1.4; white-space: nowrap; color: var(--color-accent); border: 1px solid var(--color-accent); border-radius: var(--radius-xs); }
+    .row-mark { flex: none; padding: 0 4px; font-size: 0.6875rem; line-height: 1.4; white-space: nowrap; color: var(--color-text-primary); border: 1px solid var(--color-accent); border-radius: var(--radius-xs); }
     .row-count { margin-left: auto; font-size: 0.75rem; color: var(--color-text-secondary); white-space: nowrap; }
     .row-lemma { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; font-size: 0.75rem; line-height: 1.5; color: var(--color-text-secondary); }
 

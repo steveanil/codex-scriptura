@@ -1,0 +1,177 @@
+name: Golden tests
+
+# Runs the data pipeline and the golden tests against what it wrote: known
+# verses, lemmas, commentary passages and topic links (issue #568). Ordinary CI
+# has no pipeline output, so those tests skip there, and the release job in
+# ci.yml runs them only on a pull request into main. A change on develop that
+# breaks the data would otherwise wait for a release to be seen.
+#
+# It runs on a pull request into develop, and on the merge, when they touch
+# what the golden tests cover, and once a week and by hand against develop.
+# GitHub reads schedules and manual starts from the default branch only: until
+# a release brings this file to main, neither exists (docs/release-process.md).
+#
+# Two jobs, so a publisher's changed file and a broken dataset do not look
+# alike. "Sources" is about the publishers; what fails in "Golden tests" is most
+# likely the code. When a source cannot be fetched at its accepted checksum, a
+# pull request or a merge gets a warning and its golden tests show as skipped,
+# neither failed nor passed; the weekly run fails, because telling us is all it
+# is for. Neither job is a required check.
+#
+# It shares no cache with the deploy or the release job. The weekly run belongs
+# to main, so under their keys the next deploy could build from what it left.
+
+on:
+  pull_request:
+    branches: [ "develop" ]
+    paths:
+      - 'packages/core/**'
+      - 'packages/data-pipeline/**'
+      - 'packages/db/**'
+      - 'src/lib/search/topicRefs*'
+      - 'src/lib/utils/readerHref.ts'
+      - 'tests/fixtures/catena-aurea-sample.json'
+      - '.github/workflows/golden.yml'
+  # The same paths. Besides checking the merge, this leaves the accepted
+  # sources in develop's cache, the one pull requests can read.
+  push:
+    branches: [ "develop" ]
+    paths:
+      - 'packages/core/**'
+      - 'packages/data-pipeline/**'
+      - 'packages/db/**'
+      - 'src/lib/search/topicRefs*'
+      - 'src/lib/utils/readerHref.ts'
+      - 'tests/fixtures/catena-aurea-sample.json'
+      - '.github/workflows/golden.yml'
+  schedule:
+    # Mondays, half an hour after source-fetch.yml
+    - cron: '47 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per ref. A newer push to a pull request replaces the run before it
+concurrency:
+  group: golden-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The change being checked, or develop: a scheduled run starts on main, which
+  # holds what is already released
+  CHECKOUT: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.sha || 'develop' }}
+
+jobs:
+  sources:
+    name: Sources at their accepted checksums
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      ready: ${{ steps.fetch.outcome == 'success' }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CHECKOUT }}
+
+      - name: Install Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+          run_install: false
+
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Restored and saved in two steps, because a fetch that failed leaves the
+      # publisher's new file behind, and that must not be kept under the
+      # accepted one's key.
+      - name: Restore raw data sources
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            data/texts
+            data/theographic
+          key: golden-source-data-${{ hashFiles('packages/data-pipeline/src/fetch-*.ts', 'packages/data-pipeline/src/core/source-checksums.ts', 'packages/data-pipeline/catena-ocr.manifest.json') }}
+
+      - name: Fetch what is missing and verify every checksum
+        id: fetch
+        continue-on-error: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+        run: pnpm --dir packages/data-pipeline run fetch:all
+
+      - name: Save raw data sources
+        if: steps.fetch.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            data/texts
+            data/theographic
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Say that the golden tests did not run
+        if: ${{ !cancelled() && steps.fetch.outcome == 'failure' }}
+        run: |
+          text="The golden tests did not run: a source could not be fetched at its accepted checksum. Its publisher replaced the file or could not be reached; the log of the fetch step names it. Unless this change edits a fetcher or the accepted checksums, it is not the cause. The new file has to be reviewed before it is accepted (docs/release-process.md)."
+          echo "::warning title=Golden tests did not run::$text"
+          echo "$text" >> "$GITHUB_STEP_SUMMARY"
+
+  golden:
+    name: Golden tests against the pipeline output
+    needs: sources
+    if: needs.sources.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.CHECKOUT }}
+
+      - name: Install Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+          run_install: false
+
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile
+
+      # What the job above fetched and verified
+      - name: Restore raw data sources
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            data/texts
+            data/theographic
+          key: golden-source-data-${{ hashFiles('packages/data-pipeline/src/fetch-*.ts', 'packages/data-pipeline/src/core/source-checksums.ts', 'packages/data-pipeline/catena-ocr.manifest.json') }}
+
+      - name: Run data pipeline (import, copy to static)
+        id: pipeline
+        run: pnpm --dir packages/data-pipeline run setup
+
+      # With GOLDEN_REQUIRE_DATA a corpus that is missing fails instead of skipping
+      - name: Golden tests against the pipeline output
+        run: pnpm exec vitest run golden
+        env:
+          GOLDEN_REQUIRE_DATA: '1'
+
+      - name: Say what a failure means
+        if: ${{ failure() && steps.pipeline.outcome != 'skipped' }}
+        run: |
+          text="Every source with an accepted checksum matched it, so the cause is most likely the code at $(git log -1 --format='%h, %s'): the pipeline failed, or its output no longer holds what a golden test expects. The log of the failed step says which. Change an expectation only after checking it against the source text."
+          echo "::error title=Golden tests::$text"
+          echo "$text" >> "$GITHUB_STEP_SUMMARY"
