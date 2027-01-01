@@ -17,11 +17,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir } from './core/paths.js';
 import { recordImportRun } from './core/import-runs.js';
+import { parseVerseMap } from './core/bhs-versification.js';
 import {
     MORPHHB_BOOKS,
     BYZANTINE_FILES,
     parseMorphhbBook,
-    parseVerseMap,
     mapWlcToEnglish,
     parseByzantineBook,
     type WlcVerse,

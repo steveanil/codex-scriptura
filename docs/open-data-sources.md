@@ -14,7 +14,7 @@ This document details the assessment of publicly available biblical datasets and
 We arrange Biblical resources by domain integration, mapping their role inside the native application architecture.
 
 ### 1. Texts
-- **KJV, WEB, OEB, ASV, BSB, YLT, DBY:** shipped. KJV and DBY ship with Strong's tagging and word alignment from upstream; ASV and BSB carry tagging upstream too, but it uses no number below 1000 and is not shipped (issue #562); WEB is tagged by derivation from OSHB/morphhb and the Byzantine Majority Text (issue #134); YLT and OEB are untagged.
+- **KJV, WEB, OEB, ASV, BSB, YLT, DBY:** shipped. KJV and DBY ship with Strong's tagging and word alignment from upstream, the DBY's with one number per English word per verse, so only main words are aligned, about four in five of them (issue #576), and none in the 1,972 Old Testament verses for which the source, following the Hebrew verse numbering, had no numbers or another verse's (issue #601); ASV and BSB carry tagging upstream too, but it uses no number below 1000 and is not shipped (issue #562); WEB is tagged by derivation from OSHB/morphhb and the Byzantine Majority Text (issue #134); YLT and OEB are untagged.
 - **ULT/UST, SBLGNT, UHB:** candidates, no milestone.
 - **SWORD Modules:** Later iteration support for standard text distribution.
 
@@ -201,9 +201,10 @@ just source quality:
    every pinnable source is locked to a commit SHA in its fetch script and the registry `version`
    field. Files from unpinnable hosts (eBible.org, a.openbible.info serve only the latest build)
    are verified against accepted SHA-256 checksums in `core/source-checksums.ts` - the fetch
-   fails loudly on any change. A changed checksum is a report, never a silent update: review the
-   new build, re-run imports + validation + golden tests, then accept it with
-   `pnpm run checksums:update`.
+   fails loudly on any change, leaves the accepted file where it is and keeps the new build beside
+   it, under the name its message gives (it ends in `.refused`; the next forced fetch of the same file replaces it). A changed checksum is a report, never a silent update: save a copy of the
+   accepted file (the host no longer serves it), put the new build in its place, review it, re-run
+   imports + validation + golden tests, then accept it with `pnpm run checksums:update`.
 2. **Validation stage** *(shipped 2026-07-15; hardened 2026-07-18 and 2026-09-17, issue #321)*: `validate-texts.ts` runs at
    the end of `import:all` - canonical chapter counts, bridge-aware verse-gap analysis against
    per-translation source-verified omission lists (unexpected gaps are hard errors), Apocrypha numbering variants, a

@@ -1,6 +1,12 @@
-import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, it, expect, vi } from 'vitest';
 import {
     parseOpenBibleRecord,
+    parseOpenBibleJsonl,
+    runEnrichPlaces,
+    PINNED_PLACES,
     normalizePlaceName,
     haversineKm,
     enrichPlacesData,
@@ -55,6 +61,60 @@ describe('parseOpenBibleRecord', () => {
         expect(parseOpenBibleRecord(JSON.stringify(base))!.confidence).toBe(0);
         expect(parseOpenBibleRecord(JSON.stringify({ friendly_id: 'X', identifications: [] }))).toBeNull();
         expect(parseOpenBibleRecord('not json')).toBeNull();
+    });
+});
+
+describe('parseOpenBibleJsonl', () => {
+    const record = (name: string, resolutions: object[] = [{ lonlat: '35.2,31.9' }]) =>
+        JSON.stringify({ friendly_id: name, id: name, identifications: [{ resolutions, score: { time_total: 500 } }] });
+
+    it('skips a place without usable coordinates and keeps the rest', () => {
+        const rows = parseOpenBibleJsonl([record('Bethel'), record('Eden', []), record('Nod', [{ lonlat: 'unknown' }]), '', record('Ai')].join('\n'));
+        expect(rows.map((r) => r.name)).toEqual(['Bethel', 'Ai']);
+    });
+
+    it('stops at a line that is not JSON and says which', () => {
+        const whole = [record('Bethel'), record('Eden', []), '', record('Ai')].join('\n');
+        expect(() => parseOpenBibleJsonl(whole)).not.toThrow();
+        // Cut off in the last record, as a dropped download leaves it
+        expect(() => parseOpenBibleJsonl(whole.slice(0, -20))).toThrow(/line 4 is not a JSON record/);
+        expect(() => parseOpenBibleJsonl(`${record('Bethel')}\n<html>\n${record('Ai')}`)).toThrow(/line 2 is not a JSON record/);
+    });
+
+    const whole = Array.from({ length: PINNED_PLACES }, (_, i) => record(i === 0 ? 'Bethel' : `Place ${i}`));
+
+    /** Import `file` over one place: the error it stops with, and whether that place was left alone. */
+    function importInto(file: string) {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-places-test-'));
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+        try {
+            const paths = { placesJson: path.join(dir, 'places.json'), openBibleJsonl: path.join(dir, 'ancient.jsonl'), metadataDir: path.join(dir, '_metadata') };
+            const before = JSON.stringify([place({ name: 'Bethel' })]);
+            fs.writeFileSync(paths.placesJson, before);
+            fs.writeFileSync(paths.openBibleJsonl, file);
+            let error = '';
+            try { runEnrichPlaces(paths); } catch (e) { error = (e as Error).message; }
+            return { error, untouched: fs.readFileSync(paths.placesJson, 'utf-8') === before && !fs.existsSync(paths.metadataDir) };
+        } finally {
+            log.mockRestore();
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    }
+
+    it.each([
+        ['cut off in a line', `${record('Bethel')}\n${record('Ai').slice(0, 40)}`, /line 2 is not a JSON record/],
+        ['cut off at the end of a line', whole.slice(0, -1).join('\n'), /gives 1308 places with coordinates and the pinned file has 1309/],
+        ['empty', '', /gives 0 places/],
+        ['an error answered as JSON', '{"message":"Too many requests"}\n', /gives 0 places/],
+    ])('a file that is %s stops the import and leaves the places as they were', (_, file, reason) => {
+        const { error, untouched } = importInto(file);
+        expect(error).toMatch(reason);
+        expect(error).toMatch(/fetch:openbible --force/);
+        expect(untouched).toBe(true);
+    });
+
+    it('a whole file is imported', () => {
+        expect(importInto(whole.join('\n'))).toEqual({ error: '', untouched: false });
     });
 });
 
