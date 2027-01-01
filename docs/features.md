@@ -87,7 +87,7 @@ Primary components: `ReaderWorkspace.svelte`, `ReaderPane.svelte`, `PaneState` i
 - **Follow** (a labelled toggle, on by default) - selecting a verse that the passage being read does not cover takes the tab to the first passage that does, and a new chapter takes it to that chapter. Nothing else about the selection moves it: clearing it, highlighting, copying, or selecting another verse of the passage being read keeps the passage and the scroll position. Turning Follow on keeps the passage being read, and its scroll position, when it covers a selected verse (as where two passages hold John 1:14). A passage that runs over a chapter end is in both chapters, so a move between them, by Follow or "Go there", keeps it and its scroll position when it covers a selected verse, or when nothing is selected and it is the new chapter's first. Double-clicking a word to look it up never moves the tab, whether or not its verse was selected: the second click puts the selection back, and the tab goes back with it. There is no time window, so a quick Clear or highlight after a move keeps the passage. With Follow off the tab stays where it is, even across chapters, and one line under the bar says what is selected or where the reader is, with "Go there". The place (passage, Follow, scroll position) survives hiding the rail and switching tabs.
 - **One commentary ships, the Catena Aurea** (#85) - Thomas Aquinas's chain of comment from the Fathers on the four Gospels, in the English translation published at Oxford from 1841 to 1845: 821 entries holding 12,724 excerpts, on all 89 Gospel chapters. It installs with the shared datasets on first boot and reads offline after that; until its install is complete the tab shows a skeleton or a retry, never partial rows. The header gives the title, compiler, edition, license and a link to the source, all from the resource descriptor. The header, and a selector when a build carries more than one commentary, sit at the top of the outline under "About this text"; the choice holds from chapter to chapter.
 - **Entries** - one per passage the edition comments on, named by its verse range on the passage bar, with a link at its foot to the scanned page it starts on. The Gospel text stands as a quotation; each excerpt opens with the Father's name in bold and, where the margin has one, its citation in italics. The content is Codex Commentary Markdown, a small subset (paragraphs, quotations, headings, bold, italics, links) drawn from parsed tokens and never interpreted as HTML.
-- **Provenance on every excerpt** - the text was read from scans by OCR, and one notice in the outline's "About this text" says so. Under each excerpt with a margin citation, a status line says whether the citation was checked against the page image (and whether a person or an AI reading did it, with the date when one is on record), is the OCR's unverified reading, or is unresolved. An excerpt with an open question shows the question and, where one is recorded, its issue number. An excerpt that may be missing words is marked as possibly incomplete. Every excerpt links to the scanned page it was read from at the Internet Archive.
+- **Provenance on every excerpt** - the text was read from scans by OCR. The outline's "About this text" shows the resource's own description, the one the credits show, which says so and says what this copy lacks: the edition's Greek and Hebrew, and its footnotes but for stray fragments. A notice under it says how citations are marked. Under each excerpt with a margin citation, a status line says whether the citation was checked against the page image (and whether a person or an AI reading did it, with the date when one is on record), is the OCR's unverified reading, or is unresolved. An excerpt with an open question shows the question and, where one is recorded, its issue number. An excerpt that may be missing words is marked as possibly incomplete. Every excerpt links to the scanned page it was read from at the Internet Archive.
 - **Citations are text, not links** - most are unverified OCR readings, so a jump would present a guess as a reference.
 
 ### Cross-references and quotations
@@ -130,8 +130,8 @@ Four modes (a segmented control; `Alt+M` cycles it), live-as-you-type, with a te
 ### Word Study (concordance)
 
 - **Word queries** - exhaustive whole-word concordance in canonical order (uncapped), with an optional "Match word variants" stemmer (loved/loves/loveth...), apostrophe-insensitive matching, per-verse hit counts.
-- **Lemma grouping** (the flagship) - with a word-aligned translation selected, English occurrences group by the underlying Hebrew/Greek lemma ("love" splits into agapao, phileo, ahab...), each group headed by its lexicon entry, surface-form counts, expandable verse lists, and "Every HNNNN occurrence, all renderings".
-- **Strong's queries** (`H7225`, `g26`) - full concordance across tagged translations with a lexicon header card; falls back to all tagged translations with an explanatory note if yours aren't tagged.
+- **Lemma grouping** (the flagship) - with a word-aligned translation selected, English occurrences group by the underlying Hebrew/Greek lemma ("love" splits into agapao, phileo, ahab...), each group headed by its lexicon entry, surface-form counts, expandable verse lists, and "Every HNNNN occurrence, all renderings". In the DBY only main words group, and a group counts its verses: the source gives each English word one number per verse, so a small word ("the", "and") carries a neighbour's number and gets a plain list with the reason (issue #576).
+- **Strong's queries** (`H7225`, `g26`) - full concordance across tagged translations with a lexicon header card; falls back to all tagged translations with an explanatory note if yours aren't tagged. Occurrences are counted only in the KJV; the WEB and the DBY show how many verses match, and the WEB marks no word, because its numbers belong to the whole verse, and the DBY marks main words and the few small ones that render the number ("will" in "thy will be done"). Many of the DBY's words have no number, so it finds most numbers in only part of their verses, a few hardly anywhere (G907, baptize: 8 of 65). 1,972 of its Old Testament verses, half of them in the Psalms, have no number at all: the source follows the Hebrew verse numbering, so it had none for 159 of them, and those of another verse on 1,813, which are not shipped (issue #601). The KJV leaves most particles and pronouns untagged (H3605, "all": 24 verses of 4,241). Where a translation has a number in fewer than two thirds of the original's verses, the search says both figures, counts no occurrences and links an installed translation that has more.
 - **"From the lexicon"** - gloss/lemma/transliteration matches (diacritic-folded) surface below results, expandable, with "See every occurrence".
 - **"Similar spellings in the lexicon"** - below that list, words the lexicon spells another way: Hebrew typed without its vowel letters as the Bible has it (`אלהים`, `יהוה`) and the common transliterations (`elohim`, `shalom`, `hesed`, `kurios`). An English word gets no such list: one a gloss holds, or one the verses just found use.
 
@@ -168,7 +168,7 @@ Four modes (a segmented control; `Alt+M` cycles it), live-as-you-type, with a te
 ### Canon ring (overview)
 
 - All 66 books on a circle in 8 canonical sections; node size = chapter count; testament coloring. Each book's arc matches its node, so nothing overlaps, and book labels read outward along the spoke. On phones the ring shows section labels only, names the selected book in the centre, and a tap near the ring picks the nearest book.
-- Edges are book-to-book cross-reference counts (TSK-derived): warm = cross-testament, cool = same-testament. Default view draws no edges; "Show all links" draws the strongest 300; clicking a book shows only its links, drawn bolder the more references they carry, and a detail panel (cross-references to other books, books linked, the count within the book, top-7 strongest links, all clickable).
+- Edges are book-to-book cross-reference counts (TSK-derived): warm = cross-testament, cool = same-testament. Default view draws no edges; "Show all links" draws the strongest 300; clicking a book shows only its links, drawn wider the more references they carry, with the seven strongest (and any tied with the seventh) at full strength; the other links are faint, and the books they reach have a faded fill inside a full outline. A detail panel gives the cross-references to other books, the books linked, the count within the book, and those same strongest links, each clickable.
 - "Most cross-referenced" list when nothing is selected, ranked by cross-references to other books across the whole dataset; search box jumps to a book or (with a verse ref) into neighborhood mode; `?book=` deep link; Esc or a click on empty canvas clears. Without the book matrix the ring shows the canon with no links and no counts.
 
 ### Neighborhood graph (focus)
@@ -222,10 +222,10 @@ Auto-saved. A sticky section rail on the left (scroll-spied; a chip row on phone
 | Translation | License | Strong's | Word-aligned | Notes |
 |---|---|---|---|---|
 | KJV (1769, with Apocrypha) | Public domain | yes | yes | |
-| WEB | Public domain text; CC BY 4.0 as shipped | yes (derived) | no | Strong's tagging derived from OSHB (CC BY 4.0); only translation with words-of-Jesus spans |
+| WEB | Public domain text; CC BY 4.0 as shipped | yes, by verse (derived) | no | Strong's tagging derived from OSHB (CC BY 4.0); only translation with words-of-Jesus spans |
 | BSB | Public domain (2023) | withdrawn | no | The source's Strong's numbers are not shipped (issue #562): it uses none below 1000, so words such as God, earth and love are credited to the wrong originals |
 | ASV (1901) | Public domain | withdrawn | no | As for the BSB (issue #562) |
-| DBY (1890) | Public domain | yes | yes | |
+| DBY (1890) | Public domain | yes, by verse | most main words | The source gives each English word one number per verse, so small words carry a neighbour's number and occurrences cannot be counted (issue #576); many words have no number at all, so a search finds most numbers in only part of their verses; 1,972 Old Testament verses have none, because the source follows the Hebrew verse numbering (issue #601) |
 | YLT (1898) | Public domain | no | no | |
 | OEB | Public domain | no | no | NT + partial OT |
 
@@ -247,18 +247,18 @@ The table is generated from the pipeline manifest by `pnpm docs:check --update` 
 | `naves-topics` | 5,320 | 5.2 MB |
 | `persons` | 3,069 | 1.9 MB |
 | `places` | 1,274 | 1.1 MB |
-| `strongs-index:dby` | 10,137 | 4.1 MB |
+| `strongs-index:dby` | 10,893 | 4.1 MB |
 | `strongs-index:kjv` | 14,076 | 4.3 MB |
 | `strongs-index:web` | 14,011 | 4.9 MB |
 | `translation:asv` | 31,086 | 6.9 MB |
 | `translation:bsb` | 31,086 | 7.1 MB |
-| `translation:dby` | 31,099 | 21.7 MB |
+| `translation:dby` | 31,099 | 21.2 MB |
 | `translation:kjv` | 36,807 | 18.1 MB |
 | `translation:oeb` | 11,703 | 2.4 MB |
 | `translation:web` | 36,680 | 10.9 MB |
 | `translation:ylt` | 31,102 | 6.9 MB |
 | `verse-degrees` | 30,290 | 1.0 MB |
-| **All datasets** | | **143.5 MB** |
+| **All datasets** | | **143.0 MB** |
 <!-- datasets:end -->
 
 ---
@@ -277,7 +277,7 @@ Things a reader of this document might assume exist but do not. Kept here so the
 - **No share action** - clipboard copy only (verse text with its reference); no share sheet or link.
 - **Theme threads** cannot be deleted whole (rename and merge live in Settings > Tags; removal is passage by passage on the thread page); themed verses have no inline marker in the reader.
 - **One commentary, Gospels only** - the Catena Aurea covers Matthew, Mark, Luke and John, and every other book shows the empty state. A second commentary (Haydock) is #432 and other traditions are #410, both v0.6.0. Commentary cannot be searched (#86, v0.6.0), has no Library or Storage row, so it cannot be removed or downloaded again by hand (#367), and opens only as a rail tab, not as a pane for continuous reading.
-- **The Catena is an OCR text, not a verified edition** - of its 6,727 margin citations, 379 are marked checked, every one by an AI reading and none by a person; 13 are unresolved; 6,335 are the OCR's unverified reading (corpus accepted 2026-11-15). Greek and Hebrew the edition prints are garbled or missing (#429), and a change of speaker that only a margin note marks is not yet audited (#430). One excerpt, on Matthew 15:32-38, is marked possibly incomplete under an approved exception. What is known about each citation is shown on the excerpt itself, and nothing presents a reading as checked when it is not.
+- **The Catena is an OCR text, not a verified edition** - of its 6,727 margin citations, 379 are marked checked, every one by an AI reading and none by a person; 13 are unresolved; 6,335 are the OCR's unverified reading (corpus accepted 2026-11-15). None of the Greek and Hebrew the edition prints is reproduced: in the text it stands as misread letters, and in the margin it is missing or shown as a citation or part of one, so some of those margin citations are not citations (#429). The editors' footnotes are left out, but fragments of some stand inside excerpts. Only part of the text has been compared with the page images. A change of speaker that only a margin note marks is not yet audited (#430). One excerpt, on Matthew 15:32-38, is marked possibly incomplete under an approved exception. What is known about each citation is shown on the excerpt itself, and nothing presents a reading as checked when it is not.
 - **Entity marks are a reader-only layer** (Layers menu); Settings carries the cross-reference, divergence and sync toggles but not that one. "System" theme does not react live to OS changes (applies on reload).
 - **No reduced-motion support beyond the button spinner, no focus traps, no skip links**; modals close on Esc but don't restore focus.
 - **Red letter knows one translation** - the Settings row and the Library meta special-case WEB instead of reading a capability from the catalog (#349); the shortcut list is hand-maintained rather than a registry (#350).

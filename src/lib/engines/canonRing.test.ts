@@ -6,6 +6,9 @@ import {
     buildEdges,
     bookTotals,
     rankByCrossReferences,
+    rankLinks,
+    strongestLinkFloor,
+    STRONGEST_LINKS,
 } from './canonRing';
 import { NODE_R_BASE, NODE_R_PER_SQRT_CHAPTER, RING_CENTER, RING_R } from './canonRing';
 
@@ -94,6 +97,24 @@ describe('edges', () => {
         const adj = adjacencyFromMatrix(matrixOf([['Ps', 'Ps', 9], ['Ps', 'Isa', 2]]));
         expect(adj.get('Ps')?.has('Ps')).toBe(false);
         expect(adj.get('Ps')?.get('Isa')).toBe(2);
+    });
+});
+
+describe('one book\'s links', () => {
+    it('ranks them by cross-references, counting both directions', () => {
+        const adj = adjacencyFromMatrix(matrixOf([['Matt', 'Gen', 30], ['Gen', 'Matt', 12], ['Exod', 'Gen', 40], ['Gen', 'Gen', 99], ['Rom', 'Ps', 80]]));
+        expect(rankLinks(adj, 'Gen')).toEqual([['Matt', 42], ['Exod', 40]]);
+        expect(rankLinks(adj, 'Obad')).toEqual([]);
+    });
+
+    it('sets the strongest apart at the seventh link, together with any tied with it', () => {
+        expect(STRONGEST_LINKS).toBe(7);
+        const floor = (weights: number[]) => strongestLinkFloor(weights.map((w, i) => [`b${i}`, w]));
+        expect(floor([90, 80, 70, 60, 50, 40, 30, 20, 10])).toBe(30);
+        expect(floor([90, 80, 70, 60, 50, 40, 30, 30, 10])).toBe(30);
+        // fewer than seven: all of them
+        expect(floor([5, 2])).toBe(2);
+        expect(floor([])).toBe(Infinity);
     });
 });
 

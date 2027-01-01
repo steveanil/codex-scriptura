@@ -52,6 +52,8 @@ describe.each(['ASV', 'BSB'])('an installed %s whose stored record still claims 
         open(`/search?q=H8064&mode=concordance&translations=${id}`);
         await waitFor(() => expect(note()).toBe(`Strong's numbers for ${id} are withdrawn because they were found unreliable. None of your installed translations has Strong's numbers.`));
         expect(verses()).toBe(0);
+        // Nothing could be searched, so the page does not say that there are none
+        expect(document.querySelector('.search-results')?.textContent).not.toContain('No tagged occurrences');
     });
 
     it("Full Text does not match a Strong's number in it", async () => {
