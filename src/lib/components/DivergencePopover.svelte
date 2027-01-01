@@ -16,7 +16,7 @@
 <script lang="ts">
     import { untrack } from 'svelte';
     import type { Translation, LexiconEntry } from '@codex-scriptura/core';
-    import { parseAlignment, getLexiconEntry } from '@codex-scriptura/db';
+    import { renderingSpans, getLexiconEntry } from '@codex-scriptura/db';
     import type { PaneState } from '$lib/stores/splitPanes.svelte';
     import { escapeHtml, formatOsisLabel } from '$lib/utils/verse-render';
     import { translationColor } from '$lib/utils/translation-colors';
@@ -86,15 +86,18 @@
     // offered as word-aligned, its alignment covers the span AND the lexicon
     // has the entry - never a placeholder. The flag is checked as well as the
     // record: a verse installed before its alignment was withdrawn (#562)
-    // still carries it until the corrected copy lands.
+    // still carries it until the corrected copy lands. How it was tagged
+    // decides which spans may be shown (#576): never "the" as "earth".
     let lex = $state<{ lemma: string; translit: string; strongs: string } | null>(null);
-    let clickedAligned = $derived(translations.find((t) => t.id === target.translation)?.aligned === true);
+    let clicked = $derived(translations.find((t) => t.id === target.translation));
+    let clickedAligned = $derived(clicked?.aligned === true);
+    let clickedTagging = $derived(clicked?.strongsTagging);
     $effect(() => {
         const v = sourceVerse;
         const { start, end } = target;
         lex = null;
         if (!clickedAligned || !v?.align) return;
-        const aligned = parseAlignment(v.align).find((a) => a.start < end && a.end > start);
+        const aligned = renderingSpans(v, clickedTagging).find((a) => a.start < end && a.end > start);
         const strongs = aligned?.strongs[0];
         if (!strongs) return;
         let active = true;
@@ -143,7 +146,7 @@
             <a
                 class="dv-word-study-link"
                 href="/search?q={encodeURIComponent(lex.strongs)}&mode=concordance"
-                title="Every rendering of {lex.strongs} across your translations"
+                title="Look up {lex.strongs} in your translations"
             >Word Study {lex.strongs} &rarr;</a>
         </div>
     {/if}
