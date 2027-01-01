@@ -19,6 +19,8 @@ import { sha256String } from './core/checksums.js';
 import { dataDir } from './core/paths.js';
 import { intendedText, renderingProblems } from './core/commentary-rendering.js';
 import { GOLDEN_DATA_REQUIRED } from './core/golden.js';
+import { getResourceDefinition } from './core/resource-registry.js';
+import { unicodeAnomalies } from './catena-unicode-report.js';
 
 type SampleBlock = { markdown: string; tag: string; runs: [kind: string, text: string][]; record?: CommentaryExcerptMeta };
 type Sample = { entry: string; startRef: string; endRef: string; heading?: string; source: CommentarySourceLocator; blocks: SampleBlock[] };
@@ -131,5 +133,16 @@ describe.runIf(corpusText !== '')(`${sample.resource}: the passage Matthew 5:14-
     it('has Augustine say the house, as the page prints it', () => {
         const paragraphs = entries.find((e) => e.id === 'catena-matt-5-14-16')!.content.split('\n\n');
         expect(paragraphs.filter((p) => p.startsWith('**'))[21]).toMatch(/^\*\*Augustine\.\*\* For it is not absurd if any one will understand the house to be the Church\. Or, the house may be the world itself/);
+    });
+});
+
+// Issue #429: the edition prints Greek and Hebrew and the OCR can read neither. What the reader is told of the text, in
+// the credits and in the commentary panel, is the resource's description, so it says so for as long as that is true.
+describe.runIf(corpusText !== '')(`${sample.resource}: what the reader is told it lacks`, () => {
+    it('says the Greek and Hebrew are not reproduced while a letter of the wrong script stands in it or no Hebrew does', () => {
+        const wrongScript = unicodeAnomalies(JSON.parse(corpusText) as RawCommentaryEntry[]).filter((f) => f.kind !== 'symbol');
+        const lacks = wrongScript.length > 0 || !/\p{Script=Hebrew}/u.test(corpusText);
+        const says = getResourceDefinition(sample.resource).description!.includes('Greek and Hebrew words are not reproduced');
+        expect({ lacks, says }).not.toEqual({ lacks: true, says: false });
     });
 });
