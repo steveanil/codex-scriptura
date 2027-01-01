@@ -365,7 +365,8 @@ the column.
   another selected passage and the next passage as quiet bordered buttons,
   since they move the panel. The
   **outline** takes the passage's place: the commentary's title, the
-  selector, "About this text" (byline, licence, source, the OCR notice),
+  selector, "About this text" (byline, licence, source, the resource's own
+  description with what this copy lacks, how citations are marked),
   then one row per passage (reference, the start of its lemma, its number
   of excerpts), the current row marked with `aria-current` and a row that
   covers a selected verse tagged "selected". Choosing another commentary

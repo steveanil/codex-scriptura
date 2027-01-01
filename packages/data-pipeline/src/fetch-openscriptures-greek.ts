@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir } from './core/paths.js';
+import { fetchWholeText, saveDownload } from './core/download.js';
 
 // Pinned 2026-07-03 for reproducible fetches.
 // Bump: gh api repos/openscriptures/strongs/commits --jq '.[0].sha'
@@ -45,17 +46,8 @@ async function main(): Promise<void> {
     const url = `${GITHUB_RAW}/${FILE.remote}`;
     console.log(`[fetch-greek-strongs] Downloading ${FILE.local} ...`);
 
-    const res = await fetch(url);
-
-    if (!res.ok) {
-        throw new Error(
-            `HTTP ${res.status} fetching ${url}\n` +
-            `Download manually: curl -L -o ${localPath} ${url}`
-        );
-    }
-
-    const text = await res.text();
-    fs.writeFileSync(localPath, text, 'utf-8');
+    const text = await fetchWholeText(url);
+    saveDownload(localPath, text);
     const kb = (Buffer.byteLength(text, 'utf-8') / 1024).toFixed(1);
     console.log(`[fetch-greek-strongs] Saved: ${FILE.local} (${kb} KB)`);
 }
