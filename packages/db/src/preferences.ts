@@ -90,10 +90,14 @@ export function normalizePreferences(raw: unknown): UserPreferences {
     } as UserPreferences;
 }
 
+export function defaultPreferences(): UserPreferences {
+    return { id: 'default', ...structuredClone(DEFAULT_PREFERENCES) };
+}
+
 /** Get user preferences (singleton). */
 export async function getSettings(): Promise<UserPreferences> {
     const prefs = await db.settings.get('default');
-    return prefs ? normalizePreferences(prefs) : { id: 'default', ...DEFAULT_PREFERENCES };
+    return prefs ? normalizePreferences(prefs) : defaultPreferences();
 }
 
 /** Save user preferences. */
@@ -105,7 +109,7 @@ export async function saveSettings(prefs: UserPreferences): Promise<void> {
 
 /** Reset user preferences to factory defaults and return them. */
 export async function resetUserPreferencesToDefaults(): Promise<UserPreferences> {
-    const defaults: UserPreferences = { id: 'default', ...DEFAULT_PREFERENCES };
+    const defaults = defaultPreferences();
     await db.settings.put(defaults);
     return defaults;
 }

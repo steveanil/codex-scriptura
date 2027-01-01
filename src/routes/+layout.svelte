@@ -31,6 +31,8 @@
     // place of the eternal spinner (known-issues #16).
     let bootError = $state<string | null>(null);
     let retry = $state(() => location.reload());
+    /** The reader is open and their own data has been copied: from now on the installs may write. */
+    let mayInstall = false;
     // Another tab holds an older DB connection and blocks our upgrade.
     let upgradeBlocked = $state(false);
 
@@ -59,7 +61,8 @@
 
         // What a start without a connection left undone. Only in the tab in use: every open one hears this,
         // and a hidden one sees to it when it is shown
-        const resume = () => { if (ready) installRest(resumeEnhancements); };
+        // Before the installs have begun there is nothing to resume: they come right after the copy
+        const resume = () => { if (mayInstall) installRest(resumeEnhancements); };
         window.addEventListener('online', () => {
             if (document.visibilityState === 'visible') resume();
             else document.addEventListener('visibilitychange', resume, { once: true });
@@ -92,7 +95,10 @@
             ready = true;
             // The tick mounts the page. A reader on it gets its first chapter before the installs start writing,
             // and the reader's own data is copied before them too
-            tick().then(readerOpened).then(keepReaderCopy).then(() => installRest(seedEnhancements));
+            tick().then(readerOpened).then(keepReaderCopy).then(() => {
+                mayInstall = true;
+                return installRest(seedEnhancements);
+            });
         } catch (err) {
             // The app cannot function (DB won't open, preferences unreadable) -
             // show the error instead of spinning forever.

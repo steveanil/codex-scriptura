@@ -7,7 +7,9 @@
  * database removed from the disk while the browser is closed, the next start
  * has the highlight and the settings back before the reader opens, says so,
  * and makes a copy of its own; what is taken away afterwards is not in that
- * copy; and clearing the site's data leaves nothing to come back.
+ * copy, at the latest after the next start when the tab is closed at once;
+ * the installs wait for the first copy, also when the connection comes back
+ * meanwhile; and clearing the site's data leaves nothing to come back.
  *
  * It removes databases, so it has a profile of its own, made and removed
  * here. That takes two downloads of the KJV from this machine.
@@ -19,7 +21,7 @@ import { BASE, ensureServer, launch, makeChecker } from './harness.mjs';
 const PROFILE = fileURLToPath(new URL('../../.e2e/reader-copy-profile', import.meta.url));
 
 await ensureServer();
-const { check, finish } = makeChecker({ plan: 12 });
+const { check, finish } = makeChecker({ plan: 15 });
 fs.rmSync(PROFILE, { recursive: true, force: true });
 
 const pageErrors = [];
@@ -91,7 +93,7 @@ try {
     check('in the theme it had', await page.evaluate(() => document.documentElement.dataset.theme) === 'light');
     check('with the highlight', await becomes(4, true));
     const said = await message();
-    check('and is told that, and of when the copy was', said.length === 1 && /are back, from the automatic copy of .*\d/.test(said[0]), said.join());
+    check('and is told that, and of when the copy was', said.length === 1 && /as of .*\d.* are back/.test(said[0]), said.join());
     const second = await copyHolds(1, 'light');
     check('this database has a copy of its own, and the old one is gone', holds(second, 1, 'light') && second[0].name.split('.')[0] !== first[0]?.name.split('.')[0], JSON.stringify(second));
 
@@ -101,6 +103,42 @@ try {
     check('the highlight is taken away', !await becomes(4, false));
     const third = await copyHolds(0, 'light');
     check('and is not in the copy any more', holds(third, 0, 'light'), JSON.stringify(third));
+
+    await selectVerse(6);
+    await page.locator('.selection-toolbar .color-btn').first().click();
+    check('another highlight is in the copy', await becomes(6, true) && holds(await copyHolds(1, 'light'), 1, 'light'));
+    await selectVerse(6);
+    await page.click('.selection-toolbar .eraser-btn');
+    // Closed as soon as the removal is stored, which leaves the copy no time. The next start makes up for it
+    const closing = page;
+    page = await ctx.newPage();
+    await page.goto(`${BASE}/robots.txt`);
+    const stored = () => page.evaluate(() => new Promise((resolve) => {
+        const open = indexedDB.open('codex-scriptura');
+        open.onsuccess = () => {
+            const count = open.result.transaction('annotations').objectStore('annotations').count();
+            count.onsuccess = () => { open.result.close(); resolve(count.result); };
+        };
+    }));
+    for (const until = Date.now() + 10000; await stored() > 0 && Date.now() < until;) await page.waitForTimeout(20);
+    await closing.close({ runBeforeUnload: true });
+    await read('Ruth', 2);
+    const last = await copyHolds(0, 'light');
+    check('taken away and the tab closed at once: no file has it after the next start', await stored() === 0 && holds(last, 0, 'light'), JSON.stringify(last));
+
+    // The files do not answer, and the connection comes back while the start waits for them
+    const held = await ctx.newPage();
+    await held.addInitScript(() => { navigator.storage.getDirectory = () => new Promise(() => {}); });
+    let asked = 0;
+    held.on('request', (r) => { if (r.url().includes('/data/manifest.json')) asked ||= Date.now(); });
+    await held.goto(`${BASE}/read`);
+    await held.waitForSelector('.verse[data-verse="1"]', { timeout: 60000 });
+    const opened = Date.now();
+    await held.waitForTimeout(500);
+    await held.evaluate(() => window.dispatchEvent(new Event('online')));
+    for (const until = Date.now() + 20000; !asked && Date.now() < until;) await held.waitForTimeout(100);
+    check('the installs do not start before the first copy, or five seconds without one', asked - opened > 3000, `${asked ? asked - opened : 'never'} ms after the first verse`);
+    await held.close();
 
     // What a person does who clears the site's data in the browser
     await page.goto(`${BASE}/robots.txt`);

@@ -71,7 +71,11 @@ async function running<T>(work: Promise<T>): Promise<T> {
     return work;
 }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
-/** Every pending write of the copy. Real turns of the event loop, because the database does not run on the fake clock. */
+/** Real turns of the event loop: the database does not run on the fake clock, and that stands still meanwhile. */
+async function turns(n = 60) {
+    for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r));
+}
+/** Every pending write of the copy. */
 async function copied() {
     await pass(3_000);
     for (let i = 0; i < 40; i++) { await new Promise((r) => setImmediate(r)); await pass(1); }
@@ -119,16 +123,10 @@ describe('a lost database', () => {
         await page.scratchPad.load();
         expect(page.scratchPad.content).toBe('a thought');
         expect(page.said()).toHaveLength(1);
-        expect(page.said()[0]).toContain('are back');
-        expect(page.said()[0]).toContain(new Date(newest().exportedAt).toLocaleTimeString(undefined, { timeStyle: 'short' }));
-    });
-
-    it('says the day too when the copy is not of today', async () => {
-        const first = await start();
-        await stoppedAndLost(first);
-        vi.setSystemTime(AT + 3 * 86_400_000);
-        const page = await start();
-        expect(page.said()[0]).toContain(new Date(AT).toLocaleDateString(undefined, { dateStyle: 'long' }));
+        expect(page.said()[0]).toContain(`as of ${new Date(newest().exportedAt).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' })} are back`);
+        expect(page.said()[0]).toContain('The translation you read downloads again');
+        // No time to go by: whoever looks away for a moment must not miss it
+        expect(page.toast.items[0].lasts).toBeUndefined();
     });
 
     it('says nothing to a new reader, and nothing to one whose database is there', async () => {
@@ -203,6 +201,152 @@ describe('a lost database', () => {
         disk.fail = () => undefined;
         expect(await (await start()).notes()).toEqual(['from the first', 'from the second']);
     });
+
+    it('takes the settings of the later of two, and says so when the other one is damaged', async () => {
+        const themed = (id: string, theme: string, exportedAt: number, more = {}) => disk.files.set(`${id}.1.json`, JSON.stringify({ format: 'codex-scriptura-backup', version: 1, exportedAt, app: 'x', settings: { theme }, annotations: [], tags: [], savedSearches: [], ...more }));
+        themed('b', 'light', AT - 1000);
+        themed('a', 'system', AT - 2000);
+        disk.files.set('c.1.json', '{"cut');
+        const page = await start();
+        expect((await page.getSettings()).theme).toBe('light');
+        expect(page.said()).toEqual([expect.stringContaining('are back'), expect.stringContaining('damaged')]);
+    });
+});
+
+describe('the scratch pad', () => {
+    /** The pad as v0.4.3 stores it, without a time. */
+    const oldPad = (content: string) => ({ content, droppedVerses: [] });
+    async function rollback(lost: string, since: unknown) {
+        const first = await start();
+        await first.setKv(first.PAD, pad('first words'));
+        await first.setKv(first.PAD, pad(lost));
+        await copied();
+        await stoppedAndLost(first);
+        const old = await openPage();
+        await pass(3_600_000);
+        await old.setKv(old.PAD, since);
+        old.db.close();
+        const page = await start();
+        await copied();
+        const text = (await page.getKv<ScratchPadState>(page.PAD))?.content;
+        expect(newest().scratchPad.content).toBe(text);
+        return text;
+    }
+    it.each([
+        ['the lost one had been cleared: what is here stays', '', oldPad('outline'), 'outline'],
+        ['the one here was opened and cleared: the lost one comes back', 'my sermon', pad(''), 'my sermon'],
+        ['the one here holds the lost text and more: it stays as it is', 'God so loved', oldPad('God so loved - outline'), 'God so loved - outline'],
+        ['the same with an older time', 'God so loved', { ...oldPad('God so loved - outline'), modified: 5 }, 'God so loved - outline'],
+        ['two different ones: both texts', 'my sermon', oldPad('outline'), 'outline\n\nmy sermon'],
+        ['the same with an older time here', 'my sermon', { ...oldPad('outline'), modified: 5 }, 'outline\n\nmy sermon'],
+    ])('%s', async (_, lost, since, expected) => {
+        expect(await rollback(lost, since)).toBe(expected);
+    });
+
+    it('typed in and cleared after a refused return: the lost text comes back at the next start', async () => {
+        const first = await start();
+        await first.setKv(first.PAD, pad('my sermon'));
+        await copied();
+        await stoppedAndLost(first);
+        const second = await openPage();
+        const full = vi.spyOn(second.db.tags, 'bulkPut').mockRejectedValue(new DOMException('full', 'QuotaExceededError'));
+        await running(second.restoreLostReader());
+        await second.scratchPad.load();
+        second.scratchPad.content = 'test';
+        await copied();
+        await second.scratchPad.clear();
+        full.mockRestore();
+        second.db.close();
+        const third = await start();
+        expect((await third.getKv<ScratchPadState>(third.PAD))?.content).toBe('my sermon');
+    });
+
+    it('keeps the verses of both, each once', async () => {
+        const verse = (osisId: string) => ({ osisId, translationId: 'KJV', text: 'x', reference: osisId });
+        const first = await start();
+        await first.setKv(first.PAD, { ...pad('lost'), droppedVerses: [verse('Gen.1.1'), verse('Gen.1.2')] });
+        await copied();
+        await stoppedAndLost(first);
+        const old = await openPage();
+        await old.setKv(old.PAD, { ...oldPad('here'), droppedVerses: [verse('Gen.1.2'), verse('Gen.1.3')] });
+        old.db.close();
+        const page = await start();
+        expect((await page.getKv<ScratchPadState>(page.PAD))?.droppedVerses.map((v) => v.osisId)).toEqual(['Gen.1.2', 'Gen.1.3', 'Gen.1.1']);
+    });
+});
+
+describe('a return that comes late', () => {
+    /** The browser's own turn-taking, held as another tab can hold it. */
+    function holdTheTurn() {
+        let letGo!: () => void;
+        const gate = new Promise<void>((r) => { letGo = r; });
+        void navigator.locks.request('codex-scriptura:reader-copy', () => gate);
+        return letGo;
+    }
+    const presets = [{ id: 'mine', name: 'Mine', color: '#123456' }];
+    async function lostWithOwnColours() {
+        const first = await start();
+        await writeEverything(first);
+        await first.saveSettings({ ...(await first.getSettings()), highlightPresets: presets } as UserPreferences);
+        await copied();
+        await stoppedAndLost(first);
+    }
+
+    it('is waited for up to thirty seconds once there is something to bring back', async () => {
+        await lostWithOwnColours();
+        const letGo = holdTheTurn();
+        const page = await openPage();
+        const began = Date.now();
+        setTimeout(letGo, 20_000);
+        await running(page.restoreLostReader());
+        expect(Date.now() - began).toBeGreaterThanOrEqual(20_000);
+        expect(await page.notes()).toContain(SECRET);
+        expect(page.said()[0]).toContain('The translation you read downloads again');
+    });
+
+    it('after that does not cost the settings, though a page turn has stored the defaults, and promises no download', async () => {
+        await lostWithOwnColours();
+        const letGo = holdTheTurn();
+        const page = await openPage();
+        const began = Date.now();
+        await running(page.restoreLostReader());
+        expect(Date.now() - began).toBeGreaterThanOrEqual(30_000);
+        expect(Date.now() - began).toBeLessThan(33_000);
+        await page.preferences.load();
+        await page.scratchPad.load();
+        page.preferences.update({ lastBook: 'John', lastChapter: 3 });
+        await copied();
+        const keep = page.keepReaderCopy();
+        letGo();
+        await running(keep);
+        await copied();
+        expect(await page.getSettings()).toMatchObject({ theme: 'light', highlightPresets: presets, lastBook: 'John', lastChapter: 3 });
+        expect(page.said()).toEqual([expect.stringMatching(/are back.*missing can be downloaded again/)]);
+        expect(page.said()[0]).not.toContain('downloads again');
+
+        // What the page holds is what came back: the next change does not store the old state over it
+        expect(page.preferences.value).toMatchObject({ theme: 'light', highlightPresets: presets });
+        page.preferences.update({ lastChapter: 4 });
+        page.scratchPad.content = `${page.scratchPad.content}, and another`;
+        await copied();
+        expect(await page.getSettings()).toMatchObject({ theme: 'light', lastChapter: 4 });
+        expect((await page.getKv<ScratchPadState>(page.PAD))?.content).toBe('a thought, and another');
+    });
+
+    it('does not cost the settings in a second tab either, which gave up too', async () => {
+        await lostWithOwnColours();
+        const letGo = holdTheTurn();
+        const [a, b] = [await openPage(), await openPage()];
+        await running(Promise.all([a.restoreLostReader(), b.restoreLostReader()]));
+        await Promise.all([a.preferences.load(), b.preferences.load()]);
+        const keep = Promise.all([a.keepReaderCopy(), b.keepReaderCopy()]);
+        letGo();
+        await running(keep);
+        await copied();
+        b.preferences.update({ lastBook: 'John', lastChapter: 3 });
+        await copied();
+        expect(await a.getSettings()).toMatchObject({ theme: 'light', highlightPresets: presets, lastBook: 'John' });
+    });
 });
 
 describe('a copy that is not whole', () => {
@@ -254,6 +398,18 @@ describe('a copy that is not whole', () => {
         expect((await start()).said()).toEqual([]);
     });
 
+    it('is not what one is that cannot be read for a moment: no older one in its place, nothing removed', async () => {
+        const { newer } = await lostWithTwoCopies();
+        disk.fail = (op, name) => { if (op === 'read' && name === newer) throw new DOMException('busy', 'NotReadableError'); };
+        const second = await start();
+        expect(await second.notes()).toEqual([]);
+        expect(second.said()).toEqual([expect.stringContaining('still here')]);
+        expect([...disk.files.keys()]).toContain(newer);
+        second.db.close();
+        disk.fail = () => undefined;
+        expect(await (await start()).notes()).toEqual([SECRET, 'older']);
+    });
+
     it('leaves what a stopped browser wrote beside a copy out of account, and clears it away', async () => {
         const first = await start();
         disk.files.set(`${copies()[0]}.crswap`, '{"half":');
@@ -297,6 +453,17 @@ describe('a copy that cannot be put back', () => {
         expect(onDisk()).toContain('written meanwhile');
     });
 
+    it('when only the note that it was done is refused: none of it is there, so nothing can come back twice', async () => {
+        await lost();
+        const second = await openPage();
+        const put = second.db.kv.put.bind(second.db.kv);
+        vi.spyOn(second.db.kv, 'put').mockImplementation(((record: { id: string }) => (record.id === 'readerCopy' ? Promise.reject(new DOMException('full', 'QuotaExceededError')) : put(record as never))) as never);
+        await running(second.restoreLostReader());
+        expect(await second.notes()).toEqual([]);
+        expect(await second.db.settings.count()).toBe(0);
+        expect(second.said()).toEqual([expect.stringContaining('still here')]);
+    });
+
     it('on a disk so full that nothing at all can be stored: said all the same, and the copy can be saved as a file', async () => {
         const { name, text } = await lost();
         const page = await openPage();
@@ -320,7 +487,7 @@ describe('a copy that cannot be put back', () => {
         const later = text.replace('"version":1', '"version":2');
         disk.files.set(name, later);
         const older = await start();
-        expect(older.said()).toEqual([expect.stringContaining('newer version of this app. Reload')]);
+        expect(older.said()).toEqual([expect.stringContaining('a newer version of this app made it')]);
         await older.saveAnnotation(note('n2', 'written meanwhile'));
         await copied();
         expect(disk.files.get(name)).toBe(later);
@@ -364,7 +531,7 @@ describe('a copy that cannot be put back', () => {
         await running(page.keepReaderCopy());
         expect(page.said().join()).not.toContain(SECRET);
         expect(printed).toContain('not put back');
-        expect(printed).toContain('stopped');
+        expect(printed).toContain('not done: Error');
         expect(printed).not.toContain(SECRET);
     });
 });
@@ -385,7 +552,7 @@ describe('what the reader removes', () => {
         ['everything here, by an import that replaces', (p) => p.applyBackup({ format: 'codex-scriptura-backup', version: 1, exportedAt: AT, app: 'x', settings: { ...p.preferences.value! }, annotations: [note('new')], tags: [], savedSearches: [], scratchPad: pad('') }, 'replace')],
         ['older text, by an import that merges', (p) => p.applyBackup({ format: 'codex-scriptura-backup', version: 1, exportedAt: AT, app: 'x', settings: { ...p.preferences.value! }, annotations: [note('n1', 'rewritten', { modified: AT * 2 })], tags: [], savedSearches: [] }, 'merge')],
     ];
-    it.each(removals)('%s: gone from the copy after three seconds, and not back after a loss', async (_, remove) => {
+    it.each(removals)('%s: gone from the copy, and not back after a loss', async (_, remove) => {
         const first = await start();
         await writeEverything(first);
         await copied();
@@ -401,14 +568,50 @@ describe('what the reader removes', () => {
         expect(await everything(await start())).toEqual(now);
     });
 
-    it('is taken out at once when the page is hidden', async () => {
+    const hide = () => { documentEvents.visibilityState = 'hidden'; documentEvents.dispatchEvent(new Event('visibilitychange')); };
+
+    it('is out of the copy before any time has passed, also right after a page turn and another note', async () => {
         const page = await start();
         await writeEverything(page);
         await copied();
+        await page.saveSettings({ ...page.preferences.value!, lastChapter: 9 } as UserPreferences);
+        await page.saveAnnotation(note('n2'));
         await page.deleteAnnotation('n1');
-        documentEvents.visibilityState = 'hidden';
-        documentEvents.dispatchEvent(new Event('visibilitychange'));
-        for (let i = 0; i < 40; i++) { await new Promise((r) => setImmediate(r)); }
+        await page.setKv(page.PAD, pad(''));
+        await turns(200);
+        expect(onDisk()).not.toContain(SECRET);
+        expect(onDisk()).not.toContain('a thought');
+        expect(copies()).toHaveLength(1);
+    });
+
+    it('is taken out when the page is hidden if the copy could not be written before', async () => {
+        const page = await start();
+        await writeEverything(page);
+        await copied();
+        disk.fail = (op) => { if (op === 'write') throw new DOMException('full', 'QuotaExceededError'); };
+        await page.deleteAnnotation('n1');
+        await copied();
+        expect(onDisk()).toContain(SECRET);
+        disk.fail = () => undefined;
+        hide();
+        await turns();
+        expect(onDisk()).not.toContain(SECRET);
+    });
+
+    it('goes from every file that can be removed, and from the last one as soon as it can', async () => {
+        const page = await start();
+        await writeEverything(page);
+        await copied();
+        const [stuck] = copies();
+        disk.fail = (op, name) => { if (op === 'remove' && name === stuck) throw new DOMException('held', 'NoModificationAllowedError'); };
+        await page.saveAnnotation(note('n2', SECRET));
+        await copied();
+        await page.deleteAnnotations(['n1', 'n2']);
+        await copied();
+        expect(copies().filter((n) => disk.files.get(n)!.includes(SECRET))).toEqual([stuck]);
+        disk.fail = () => undefined;
+        hide();
+        await turns();
         expect(onDisk()).not.toContain(SECRET);
     });
 });
@@ -424,6 +627,71 @@ describe('writing', () => {
         await first.saveAnnotation(note('n9', 'in the new database'));
         await copied();
         expect(disk.files).toEqual(had);
+    });
+
+    it('a database that is lost between two reads does not put its emptiness into the copy', async () => {
+        const first = await start();
+        await writeEverything(first);
+        await copied();
+        const other = await openPage();
+        await other.db.open();
+        const get = first.db.kv.get.bind(first.db.kv);
+        let gone: Promise<unknown> | undefined;
+        vi.spyOn(first.db.kv, 'get').mockImplementation(((id: string) => get(id).then((record: unknown) => {
+            // As soon as the id has been read, and before anything else can be
+            if (id === 'readerCopy') gone ??= other.db.transaction('rw', other.READER_TABLES, () => Promise.all(other.READER_TABLES.map((t) => t.clear())));
+            return record;
+        })) as never);
+        await first.saveAnnotation(note('n2'));
+        await copied();
+        await gone;
+        await copied();
+        expect(await first.notes()).toEqual([]);
+        expect(onDisk()).toContain(SECRET);
+    });
+
+    it('takes what is stored when its turn comes, not when it asked', async () => {
+        const page = await start();
+        let letGo!: () => void;
+        const gate = new Promise<void>((r) => { letGo = r; });
+        void navigator.locks.request('codex-scriptura:reader-copy', () => gate);
+        await page.saveAnnotation(note('n1'));
+        await turns();
+        page.deaf();
+        await page.saveAnnotation(note('n2'));
+        letGo();
+        await copied();
+        expect(newest().annotations).toHaveLength(2);
+    });
+
+    it('is waited for at the start, so that the installs come after it', async () => {
+        const page = await openPage();
+        await running(page.restoreLostReader());
+        let letGo!: () => void;
+        const gate = new Promise<void>((r) => { letGo = r; });
+        disk.fail = (op) => (op === 'write' ? gate : undefined);
+        let settled = false;
+        const keep = page.keepReaderCopy().then(() => { settled = true; });
+        for (let i = 0; i < 20; i++) { await turns(5); await pass(100); }
+        expect(settled).toBe(false);
+        letGo();
+        await running(keep);
+        expect(newest().annotations).toEqual([]);
+    });
+
+    it('the first one failing is made up for when the page is hidden, though nothing has changed', async () => {
+        disk.fail = (op) => { if (op === 'write') throw new DOMException('full', 'QuotaExceededError'); };
+        const old = await openPage();
+        await writeEverything(old);
+        old.db.close();
+        const page = await start();
+        expect(onDisk()).not.toContain(SECRET);
+        disk.fail = () => undefined;
+        documentEvents.visibilityState = 'hidden';
+        documentEvents.dispatchEvent(new Event('visibilitychange'));
+        await turns();
+        expect(onDisk()).toContain(SECRET);
+        expect(page.said()).toEqual([]);
     });
 
     it('failing leaves the copy before it in place', async () => {
@@ -536,7 +804,7 @@ describe('versions', () => {
         expect(onDisk()).not.toContain(SECRET);
     });
 
-    it('a loss during the rollback: the lost notes come back beside those made since, whose settings stay', async () => {
+    it('a loss during the rollback: the lost notes come back beside those made since, and a setting changed since stays', async () => {
         const first = await start();
         await writeEverything(first);
         await copied();
@@ -550,7 +818,8 @@ describe('versions', () => {
         expect(await page.notes()).toEqual([SECRET, 'by the old version', 'grace', 'yellow']);
         expect((await page.getSettings()).activeTranslation).toBe('ASV');
         expect((await page.getKv<ScratchPadState>(page.PAD))?.content).toBe('since then\n\na thought');
-        expect(page.said()).toEqual([expect.stringContaining('had lost some')]);
+        expect(page.said()).toEqual([expect.stringMatching(/are back.*missing can be downloaded again/)]);
+        expect((await page.getSettings()).theme).toBe('light');
     });
 
     it('a scratch pad without its list of verses does not stop the return', async () => {
@@ -565,6 +834,18 @@ describe('versions', () => {
         const page = await start();
         expect(await page.notes()).toEqual([SECRET]);
         expect(await page.getKv(page.PAD)).toMatchObject({ content: 'since then\n\na thought', droppedVerses: [] });
+    });
+
+    it('a place reached since then is kept whole, not the book of one database with the chapter of the other', async () => {
+        const first = await start();
+        await writeEverything(first);
+        await copied();
+        await stoppedAndLost(first);
+        const old = await openPage();
+        // The book is the default one, so by itself it looks unchanged
+        await old.saveSettings({ ...(await old.getSettings()), lastBook: 'Gen', lastChapter: 3 } as UserPreferences);
+        old.db.close();
+        expect(await (await start()).getSettings()).toMatchObject({ theme: 'light', lastBook: 'Gen', lastChapter: 3 });
     });
 
     it('a device from before the copies: nothing said, and its data is copied before the installs', async () => {
@@ -590,7 +871,7 @@ describe('the start', () => {
         expect(asked).toBe(false);
     });
 
-    it('waits five seconds in all for files that do not answer', async () => {
+    it('waits five seconds in all for files that do not answer, when nothing is known to be lost', async () => {
         disk.fail = (op) => (op === 'folder' ? new Promise(() => {}) : undefined);
         const page = await openPage();
         const began = Date.now();
