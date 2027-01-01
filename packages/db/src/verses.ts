@@ -97,20 +97,24 @@ export async function getLastVerses(
     return last;
 }
 
-/** Get all chapters for a book in a translation (index-only, see getBookList). */
+/**
+ * Get all chapters for a book in a translation, read out of the verse ids:
+ * one question, where a walk over the index keys asks again for every
+ * chapter. While a dataset is being written each question waits its turn,
+ * and the reader opens its text only after the last.
+ */
 export async function getChapterList(
     translationId: string,
     book: string
 ): Promise<number[]> {
-    const keys = await db.verses
+    const ids = await db.verses
         .where('[translationId+book+chapter]')
         .between(
             [translationId, book, Dexie.minKey],
             [translationId, book, freshMaxKey()],
         )
-        .uniqueKeys();
+        .primaryKeys();
 
-    return keys
-        .map((k) => (k as unknown as [string, string, number])[2])
-        .sort((a, b) => a - b);
+    // "KJV.John.3.16"
+    return [...new Set(ids.map((id) => Number(id.split('.')[2])))].sort((a, b) => a - b);
 }
