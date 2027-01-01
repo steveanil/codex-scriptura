@@ -1,5 +1,5 @@
 import type { VerseRecord, Translation, ConcordanceSearchResult, LexiconEntry, AlignedSpan, LemmaGroup, LemmaSearchResult, StrongsTagging } from '@codex-scriptura/core';
-import { WORD_PATTERN, findBook, compareCanonical, countsOccurrences, rendersNumber, strongsIndexDatasetId } from '@codex-scriptura/core';
+import { FUNCTION_WORDS, FUNCTION_WORD_RENDERINGS, WORD_PATTERN, findBook, compareCanonical, countsOccurrences, rendersNumber, strongsIndexDatasetId } from '@codex-scriptura/core';
 import { db } from './database.js';
 import { getVerse } from './verses.js';
 
@@ -174,6 +174,35 @@ export function renderingSpans(verse: Pick<VerseRecord, 'text' | 'align'>, taggi
         const strongs = s.strongs.filter(id => rendersNumber(verse.text.slice(s.start, s.end), id));
         return strongs.length > 0 ? [{ ...s, strongs }] : [];
     });
+}
+
+/**
+ * Words that do not settle, on a span of the article and a noun or verb, which of the two they show. Some render the
+ * article itself ("which was", "that belong to the Lord"), others a word the span does not name ("the way side", "this
+ * world", "unto Peter"). FUNCTION_WORDS does the same. Closed: on 2026-12-31 the 15,500 other words the KJV has on such
+ * spans were held against the lexicon's renderings of the number, and those that differ were read. Some on the list do
+ * render the noun at times ("the company", G3793) and then keep the article.
+ */
+const UNSETTLED_WORDS: ReadonlySet<string> = new Set([
+    'which whom whoso whosoever what this same very another one ones every',
+    'thing things part side sake company person sort manner',
+    'unto upon before after among against between through under over concerning because without therein wherewith',
+    'now again yet even also neither long ought behold belong make contained',
+].flatMap((line) => line.split(' ')));
+
+/**
+ * The original the comparison names for a clicked stretch of a verse: the first number of the first span it touches.
+ * Where that is the article or the object marker before a word's own number ("the church", G3588 G1577), it is the
+ * word's own if one of its words was clicked, and stays the article for "the", "which was" or "them that". Word Study
+ * credits such small words to the noun or verb instead (`creditedIds`).
+ */
+export function originalBehind(verse: Pick<VerseRecord, 'text' | 'align'>, start: number, end: number, tagging: StrongsTagging | undefined): string | undefined {
+    const span = renderingSpans(verse, tagging).find(s => s.start < end && s.end > start);
+    if (!span || !RIDER_RENDERINGS.has(span.strongs[0])) return span?.strongs[0];
+    const clicked = verse.text.slice(Math.max(start, span.start), Math.min(end, span.end)).toLowerCase().match(WORD_PATTERN) ?? [];
+    const renders = (word: string, id: string) =>
+        !(FUNCTION_WORDS.has(word) || UNSETTLED_WORDS.has(word)) || FUNCTION_WORD_RENDERINGS.get(id)?.has(word);
+    return span.strongs.find(id => !RIDER_RENDERINGS.has(id) && clicked.some(w => renders(w, id))) ?? span.strongs[0];
 }
 
 /**

@@ -16,7 +16,7 @@
 <script lang="ts">
     import { untrack } from 'svelte';
     import type { Translation, LexiconEntry } from '@codex-scriptura/core';
-    import { renderingSpans, getLexiconEntry } from '@codex-scriptura/db';
+    import { originalBehind, getLexiconEntry } from '@codex-scriptura/db';
     import type { PaneState } from '$lib/stores/splitPanes.svelte';
     import { escapeHtml, formatOsisLabel } from '$lib/utils/verse-render';
     import { translationColor } from '$lib/utils/translation-colors';
@@ -97,8 +97,7 @@
         const { start, end } = target;
         lex = null;
         if (!clickedAligned || !v?.align) return;
-        const aligned = renderingSpans(v, clickedTagging).find((a) => a.start < end && a.end > start);
-        const strongs = aligned?.strongs[0];
+        const strongs = originalBehind(v, start, end, clickedTagging);
         if (!strongs) return;
         let active = true;
         getLexiconEntry(strongs).then((entry: LexiconEntry | undefined) => {

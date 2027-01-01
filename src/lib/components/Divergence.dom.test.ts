@@ -65,6 +65,35 @@ describe('compare view hides withdrawn alignment (issue #562)', () => {
     });
 });
 
+describe('compare view and a word whose article shares its span', () => {
+    // Acts 8:3 and Genesis 1:1 as the KJV has them: the article G3588 and the object marker H853 stand before the word's own number
+    const text = 'he made havock of the church';
+    const acts = verse('KJV', text, '[[0,14,"G3075"],[15,28,"G3588 G1577"]]');
+    const lex = () => document.querySelector('.dv-popover-lex');
+    const open = (v: VerseRecord, start: number, end: number) => render(DivergencePopover, {
+        props: { target: { osisId: 'Gen.1.1', verse: 1, start, end, translation: 'KJV', x: 10, y: 10 }, panes: [pane('KJV', v), pane('ASV', asv)], translations, divergence, onClose: () => {} },
+    });
+
+    it('the popover names the word, not the article or the object marker beside it', async () => {
+        open(acts, 22, 28);
+        await waitFor(() => expect(lex()?.textContent).toContain('lemma-G1577'));
+        cleanup();
+        open(verse('KJV', 'God created the heaven', '[[0,3,"H430"],[4,11,"H853 H1254"],[12,22,"H8064"]]'), 4, 11);
+        await waitFor(() => expect(lex()?.textContent).toContain('lemma-H1254'));
+    });
+
+    it('the popover still names the article for "the"', async () => {
+        open(acts, 18, 21);
+        await waitFor(() => expect(lex()?.textContent).toContain('lemma-G3588'));
+    });
+
+    it('the map names the word as well', async () => {
+        const spans = new Map([['Gen.1.1', { verseId: 'Gen.1.1', severity: 'high', spans: { KJV: [[22, 28]] } }]]) as Map<string, Divergence>;
+        const { container } = render(DivergenceMap, { props: { panes: [pane('KJV', acts), pane('ASV', asv)], translations, divergence: spans, onJump: () => {} } });
+        await waitFor(() => expect(container.querySelector('.dv-lex-strongs')?.textContent).toBe('G1577'));
+    });
+});
+
 describe('compare view and a translation tagged per word type (issue #576)', () => {
     // "the" and "and" carry a neighbour's number, as in eBible's DBY
     const dby = verse('DBY', 'In the beginning God created the heavens and the earth', '[[0,2,"H430"],[3,6,"H776"],[7,16,"H7225"],[17,20,"H430"],[21,28,"H1254"],[29,32,"H776"],[33,40,"H8064"],[41,44,"H430"],[45,48,"H776"],[49,54,"H776"]]');

@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeAll } from 'vitest';
 import { db } from './database';
 import { UNMARKED_NUMBERS, WORD_PATTERN } from '@codex-scriptura/core';
-import { RIDER_RENDERINGS, parseStrongsQuery, strongsReach, strongsSearch, parseAlignment, renderingSpans, lemmaGroupSearch, getStrongsForVerse } from './strongs';
+import { RIDER_RENDERINGS, originalBehind, parseStrongsQuery, strongsReach, strongsSearch, parseAlignment, renderingSpans, lemmaGroupSearch, getStrongsForVerse } from './strongs';
 
 /** Postings and their receipt for a fixture translation, built from the lemmas its verses carry, as the pipeline does. */
 async function installPostings(translationId: string) {
@@ -429,6 +429,57 @@ describe('word-aligned search (issue #27)', () => {
             const results = await strongsSearch('DBY', 'H157');
             expect(results[0].matches).toEqual([{ surface: 'loveth', count: 1 }]);
         });
+    });
+});
+
+describe('the original the comparison names for the words clicked', () => {
+    /** Text cut at the bars; each piece with its numbers, as the KJV aligns them. */
+    const verse = (...pieces: [string, string?][]) => {
+        let text = '';
+        const spans: [number, number, string][] = [];
+        for (const [words, numbers] of pieces) {
+            if (text) text += ' ';
+            if (numbers) spans.push([text.length, text.length + words.length, numbers]);
+            text += words;
+        }
+        return { text, align: JSON.stringify(spans) };
+    };
+    const named = (v: ReturnType<typeof verse>, words: string) => {
+        const start = v.text.indexOf(words);
+        return originalBehind(v, start, start + words.length, 'word');
+    };
+
+    it('is the word\'s own, also when "the" was clicked with it', () => {
+        const acts = verse(['a hair', 'G2359'], ['fall', 'G4098'], ['from', 'G1537'], ['the head', 'G3588 G2776'], ['of any', 'G3762']);
+        expect(['head', 'the head', 'the head of', 'the'].map((w) => named(acts, w))).toEqual(['G2776', 'G2776', 'G2776', 'G3588']);
+        expect(named(verse(['God', 'H430'], ['created', 'H853 H1254']), 'created')).toBe('H1254');
+    });
+
+    it('stays the article where the words clicked render it themselves', () => {
+        // Matthew 5:44, John 11:30, Luke 3:33, Colossians 1:2, 1 Corinthians 7:32
+        const hate = verse(['do good', 'G4160 G2573'], ['to them that hate', 'G3588 G3404'], ['you', 'G5209']);
+        expect(['them that', 'to them', 'hate', 'them that hate'].map((w) => named(hate, w))).toEqual(['G3588', 'G3588', 'G3404', 'G3404']);
+        expect(['that', 'place'].map((w) => named(verse(['in', 'G1722'], ['that place', 'G3588 G5117']), w))).toEqual(['G3588', 'G5117']);
+        expect(named(verse(['which was', 'G3588 G2074'], ['the son'], ['of Phares', 'G3588 G5329']), 'which was the son')).toBe('G3588');
+        expect(named(verse(['which are', 'G3588 G2857'], ['at Colosse']), 'which are at Colosse')).toBe('G3588');
+        const lord = verse(['the things', 'G3588'], ['that belong to the Lord', 'G3588 G2962']);
+        expect(['the things', 'belong', 'Lord'].map((w) => named(lord, w))).toEqual(['G3588', 'G3588', 'G2962']);
+    });
+
+    it('is no other word\'s for a small word that renders nothing of its own', () => {
+        const peter = verse(['said', 'G3004'], ['unto Peter', 'G3588 G4074']);
+        expect(['unto', 'unto Peter'].map((w) => named(peter, w))).toEqual(['G3588', 'G4074']);
+        expect(named(verse(['by'], ['the way side', 'G3588 G3598']), 'side')).toBe('G3588');
+    });
+
+    it('is a small word\'s own where that is what it renders', () => {
+        expect(named(verse(['the will', 'G3588 G2307'], ['of his Father', 'G3588 G3962']), 'will')).toBe('G2307');
+        expect(named(verse(['his own', 'G3588 G2398'], ['glory', 'G1391']), 'own')).toBe('G2398');
+    });
+
+    it('is the first number of a span without an article, as the verse has it, and none where nothing is tagged', () => {
+        const v = verse(['twelve', 'H8147 H6240'], ['supplied'], ['pillars', 'H4676']);
+        expect(['twelve', 'supplied', 'supplied pillars'].map((w) => named(v, w))).toEqual(['H8147', undefined, 'H4676']);
     });
 });
 
