@@ -427,7 +427,12 @@ export type VerseDegree = { osisId: string; degree: number };
 export type AggregateRecord = { id: string; records: unknown[] };
 
 /** Every verse of one translation whose lemmas carry a Strong's id, as the pipeline ships it (issue #166). */
-export type StrongsPosting = { strongsId: string; osisIds: string[] };
+export type StrongsPosting = {
+    strongsId: string;
+    osisIds: string[];
+    /** Verses the original texts have the number in, given only where the translation's tagging falls far short of it (issue #599). */
+    inOriginal?: number;
+};
 
 /** A posting as stored, keyed by translation and Strong's id. */
 export type StrongsPostingRecord = StrongsPosting & { translationId: string };

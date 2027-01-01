@@ -4,7 +4,8 @@
  * translation left out is named with its reason: withdrawn numbers are
  * said to be withdrawn, a text that never had them is said to have none.
  * One that answers with a limit (issue #576) has the limit said, and is
- * counted in verses where its tagging cannot count occurrences.
+ * counted in verses where its tagging cannot count occurrences. So is one
+ * that has a number in far fewer verses than the original (issue #599).
  */
 import { countsOccurrences, onlyFunctionWords } from '@codex-scriptura/core';
 import type { ConcordanceSearchResult, LemmaGroup, Translation } from '@codex-scriptura/core';
@@ -18,7 +19,7 @@ export function listIds(ids: string[], last = 'and'): string {
 }
 
 const ids = (ts: Capabilities[]) => ts.map((t) => t.id);
-const some = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const some = (n: number, word: string) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
 
 const taggedAs = (ts: Capabilities[], tagging: Capabilities['strongsTagging']) => ids(ts.filter((t) => t.strongs && t.strongsTagging === tagging));
 
@@ -55,14 +56,16 @@ function alignmentReasons(left: Capabilities[], query: string): string[] {
  * A Strong's-number search. `searched` is what actually answers: the tagged
  * part of the selection, or every installed tagged translation when the
  * selection has none (`fellBack`). `downloadable` names tagged translations
- * in the catalog, for a profile that has none installed.
+ * in the catalog, for a profile that has none installed. `unindexed`: some
+ * that could answer lack their index, so an empty `searched` is not for want
+ * of an installed one; the page says so itself.
  */
-export function strongsSearchNote(selected: Capabilities[], searched: string[], fellBack: boolean, downloadable: string[] = []): string | null {
+export function strongsSearchNote(selected: Capabilities[], searched: string[], fellBack: boolean, downloadable: string[] = [], unindexed = false): string | null {
     const left = selected.filter((t) => !t.strongs);
     if (left.length === 0) return null;
     const reasons = strongsReasons(left);
     if (searched.length === 0) {
-        reasons.push('None of your installed translations has Strong\'s numbers.');
+        if (!unindexed) reasons.push('None of your installed translations has Strong\'s numbers.');
         if (downloadable.length > 0) reasons.push(`Download ${listIds(downloadable, 'or')} in Settings > Library to search by Strong's number.`);
     } else {
         reasons.push(fellBack ? `Showing ${listIds(searched)} instead.` : `Showing ${listIds(searched)} only.`);
@@ -92,17 +95,31 @@ export function strongsLimitNote(searched: Capabilities[]): string | null {
     return reasons.join(' ') || null;
 }
 
-function countOf(results: ConcordanceSearchResult[], t?: Capabilities): string {
+/** A translation that has the number searched for in far fewer verses than the original texts do. */
+export type Short = { id: string; verses: number; inOriginal: number };
+
+/** "4,240": the original's count is given to the nearest ten, since texts and versifications differ by a few verses. */
+const about = (n: number) => (n < 100 ? n : Math.round(n / 10) * 10).toLocaleString('en-US');
+
+/** How little of a number's verses each of these translations shows. The figures are those of the whole Bible. */
+export function strongsShortNote(strongsId: string, short: Short[]): string | null {
+    return short.map(({ id, verses, inOriginal }) =>
+        `${verses === 0 ? `${id} has no verse tagged ${strongsId}` : `${id} tags ${strongsId} in only ${some(verses, 'verse')}`}; the original text has it in about ${about(inOriginal)}.`,
+    ).join(' ') || null;
+}
+
+function countOf(results: ConcordanceSearchResult[], counted: boolean): string {
     const verses = some(results.length, 'verse');
-    if (!countsOccurrences(t?.strongsTagging)) return verses;
+    if (!counted) return verses;
     return `${some(results.reduce((sum, r) => sum + (r.hitCount ?? 0), 0), 'occurrence')} in ${verses}`;
 }
 
 /** The count above the results of a Strong's number: per translation when one of them can only count verses. */
-export function strongsCountLine(results: ConcordanceSearchResult[], searched: Capabilities[]): string {
-    if (searched.every((t) => countsOccurrences(t.strongsTagging))) return countOf(results);
-    if (searched.length === 1) return countOf(results, searched[0]);
-    return searched.map((t) => `${t.id}: ${countOf(results.filter((r) => r.verse.translationId === t.id), t)}`).join(' · ');
+export function strongsCountLine(results: ConcordanceSearchResult[], searched: Capabilities[], short: Short[] = []): string {
+    const counted = (t: Capabilities) => countsOccurrences(t.strongsTagging) && !short.some((s) => s.id === t.id);
+    if (searched.every(counted)) return countOf(results, true);
+    if (searched.length === 1) return countOf(results, false);
+    return searched.map((t) => `${t.id}: ${countOf(results.filter((r) => r.verse.translationId === t.id), counted(t))}`).join(' · ');
 }
 
 /** What each translation adds to a lemma group: its occurrences, or its verses where it can only count those. */
