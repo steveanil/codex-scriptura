@@ -86,6 +86,7 @@ describe.runIf(available)('golden word study - KJV', () => {
         ['Col.1.2', 'which are', 'G3588'], ['John.8.44', 'own:', 'G2398'], ['Acts.9.2', 'this way', 'G3598'], ['Acts.9.2', 'this', 'G3588'], ['John.11.3', 'his sisters', 'G79'], ['John.11.3', 'his', 'G3588'],
         ['Prov.10.26', 'send', 'H7971'], ['Gen.4.3', 'Cain', 'H7014'], ['Gen.8.21', 'imagination', 'H3336'], ['Gen.1.1', 'the', undefined], ['Prov.10.26', 'them that', undefined], ['Gen.4.3', 'pass', undefined],
         ['1Cor.7.32', 'belong', undefined], ['Acts.21.8', 'company', undefined], ['John.14.11', 'very', undefined], ['1Thess.5.9', 'hath', undefined], ['1Thess.5.9', 'appointed', 'G5087'],
+        ['Heb.1.3', 'person', 'G5287'], ['Luke.9.38', 'company', 'G3793'], ['Rev.7.12', 'might', 'G2479'],
     ];
     it('the comparison names a main word\'s own original, the article for the words that render it, and nothing for the rest', () => {
         const text = new Map((JSON.parse(fs.readFileSync(filePath, 'utf-8')) as { osisId: string; text: string; align?: string }[]).map((v) => [v.osisId, v]));

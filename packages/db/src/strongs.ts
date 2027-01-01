@@ -241,7 +241,7 @@ export function originalBehind(verse: Pick<VerseRecord, 'text' | 'align'>, start
         const shown = own.find(id => clicked.some(w => shows(w, id)));
         if (shown) return shown;
         if (span.strongs.includes('G3588') && clicked.some(w => ARTICLE_WORDS.has(w))) return 'G3588';
-        if (!phrase.some(s => words(s.start, s.end).some(w => span.strongs.some(id => shows(w, id))))) return span.strongs[0];
+        if (!phrase.some(s => words(s.start, s.end).some(w => span.strongs.some(id => shows(w, id))))) return own[0] ?? span.strongs[0];
     }
     return undefined;
 }
