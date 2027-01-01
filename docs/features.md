@@ -52,7 +52,7 @@ Primary components: `ReaderWorkspace.svelte`, `ReaderPane.svelte`, `PaneState` i
 - **Draggable dividers** trade width between panes (double-click to equalize); panes stack vertically on mobile.
 - **Sync scroll** - toggle; verse-anchored when panes share a chapter, proportional otherwise.
 - **Cross-pane linked hover** - hovering a verse softly highlights the same verse in the other panes.
-- **Divergence shading** - when two panes show the same chapter in different translations, differing words get an accent tint; clicking a shaded word opens a popover comparing every translation's rendering, with the underlying lemma and a "Word Study" link when word alignment covers it.
+- **Divergence shading** - when two panes show the same chapter in different translations, differing words get an accent tint; clicking a shaded word opens a popover comparing every translation's rendering, with the underlying lemma and a "Word Study" link when word alignment covers it. The KJV puts one number on a phrase ("to them that send"), so a click on its small words alone names no original (issue #630).
 - **Divergence Map** - a side panel listing every verse where the compared translations meaningfully disagree, sorted by severity; clicking a card flashes the verse in all panes.
 - **Refs toggle** - hides/shows all inline cross-reference and quotation badges while split.
 - Sidebar auto-collapses to an icon rail while split.

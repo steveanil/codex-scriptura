@@ -1,6 +1,6 @@
 <script lang="ts">
     import type { Translation, LexiconEntry } from '@codex-scriptura/core';
-    import { renderingSpans, getLexiconEntry } from '@codex-scriptura/db';
+    import { originalBehind, getLexiconEntry } from '@codex-scriptura/db';
     import type { PaneState } from '$lib/stores/splitPanes.svelte';
     import { formatOsisLabel } from '$lib/utils/verse-render';
     import { translationColor } from '$lib/utils/translation-colors';
@@ -49,8 +49,7 @@
                 const leadVerse = rows.find((r) => r.osisId === osisId)?.cells[0]?.verse;
                 const span = lead ? d?.spans[lead.translation]?.[0] : undefined;
                 if (!leadVerse?.align || !span) continue;
-                const aligned = renderingSpans(leadVerse, tagging).find((a) => a.start < span[1] && a.end > span[0]);
-                const strongs = aligned?.strongs[0];
+                const strongs = originalBehind(leadVerse, span[0], span[1], tagging);
                 if (!strongs) continue;
                 const entry: LexiconEntry | undefined = await getLexiconEntry(strongs);
                 if (entry) found[osisId] = { lemma: entry.lemma, translit: entry.transliteration, strongs };

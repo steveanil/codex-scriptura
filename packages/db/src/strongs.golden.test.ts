@@ -16,7 +16,7 @@ import path from 'node:path';
 import { WORD_PATTERN, countsOccurrences, strongsIndexDatasetId, type ConcordanceSearchResult, type VerseRecord } from '@codex-scriptura/core';
 import { DATASETS } from '../../data-pipeline/src/core/dataset-registry';
 import { db } from './database';
-import { lemmaGroupSearch, strongsSearch } from './strongs';
+import { lemmaGroupSearch, originalBehind, strongsSearch } from './strongs';
 
 const filePath = path.resolve(import.meta.dirname, '../../../data/processed/kjv-verses.json');
 const available = fs.existsSync(filePath);
@@ -66,6 +66,36 @@ describe.runIf(available)('golden word study - KJV', () => {
         expect(r.groups.reduce((s, g) => s + g.hitCount, 0)).toBe(r.totalHits + r.sharedHits);
         expect(r.groups.find(g => g.strongsId === 'H8147')?.hitCount).toBe(106);
         expect(r.groups.find(g => g.strongsId === 'H6240')?.hitCount).toBe(106);
+    });
+
+    it('the comparison names an original that the word study credits the word to', async () => {
+        for (const word of ['love', 'twelve', 'the'] as const) {
+            const { groups } = await lemmaGroupSearch(ids[word], words[word], 'word');
+            const credited = new Set(groups.flatMap((g) => g.results.map((r) => `${r.verse.id} ${g.strongsId}`)));
+            const named = (await db.verses.bulkGet(ids[word])).flatMap((v) => [...v!.text.matchAll(words[word])]
+                .flatMap((m) => originalBehind(v!, m.index, m.index + m[0].length, 'word') ?? []).map((id) => `${v!.id} ${id}`));
+            expect(named.length, word).toBeGreaterThan(150);
+            expect(named.filter((n) => !credited.has(n)), word).toEqual([]);
+        }
+    });
+
+    /** Words clicked in the comparison, and the original named for them: the article where the words stand for it, none where no main word was clicked. */
+    const CLICKED: [string, string, string | undefined][] = [
+        ['Acts.27.34', 'the head', 'G2776'], ['1John.5.3', 'the love of', 'G26'], ['1Cor.11.16', 'the churches of God.', 'G1577'], ['Acts.8.3', 'church,', 'G1577'], ['Gen.1.1', 'created', 'H1254'],
+        ['Matt.5.44', 'them that', 'G3588'], ['John.11.30', 'that place', 'G5117'], ['Luke.3.33', 'which was', 'G3588'], ['Luke.20.25', 'which be', 'G3588'], ['Luke.20.25', 'which be God’s.', 'G2316'],
+        ['Col.1.2', 'which are', 'G3588'], ['John.8.44', 'own:', 'G2398'], ['Acts.9.2', 'this way', 'G3598'], ['Acts.9.2', 'this', 'G3588'], ['John.11.3', 'his sisters', 'G79'], ['John.11.3', 'his', 'G3588'],
+        ['Prov.10.26', 'send', 'H7971'], ['Gen.4.3', 'Cain', 'H7014'], ['Gen.8.21', 'imagination', 'H3336'], ['Gen.1.1', 'the', undefined], ['Prov.10.26', 'them that', undefined], ['Gen.4.3', 'pass', undefined],
+        ['1Cor.7.32', 'belong', undefined], ['Acts.21.8', 'company', undefined], ['John.14.11', 'very', undefined], ['1Thess.5.9', 'hath', undefined], ['1Thess.5.9', 'appointed', 'G5087'],
+        ['Heb.1.3', 'person', 'G5287'], ['Luke.9.38', 'company', 'G3793'], ['Rev.7.12', 'might', 'G2479'],
+    ];
+    it('the comparison names a main word\'s own original, the article for the words that render it, and nothing for the rest', () => {
+        const text = new Map((JSON.parse(fs.readFileSync(filePath, 'utf-8')) as { osisId: string; text: string; align?: string }[]).map((v) => [v.osisId, v]));
+        const named = CLICKED.map(([osisId, words]) => {
+            const v = text.get(osisId)!;
+            const start = v.text.lastIndexOf(words);
+            return [osisId, start < 0 ? 'not in the verse' : words, originalBehind(v, start, start + words.length, 'word')];
+        });
+        expect(named).toEqual(CLICKED);
     });
 
     it('"the" in John goes to the article where it renders it, alongside a content word or alone', async () => {

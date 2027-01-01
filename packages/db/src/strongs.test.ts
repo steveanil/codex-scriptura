@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeAll } from 'vitest';
 import { db } from './database';
 import { UNMARKED_NUMBERS, WORD_PATTERN } from '@codex-scriptura/core';
-import { RIDER_RENDERINGS, parseStrongsQuery, strongsReach, strongsSearch, parseAlignment, renderingSpans, lemmaGroupSearch, getStrongsForVerse } from './strongs';
+import { RIDER_RENDERINGS, originalBehind, parseStrongsQuery, strongsReach, strongsSearch, parseAlignment, renderingSpans, lemmaGroupSearch, getStrongsForVerse } from './strongs';
 
 /** Postings and their receipt for a fixture translation, built from the lemmas its verses carry, as the pipeline does. */
 async function installPostings(translationId: string) {
@@ -429,6 +429,112 @@ describe('word-aligned search (issue #27)', () => {
             const results = await strongsSearch('DBY', 'H157');
             expect(results[0].matches).toEqual([{ surface: 'loveth', count: 1 }]);
         });
+    });
+});
+
+describe('the original the comparison names for the words clicked', () => {
+    /** Text cut at the bars; each piece with its numbers, as the KJV aligns them. */
+    const verse = (...pieces: [string, string?][]) => {
+        let text = '';
+        const spans: [number, number, string][] = [];
+        for (const [words, numbers] of pieces) {
+            if (text) text += ' ';
+            if (numbers) spans.push([text.length, text.length + words.length, numbers]);
+            text += words;
+        }
+        return { text, align: JSON.stringify(spans) };
+    };
+    const named = (v: ReturnType<typeof verse>, words: string) => {
+        const start = v.text.indexOf(words);
+        return originalBehind(v, start, start + words.length, 'word');
+    };
+
+    it('is the word\'s own, also when "the" was clicked with it', () => {
+        const acts = verse(['a hair', 'G2359'], ['fall', 'G4098'], ['from', 'G1537'], ['the head', 'G3588 G2776'], ['of any', 'G3762']);
+        expect(['head', 'the head', 'the head of', 'the'].map((w) => named(acts, w))).toEqual(['G2776', 'G2776', 'G2776', 'G3588']);
+        expect(named(verse(['God', 'H430'], ['created', 'H853 H1254']), 'created')).toBe('H1254');
+    });
+
+    it('stays the article where the words clicked render it themselves', () => {
+        // Matthew 5:44, John 11:30, Luke 3:33, Colossians 1:2, 1 Corinthians 7:32
+        const hate = verse(['do good', 'G4160 G2573'], ['to them that hate', 'G3588 G3404'], ['you', 'G5209']);
+        expect(['them that', 'to them', 'hate', 'them that hate'].map((w) => named(hate, w))).toEqual(['G3588', 'G3588', 'G3404', 'G3404']);
+        expect(['that', 'place'].map((w) => named(verse(['in', 'G1722'], ['that place', 'G3588 G5117']), w))).toEqual(['G3588', 'G5117']);
+        expect(named(verse(['which was', 'G3588 G2074'], ['the son'], ['of Phares', 'G3588 G5329']), 'which was the son')).toBe('G3588');
+        expect(named(verse(['which are', 'G3588 G2857'], ['at Colosse']), 'which are at Colosse')).toBe('G3588');
+        const lord = verse(['the things', 'G3588'], ['that belong to the Lord', 'G3588 G2962']);
+        expect(['the things', 'belong', 'Lord'].map((w) => named(lord, w))).toEqual(['G3588', undefined, 'G2962']);
+    });
+
+    it('is none for a small word of a phrase whose main word was not clicked (issue #630)', () => {
+        // Proverbs 10:26
+        const sluggard = verse(['so is the sluggard', 'H6102'], ['to them that send', 'H7971'], ['him.']);
+        expect(['them that', 'to', 'send', 'them that send', 'is', 'is the sluggard'].map((w) => named(sluggard, w))).toEqual([undefined, undefined, 'H7971', 'H7971', undefined, 'H6102']);
+        const peter = verse(['said', 'G3004'], ['unto Peter', 'G3588 G4074']);
+        expect(['unto', 'unto Peter'].map((w) => named(peter, w))).toEqual([undefined, 'G4074']);
+        expect(named(verse(['by'], ['the way side', 'G3588 G3598']), 'side')).toBeUndefined();
+        expect(named(verse(['the head', 'H853 H7218']), 'the')).toBeUndefined();
+    });
+
+    it('is the first phrase\'s whose main word was clicked', () => {
+        const v = verse(['that he made', 'H6213'], ['the heaven', 'H8064'], ['and the earth', 'H776']);
+        expect(['the heaven and', 'made the heaven', 'heaven and the'].map((w) => named(v, w))).toEqual(['H8064', 'H6213', 'H8064']);
+        const split = verse(['And he', 'H559'], ['spake', 'H1696']);
+        expect(named(split, 'he spake')).toBe('H559');
+        expect(named(verse(['that he made', 'H6213'], ['all', 'H3605']), 'that he')).toBeUndefined();
+    });
+
+    it('is a small word\'s own where no better word has the number', () => {
+        const v = verse(['upon', 'H5921'], ['him', 'G846'], ['not', 'H3808'], ['all his', 'H3605'], ['and it came to pass', 'H1961']);
+        expect(['upon', 'him', 'not', 'all', 'came to pass'].map((w) => named(v, w))).toEqual(['H5921', 'G846', 'H3808', 'H3605', 'H1961']);
+    });
+
+    it('is a pronoun\'s for the pronoun, not for the preposition English sets before it', () => {
+        const v = verse(['he said', 'G2036'], ['unto them', 'G846'], ['upon him', 'H5921'], ['his own', 'G2398']);
+        expect(['unto', 'them', 'unto them', 'upon', 'own'].map((w) => named(v, w))).toEqual([undefined, 'G846', 'G846', 'H5921', 'G2398']);
+    });
+
+    it('is the verb\'s for "to be", "to have" and "to make", not for the words beside them', () => {
+        const v = verse(['Thou shalt also make', 'H6213'], ['are ye', 'G1510'], ['which had', 'G2192'], ['could not', 'G1410 G3756'], ['and did', 'H6213'], ['he will save', 'H3467'], ['none', 'H369'], ['save Caleb', 'H3612']);
+        expect(['also', 'make', 'ye', 'are', 'which', 'had', 'could', 'did', 'he will', 'save'].map((w) => named(v, w))).toEqual([undefined, 'H6213', undefined, 'G1510', undefined, 'G2192', 'G1410', 'H6213', undefined, 'H3467']);
+        expect(originalBehind(v, v.text.lastIndexOf('save'), v.text.lastIndexOf('save') + 4, 'word')).toBeUndefined();
+    });
+
+    it('is none for the helping word of a verb that stands further on', () => {
+        // 1 Thessalonians 5:9
+        const v = verse(['For God', 'G3754 G2316'], ['hath', 'G5087'], ['not', 'G3756'], ['appointed', 'G5087'], ['us', 'G2248']);
+        expect(['hath', 'not', 'hath not', 'appointed', 'hath not appointed'].map((w) => named(v, w))).toEqual([undefined, 'G3756', 'G3756', 'G5087', 'G5087']);
+    });
+
+    it('passes over "it came to pass" and "I pray thee" on the number of another word', () => {
+        const cain = verse(['in process of time', 'H7093'], ['it came to pass, that Cain', 'H7014'], ['brought', 'H935']);
+        expect(['it came', 'pass,', 'pass, that Cain'].map((w) => named(cain, w))).toEqual([undefined, undefined, 'H7014']);
+        const go = verse(['I pray thee, go in', 'H935']);
+        expect(['pray thee,', 'go'].map((w) => named(go, w))).toEqual([undefined, 'H935']);
+        expect(named(verse(['and pass over', 'H5674']), 'pass')).toBe('H5674');
+    });
+
+    it('stays where the small word is part of what the number means', () => {
+        expect(named(verse(['and brought again', 'H7725']), 'again')).toBe('H7725');
+        expect(named(verse(['which came out', 'H3318']), 'out')).toBe('H3318');
+        expect(named(verse(['every man', 'G1538']), 'every')).toBe('G1538');
+    });
+
+    it('is a small word\'s own where that is what it renders', () => {
+        expect(named(verse(['the will', 'G3588 G2307'], ['of his Father', 'G3588 G3962']), 'will')).toBe('G2307');
+        expect(named(verse(['his own', 'G3588 G2398'], ['glory', 'G1391']), 'own')).toBe('G2398');
+    });
+
+    it('is the first number of a span without an article, as the verse has it, and none where nothing is tagged', () => {
+        const v = verse(['twelve', 'H8147 H6240'], ['supplied'], ['pillars', 'H4676']);
+        expect(['twelve', 'supplied', 'supplied pillars'].map((w) => named(v, w))).toEqual(['H8147', undefined, 'H4676']);
+    });
+
+    it('is the number of the word itself in a tagging by word, which has no phrases', () => {
+        const dby = { text: 'again he returned', align: '[[0,5,"H7725"],[9,17,"H7725"]]' };
+        expect(originalBehind(dby, 0, 5, 'word-type')).toBe('H7725');
+        const one = { text: 'one man to another', align: '[[0,3,"H120"],[4,7,"H120"],[11,18,"H120"]]' };
+        expect([originalBehind(one, 0, 3, 'word-type'), originalBehind(one, 0, 3, 'word')]).toEqual(['H120', undefined]);
     });
 });
 
