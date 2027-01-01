@@ -94,8 +94,9 @@
     // ─── Data ─────────────────────────────────────────────
     // The book matrix is a shipped aggregate (issue #38) that may still be
     // streaming in behind a live app (issue #244): the load re-runs when
-    // the dataset lands, so the ring fills in without a reload.
+    // the dataset lands or is replaced, so the ring follows without a reload.
     const xrefState = $derived(datasetStatus.state('book-matrix'));
+    const matrixCopy = $derived(datasetStatus.copyOf('book-matrix'));
     let retryingXrefs = $state(false);
     // A read of an installed matrix that failed; retrying reads again rather than reinstalling
     let matrixError = $state<string | null>(null);
@@ -133,6 +134,7 @@
             return;
         }
         if (xrefState !== 'installed') return;
+        void matrixCopy;
         let active = true;
         matrixReadCurrent = () => active;
         readMatrix();

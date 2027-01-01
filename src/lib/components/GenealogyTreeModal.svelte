@@ -34,19 +34,17 @@
     let notFound = $state(false);
     let line = $state<LineagePreference>('paternal');
 
-    let graphPromise: Promise<FamilyGraph> | null = null;
+    // Which copy is installed, so the tree is read again when it is replaced, and not when some other dataset lands
+    const copy = $derived(datasetStatus.copyOf('genealogy'));
 
     $effect(() => {
         const requested = rootId;
         // Genealogy streams in behind the live reader (issue #244): load
         // only once its receipt is there, and load again if it lands while
-        // the modal is open, so an empty table is never memoized.
-        if (!datasetStatus.isInstalled('genealogy')) {
-            graphPromise = null;
-            return;
-        }
+        // the modal is open.
+        if (!copy) return;
         let cancelled = false;
-        (graphPromise ??= loadFamilyGraph()).then(async (g) => {
+        loadFamilyGraph().then(async (g) => {
             if (cancelled) return;
             const resolved = await resolveTreeRoot(g, requested);
             if (cancelled) return;

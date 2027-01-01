@@ -16,7 +16,7 @@ const engine = vi.hoisted(() => ({
 }));
 vi.mock('@codex-scriptura/db', async (importOriginal) => ({ ...(await importOriginal<object>()), ...db }));
 vi.mock('$lib/search/concordance', () => engine);
-vi.mock('$lib/stores/datasetStatus.svelte', () => ({ datasetStatus: { installed: new Set<string>(), isInstalled: () => true } }));
+vi.mock('$lib/stores/datasetStatus.svelte', () => ({ datasetStatus: { installed: new Set<string>(), isInstalled: () => true, copyOf: () => 'v1' } }));
 
 import WordStudyResults from './WordStudyResults.svelte';
 

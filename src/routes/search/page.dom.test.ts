@@ -39,7 +39,7 @@ vi.mock('$app/state', () => ({
 }));
 
 vi.mock('$lib/stores/datasetStatus.svelte', () => ({
-    datasetStatus: { isInstalled: () => true, state: () => 'installed', failed: {} },
+    datasetStatus: { isInstalled: () => true, copyOf: () => 'v1', state: () => 'installed', failed: {} },
 }));
 // Full Text indexes never finish building here; the page only shows their state
 vi.mock('$lib/search/index-manager', () => ({

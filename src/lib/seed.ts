@@ -1,5 +1,5 @@
 import { clearBookMatrixCache } from './engines/graph';
-import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, compareDataset, getInstalledDataset, installDatasetStream, wholeTablePlan, translationInstallPlan, strongsIndexPlan, removeStrongsIndex, syncResourceCatalog, commentaryPlan, type StreamInstallPlan, type DatasetTable, type AggregateId } from '@codex-scriptura/db';
+import { db, clearTopicIndexCache, aggregatePlan, getInstalledTranslationIds, removeTranslationData, getKv, setKv, getSettings, getDatasetState, compareDataset, getInstalledDataset, installDatasetStream, wholeTablePlan, crossReferencePlan, translationInstallPlan, strongsIndexPlan, lexiconPlan, removeStrongsIndex, syncResourceCatalog, commentaryPlan, type StreamInstallPlan, type DatasetTable, type AggregateId } from '@codex-scriptura/db';
 import type { VerseRecord, Translation, Person, Place, BibleEvent, DictionaryEntry, CrossReference, Relationship, LexiconEntry, Topic, RawVerse, RawCommentaryEntry, DatasetManifest, DatasetManifestEntry, BookMatrixEntry, VerseDegree, StrongsPosting } from '@codex-scriptura/core';
 import { strongsIndexDatasetId, COMMENTARY_CONTENT_FORMAT, toCommentaryEntry } from '@codex-scriptura/core';
 import { seedStatus } from './stores/seedStatus.svelte';
@@ -21,11 +21,12 @@ import { manifestSource, mapParts } from './dataset-stream';
  *
  * Every dataset streams part by part through `installDatasetStream`, so
  * the whole of a 37 MB file is never in memory twice, and a failure leaves
- * the dataset `missing` for the next boot rather than half-trusted. An
- * installed translation is the exception: it is replaced whole or not at
- * all, so a failed update leaves the copy the reader already has. The
- * dataset receipt is the only thing that means "installed"; verse rows
- * without one are an interrupted install.
+ * the dataset `missing` for the next boot rather than half-trusted. What
+ * the device already holds, a translation or a shared dataset that comes in
+ * one file, is replaced whole or not at all, so a failed update leaves the
+ * copy the reader has; the cross-references keep theirs until the first
+ * part of the new one is in. The dataset receipt is the only thing that
+ * means "installed"; rows without one are an interrupted install.
  */
 
 /** Boot cannot continue: no complete translation to open the reader on. The layout shows the retry screen. */
@@ -37,8 +38,8 @@ export class CriticalSeedError extends Error {
 }
 
 // ─── Dataset catalogue ─────────────────────────────────────
-// Human labels for the boot screen and the record keys a part's first
-// record must carry (a malformed deploy must not seed durable garbage).
+// Human labels for the boot screen and the keys every record must carry
+// (a malformed deploy must not seed durable garbage).
 
 type DatasetMeta = { label: string; shape: readonly string[] };
 
@@ -242,13 +243,13 @@ const seedStrongsIndex = (manifest: TranslationCatalogEntry) =>
 
 // ─── Shared datasets ───────────────────────────────────────
 
-async function seedWholeTable<T extends { id: string }>(id: string, table: DatasetTable<T>): Promise<void> {
+async function seedWholeTable<T extends { id: string }>(id: string, table: DatasetTable<T>, plan = wholeTablePlan(table)): Promise<void> {
     const entry = await pendingDataset(id);
     if (!entry) return;
     const meta = SHARED_DATASETS[id];
     console.log(`[seed] Loading ${meta.label}...`);
     seedStatus.step(`Loading ${meta.label.toLowerCase()}…`);
-    const count = await streamInstall(entry, wholeTablePlan(table), manifestSource<T>(entry, { shape: meta.shape }));
+    const count = await streamInstall(entry, plan, manifestSource<T>(entry, { shape: meta.shape }));
     // An empty array is a valid pipeline result (a missing optional source); it still records identity, or every boot would fetch it again
     console.log(`[seed] ${meta.label}: ${count} records loaded.`);
 }
@@ -260,13 +261,7 @@ async function seedLexiconLanguage(lang: 'hebrew' | 'greek'): Promise<void> {
     if (!entry) return;
     console.log(`[seed] Loading ${SHARED_DATASETS[id].label}...`);
     seedStatus.step('Loading Strong’s lexicon…');
-    const plan: StreamInstallPlan<LexiconEntry> = {
-        tables: [db.lexicon],
-        clear: () => db.lexicon.where('language').equals(lang).delete(),
-        insertPart: async (records) => { await db.lexicon.bulkPut(records); return records.length; },
-        keyOf: (r) => r.id,
-    };
-    const count = await streamInstall(entry, plan, manifestSource<LexiconEntry>(entry, { shape: SHARED_DATASETS[id].shape }));
+    const count = await streamInstall(entry, lexiconPlan(lang), manifestSource<LexiconEntry>(entry, { shape: SHARED_DATASETS[id].shape }));
     console.log(`[seed] Lexicon (${id}): ${count} entries loaded.`);
 }
 
@@ -284,10 +279,10 @@ async function seedAggregate<T>(id: AggregateId): Promise<void> {
 /** One seeder per shared dataset, so each is its own failure boundary. */
 /**
  * Run a seeder with an in-process cache built from its dataset dropped
- * before and after. Before, because the live query can wake a consumer the
- * moment the new receipt lands, ahead of any `.then`, and it must not be
- * handed the previous version from the cache; after, in case anything
- * repopulated the cache from a half-replaced table during the stream.
+ * before and after. After, because the old copy answers until it is
+ * replaced and may have filled the cache again: this runs as soon as the
+ * new receipt is in, and a consumer that receipt wakes has to read the
+ * database first, so it is never handed the previous version.
  */
 async function withCacheCleared(clear: () => void, seed: () => Promise<void>): Promise<void> {
     clear();
@@ -299,7 +294,7 @@ async function withCacheCleared(clear: () => void, seed: () => Promise<void>): P
 }
 
 const SHARED_SEEDERS: Record<string, () => Promise<void>> = {
-    'cross-references': () => seedWholeTable<CrossReference>('cross-references', db.crossReferences),
+    'cross-references': () => seedWholeTable<CrossReference>('cross-references', db.crossReferences, crossReferencePlan()),
     'book-matrix': () => withCacheCleared(clearBookMatrixCache, () => seedAggregate<BookMatrixEntry>('book-matrix')),
     'verse-degrees': () => seedAggregate<VerseDegree>('verse-degrees'),
     persons: () => seedWholeTable<Person>('persons', db.persons),

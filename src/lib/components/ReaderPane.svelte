@@ -223,7 +223,7 @@
     // they land, reload the chapter's enrichment so the marks appear.
     let entitiesInstalledKey: string | undefined;
     $effect(() => {
-        const key = ENTITY_DATASETS.map((id) => datasetStatus.isInstalled(id)).join();
+        const key = ENTITY_DATASETS.map((id) => datasetStatus.copyOf(id)).join();
         if (entitiesInstalledKey !== undefined && key !== entitiesInstalledKey) {
             untrack(() => { void readEntitiesAgain(true); });
         }
@@ -259,12 +259,12 @@
 
     // Genealogy lands after the reader is live: a person opened before
     // then got hasFamily=false from an empty table. When the receipt
-    // appears, re-run the lookup for every open person tab so the Family
-    // tree button shows up without closing and reopening the panel.
-    let genealogyInstalled: boolean | undefined;
+    // appears or changes, re-run the lookup for every open person tab so the
+    // Family tree button shows up without closing and reopening the panel.
+    let genealogyInstalled: string | undefined;
     $effect(() => {
-        const installed = datasetStatus.isInstalled('genealogy');
-        if (genealogyInstalled === false && installed) {
+        const installed = datasetStatus.copyOf('genealogy') ?? '';
+        if (genealogyInstalled !== undefined && installed && installed !== genealogyInstalled) {
             untrack(() => {
                 for (const t of rail.tabs) {
                     if (t.kind !== 'entity') continue;
@@ -272,6 +272,7 @@
                     if (p.entity.type !== 'person') continue;
                     const id = t.id;
                     getRelationshipsForPerson(p.entity.data.id).then((links) => {
+                        if (datasetStatus.copyOf('genealogy') !== installed) return;
                         const tab = rail.tabs.find((x) => x.id === id);
                         if (tab) rail.update<EntityPayload>(id, { payload: { ...(tab.payload as EntityPayload), hasFamily: links.length > 0 } });
                     });
@@ -845,9 +846,11 @@
             if (t) rail.update<EntityPayload>(id, { payload: { ...(t.payload as EntityPayload), ...part } });
         };
         // Only offer the Family tree button when the person is actually in
-        // the genealogy graph (God and many minor figures are not)
+        // the genealogy graph (God and many minor figures are not). An answer
+        // from a copy replaced meanwhile is dropped: the update asks again
         if (type === 'person') {
-            getRelationshipsForPerson(data.id).then((links) => patch({ hasFamily: links.length > 0 }));
+            const copy = datasetStatus.copyOf('genealogy');
+            getRelationshipsForPerson(data.id).then((links) => { if (datasetStatus.copyOf('genealogy') === copy) patch({ hasFamily: links.length > 0 }); });
         }
         if (!data.description) {
             const entry = await lookupDictionary(data.name);
