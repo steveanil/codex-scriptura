@@ -20,13 +20,11 @@
     let hexInvalid = $state(false);
     $effect(() => { hexDraft = prefs?.accentColor ?? ''; hexInvalid = false; });
 
-    // Theme backgrounds come from app.css at runtime, not from constants
-    // that could drift from it.
-    let darkBg = $state(themeBackground('dark'));
+    const darkBg = themeBackground('dark');
     // Light is measured on the surface the resolver darkens against (a hovered
     // row), so a stored light accent that only passes on the page reads as failing.
     let lightSurface = $state(lightAccentSurface());
-    onMount(() => { darkBg = themeBackground('dark'); lightSurface = lightAccentSurface(); });
+    onMount(() => { lightSurface = lightAccentSurface(); });
     // Same resolver as the layout, so the readout is what the light theme renders.
     const lightAccent = $derived(resolveAccent({ accentColor: prefs?.accentColor ?? '#5e9ed6', accentColorLight: prefs?.accentColorLight }, 'light'));
     const darkRatio = $derived(contrastRatio(prefs?.accentColor ?? '#5e9ed6', darkBg));
@@ -55,7 +53,7 @@
     }
 
     // ── Fonts ─────────────────────────────────────────────
-    // Newsreader and Instrument Sans are the bundled defaults (app.css @import);
+    // Newsreader and Instrument Sans are the bundled defaults (web fonts, asked for in app.html);
     // the rest are common system fonts. If the saved value isn't listed (e.g. a
     // legacy pref), append it so the select still displays the current choice.
     const READER_FONTS = [
@@ -102,7 +100,7 @@
         <SegmentedControl label="Theme" options={THEME_OPTIONS} value={prefs.theme} onchange={(t) => preferences.update({ theme: t })} />
     </SettingRow>
 
-    <SettingRow label="Accent color" hint="One hue; hover, washes, highlight and button text are derived from it. The light theme darkens it just enough for readable text unless you choose one hue for both. Contrast is checked against both theme backgrounds as you type." stack>
+    <SettingRow label="Accent color" hint="One hue; hover, washes, highlight and button text are derived from it. The light theme darkens it just enough for readable text unless you choose one hue for both. The figures are for the accent itself as text, not for text on its tints: a very bright accent makes a selected or shaded verse harder to read." stack>
         <div class="swatches" role="radiogroup" aria-label="Accent presets">
             {#each ACCENT_PRESETS as p (p.hex)}
                 <button
@@ -121,6 +119,7 @@
             <input class="hex-text" type="text" value={hexDraft} oninput={onHexInput} spellcheck="false" maxlength="7" aria-label="Accent hex" aria-invalid={hexInvalid} />
         </label>
         <div class="contrast" aria-live="polite">
+            <span>Accent as text:</span>
             <b class:ok={darkRatio >= AA_TEXT} class:warn={darkRatio < AA_TEXT}>{darkRatio >= AA_TEXT ? 'AA' : 'Fails AA'} {formatRatio(darkRatio)} on dark</b>
             <b class:ok={!lightFails} class:warn={lightFails}>{lightFails ? `${formatRatio(lightRatio)} on light - fails AA` : `AA ${formatRatio(lightRatio)} on light`}{lightAccent !== prefs.accentColor ? ` (${lightAccent})` : ''}</b>
             {#if lightFails}

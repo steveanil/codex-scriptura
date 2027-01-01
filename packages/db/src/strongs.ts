@@ -1,5 +1,5 @@
-import type { VerseRecord, Translation, ConcordanceSearchResult, LexiconEntry, AlignedSpan, LemmaGroup, LemmaSearchResult } from '@codex-scriptura/core';
-import { findBook, compareCanonical, strongsIndexDatasetId } from '@codex-scriptura/core';
+import type { VerseRecord, Translation, ConcordanceSearchResult, LexiconEntry, AlignedSpan, LemmaGroup, LemmaSearchResult, StrongsTagging } from '@codex-scriptura/core';
+import { WORD_PATTERN, findBook, compareCanonical, countsOccurrences, rendersNumber, strongsIndexDatasetId } from '@codex-scriptura/core';
 import { db } from './database.js';
 import { getVerse } from './verses.js';
 
@@ -25,11 +25,16 @@ export function parseStrongsQuery(query: string): string | null {
  * the receipt with the old verses, and an interrupted install never writes
  * one, so rows without it are not trusted and the search yields nothing
  * until the index is installed. Untagged translations have no postings.
+ *
+ * `tagging` is how the translation's numbers were assigned (issue #576).
+ * Where they cannot count occurrences, a result says which verse carries
+ * the number and which words render it, and its hitCount is null.
  */
 export async function strongsSearch(
     translationId: string,
     strongsId: string,
-    testament: 'all' | 'OT' | 'NT' | 'AP' = 'all'
+    testament: 'all' | 'OT' | 'NT' | 'AP' = 'all',
+    tagging?: StrongsTagging
 ): Promise<ConcordanceSearchResult[]> {
     const id = parseStrongsQuery(strongsId);
     if (!id) return [];
@@ -55,8 +60,9 @@ export async function strongsSearch(
         // With word alignment, report the actual English renderings and the
         // true occurrence count (the verse-level lemma bag is deduplicated,
         // so `count` under-reports repeats within a verse).
-        const spans = parseAlignment(verse.align).filter(s => s.strongs.includes(id));
-        if (spans.length > 0) {
+        const counted = countsOccurrences(tagging);
+        const spans = renderingSpans(verse, tagging).filter(s => s.strongs.includes(id));
+        if (spans.length > 0 || !counted) {
             const surfaceMap = new Map<string, number>();
             for (const s of spans) {
                 const surface = verse.text.slice(s.start, s.end).toLowerCase();
@@ -65,7 +71,7 @@ export async function strongsSearch(
             results.push({
                 verse,
                 matches: Array.from(surfaceMap.entries()).map(([surface, c]) => ({ surface, count: c })),
-                hitCount: spans.length,
+                hitCount: counted ? spans.length : null,
             });
         } else {
             // No alignment for this verse (untagged rendering such as an
@@ -94,8 +100,6 @@ export const RIDER_RENDERINGS: ReadonlyMap<string, ReadonlySet<string>> = new Ma
     ['H853', new Set<string>()],
 ]);
 
-const WORD = /[\p{L}\p{N}]+(?:['’ʼ][\p{L}\p{N}]+)*/gu;
-
 /**
  * The IDs one occurrence (matched text starting at `start`) is credited to.
  * Each covering span is judged on the words of the occurrence inside it: a
@@ -105,7 +109,7 @@ const WORD = /[\p{L}\p{N}]+(?:['’ʼ][\p{L}\p{N}]+)*/gu;
  * words is not a rendering of a rider on the span. Span order is kept.
  */
 function creditedIds(text: string, start: number, covering: AlignedSpan[]): string[] {
-    const words = Array.from(text.matchAll(WORD), w => ({
+    const words = Array.from(text.matchAll(WORD_PATTERN), w => ({
         start: start + (w.index ?? 0),
         end: start + (w.index ?? 0) + w[0].length,
         word: w[0].toLowerCase(),
@@ -145,6 +149,33 @@ export function parseAlignment(align: string | undefined): AlignedSpan[] {
     }
 }
 
+/** What an installed index holds for a number: its verses, and the original's where the tagging falls far short of them (issue #599). */
+export type StrongsReach = { verses: number; inOriginal?: number };
+
+/** The reach of these numbers in one translation; empty until its index is installed, without the numbers it has no row for. */
+export async function strongsReach(translationId: string, strongsIds: string[]): Promise<Map<string, StrongsReach>> {
+    if (strongsIds.length === 0 || !(await db.datasets.get(strongsIndexDatasetId(translationId)))) return new Map();
+    const rows = await db.strongsPostings.bulkGet(strongsIds.map((id): [string, string] => [translationId, id]));
+    return new Map(rows.flatMap((row) => (row ? [[row.strongsId, { verses: row.osisIds.length, inOriginal: row.inOriginal }] as const] : [])));
+}
+
+/**
+ * The alignment spans that may be shown as renderings of their numbers, each
+ * with those numbers only. A tagging per word is returned as the verse has
+ * it. A `word-type` tagging (issue #576) puts a neighbour's number on most
+ * function words, and the number of a function word on its neighbours; both
+ * are left out here, where the number search, Word Study and the comparison
+ * all read, so that for such a tagging none shows what another leaves out.
+ */
+export function renderingSpans(verse: Pick<VerseRecord, 'text' | 'align'>, tagging: StrongsTagging | undefined): AlignedSpan[] {
+    const spans = parseAlignment(verse.align);
+    if (countsOccurrences(tagging)) return spans;
+    return spans.flatMap(s => {
+        const strongs = s.strongs.filter(id => rendersNumber(verse.text.slice(s.start, s.end), id));
+        return strongs.length > 0 ? [{ ...s, strongs }] : [];
+    });
+}
+
 /**
  * Lemma-grouped word study search - the Strong's Exhaustive Concordance
  * workflow. Finds every occurrence of an English word (or its inflected
@@ -175,11 +206,13 @@ export function parseAlignment(align: string | undefined): AlignedSpan[] {
  *
  * Like wordSearch this reads only the candidate verses the caller found.
  * Their order decides ties between equally large groups, so pass them
- * sorted. Untagged translations yield only the null group.
+ * sorted. Untagged translations yield only the null group. With a
+ * `word-type` tagging, occurrences on function words join it too.
  */
 export async function lemmaGroupSearch(
     verseIds: string[],
-    pattern: RegExp
+    pattern: RegExp,
+    tagging?: StrongsTagging
 ): Promise<LemmaSearchResult> {
 
     const candidates = await db.verses.bulkGet(verseIds);
@@ -221,7 +254,7 @@ export async function lemmaGroupSearch(
             const surface = m[0].toLowerCase();
             totalHits++;
             verseHit = true;
-            if (spans === null) spans = parseAlignment(verse.align);
+            if (spans === null) spans = renderingSpans(verse, tagging);
             const covering = spans.filter(s => s.start < end && s.end > start);
             if (covering.length === 0) {
                 bump(null, verse, surface);

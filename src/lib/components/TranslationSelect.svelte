@@ -73,7 +73,7 @@
     .translation-badge {
         padding: var(--space-1) var(--space-3);
         background: var(--color-accent-subtle);
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         border-radius: var(--radius-sm);
         font-size: var(--font-size-xs);
         font-weight: 700;

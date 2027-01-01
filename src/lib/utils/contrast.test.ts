@@ -72,6 +72,13 @@ describe('fallback constants', () => {
         const warning = token(lightBlock, '--color-warning');
         for (const s of lightSurfaces) expect(contrastRatio(warning, s.hex), s.name).toBeGreaterThanOrEqual(AA_TEXT);
     });
+    it('the light muted text holds AA on every light surface, and stays quieter than the secondary text', () => {
+        const [muted, secondary] = [token(lightBlock, '--color-text-muted'), token(lightBlock, '--color-text-secondary')];
+        for (const s of lightSurfaces) {
+            expect(contrastRatio(muted, s.hex), s.name).toBeGreaterThanOrEqual(AA_TEXT);
+            expect(contrastRatio(secondary, s.hex) / contrastRatio(muted, s.hex), s.name).toBeGreaterThan(1.2);
+        }
+    });
     it('lightAccentSurface falls back to the constant without a document', () => {
         expect(lightAccentSurface()).toBe(LIGHT_HOVER_BG);
     });

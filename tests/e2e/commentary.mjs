@@ -96,7 +96,9 @@ check('with nothing selected the first passage of the chapter is on show, and on
 let ids = await outlineIds();
 check('the outline of Matthew 5 lists its entries in order', ids.length > 5 && ids.every((id) => id.startsWith('catena-matt-5-')), `${ids.length} entries, first ${ids[0]}`);
 await openAbout();
-check('one notice says the text is an OCR reading', await page.locator('.commentary-panel .provenance-note').count() === 1);
+check('one notice says a citation is an OCR reading unless marked', await page.locator('.commentary-panel .provenance-note').count() === 1);
+const about = (await page.locator('.commentary-panel .about .description').innerText()).replace(/\s+/g, ' ').trim();
+check('"About this text" says what the resource says of itself, the missing Greek and Hebrew included', about === manifest.resources.find((r) => r.id === RESOURCE).description && /Greek and Hebrew words are not reproduced/.test(about), about.slice(0, 90));
 await showPassage(page, ids[0]);
 const first = page.locator('.commentary-panel .entry').first();
 const firstText = await first.innerText();

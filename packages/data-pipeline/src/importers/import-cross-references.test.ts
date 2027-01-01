@@ -6,7 +6,7 @@ function overlay(over: Partial<Pick<TypeOverlay, 'versePairs' | 'chapterPairs'>>
     return {
         versePairs: over.versePairs ?? new Map<string, OverlayType>(),
         chapterPairs: over.chapterPairs ?? new Map<string, OverlayType>(),
-        stats: { otntEntries: 0, ubsGroups: 0, ubsVersePairs: 0 },
+        stats: { otntEntries: 0, ubsGroups: 0, ubsVersePairs: 0, ubsUnplaced: [] },
     };
 }
 
