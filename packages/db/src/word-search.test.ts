@@ -18,6 +18,7 @@ describe('wordSearch', () => {
         expect(results[0].verse.id).toBe('KJV.Ps.136.1');
         expect(results[0].hitCount).toBe(3);
         expect(results[0].matches).toEqual([{ surface: 'mercy', count: 2 }, { surface: 'mercies', count: 1 }]);
+        expect(results[0].ranges.map(([start, end]) => results[0].verse.text.slice(start, end))).toEqual(['Mercy', 'mercy', 'Mercies']);
     });
 
     it('reads nothing but the candidates', async () => {

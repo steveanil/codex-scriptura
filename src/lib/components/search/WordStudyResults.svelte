@@ -5,7 +5,7 @@
     import type { Translation, ConcordanceSearchResult, LexicalMatch, LexiconEntry, LemmaGroup, LemmaSearchResult } from '@codex-scriptura/core';
     import type { Testament } from '$lib/search/fulltext';
     import { searchWord, searchWordByLemma } from '$lib/search/concordance';
-    import { highlightSurfaces } from '$lib/search/highlight';
+    import { markRanges } from '$lib/search/highlight';
     import { buildWordPattern } from '$lib/search/config';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import { groupCountLabel, groupsByOriginal, sortGroups, strongsCountLine, strongsLimitNote, strongsSearchNote, strongsShortNote, untaggedGroupText, wordStudyNote, type Capabilities, type Short } from '$lib/search/capabilityNotes';
@@ -332,10 +332,6 @@
         );
         return { groups, totalHits, totalVerses, sharedHits };
     }
-
-    function resultHtml(result: ConcordanceSearchResult): string {
-        return highlightSurfaces(result.verse.text, result.matches.map((m: LexicalMatch) => m.surface));
-    }
 </script>
 
 {#snippet showMore(remaining: number, reveal: () => void)}
@@ -437,7 +433,7 @@
                                 {@render occurrencesButton(group.strongsId, allCounted && !shortNumbers.has(group.strongsId) ? `Every ${group.strongsId} occurrence, all renderings` : `Verses with ${group.strongsId}`)}
                             {/if}
                             {#each group.results.slice(0, visibleIn(key)) as result (result.verse.id)}
-                                <VerseResultCard verse={result.verse} html={resultHtml(result)} hitCount={countIn(result)} showTranslation={targets.length > 1} />
+                                <VerseResultCard verse={result.verse} html={markRanges(result.verse.text, result.ranges)} hitCount={countIn(result)} showTranslation={targets.length > 1} />
                             {/each}
                             {@render showMore(group.results.length - visibleIn(key), () => showMoreInGroup(key))}
                         </div>
@@ -479,7 +475,7 @@
         {/if}
     {:else}
         {#each results.slice(0, flatVisible) as result (result.verse.id)}
-            <VerseResultCard verse={result.verse} html={resultHtml(result)} hitCount={countIn(result)} showTranslation={targets.length > 1} />
+            <VerseResultCard verse={result.verse} html={markRanges(result.verse.text, result.ranges)} hitCount={countIn(result)} showTranslation={targets.length > 1} />
         {/each}
         {@render showMore(results.length - flatVisible, () => flatVisible += PAGE_SIZE)}
     {/if}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { highlightQuery, highlightSurfaces, markMatches } from './highlight';
+import { highlightQuery, markMatches, markRanges } from './highlight';
 
 describe('markMatches', () => {
     it('escapes the text around and inside the marks', () => {
@@ -26,12 +26,13 @@ describe('highlightQuery', () => {
     });
 });
 
-describe('highlightSurfaces', () => {
-    it('marks whole words only', () => {
-        expect(highlightSurfaces('loved, lovely love', ['love'])).toBe('loved, lovely <mark>love</mark>');
+describe('markRanges', () => {
+    it('marks the ranges given and no other place that reads the same', () => {
+        expect(markRanges('Drink, and gave him drink.', [[0, 5]])).toBe('<mark>Drink</mark>, and gave him drink.');
+        expect(markRanges('thy sons’ & "sons"', [[0, 9], [12, 18]])).toBe('<mark>thy sons’</mark> &amp; <mark>&quot;sons&quot;</mark>');
     });
 
     it('escapes when there is nothing to mark', () => {
-        expect(highlightSurfaces('a < b', [])).toBe('a &lt; b');
+        expect(markRanges('a < b', [])).toBe('a &lt; b');
     });
 });
