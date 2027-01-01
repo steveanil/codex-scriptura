@@ -5732,5 +5732,12 @@
     "find": "care and love for our neighbour.",
     "replace": "care and love for our neighbour. Our Lord passing by the",
     "note": "Leaf 266: the OCR returned nothing for '...  Our Lord passing by the' (a line or part of one, found by the gate's comparison as a suspected omission in catena-john-21-15-17#5); put back as the page image prints it."
+  },
+  {
+    "item": "catenaaureacomme00thomuoft",
+    "leaf": 188,
+    "find": "understand the louse to be the",
+    "replace": "understand the house to be the",
+    "note": "Leaf 188 (file catenaaureacomme00thomuoft_0189.jp2), page 165, first line of text, read on the page image 2026-12-22: the page prints 'the house' in italic; the OCR read the italic h as l. Issue #588."
   }
 ]
