@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi, type MockInstance } from 'vitest';
 import Dexie from 'dexie';
-import type { DatasetManifestEntry, InstalledDataset } from '@codex-scriptura/core';
+import type { DatasetManifestEntry, InstalledDataset, VerseRecord } from '@codex-scriptura/core';
 
 // Exactly the stores a v29 profile has, so opening CodexDB on top of it
 // exercises the real v29 -> v30 upgrade rather than a fresh create.
@@ -35,6 +35,24 @@ const entry = (id: string, seed: string, recordCount = 1): DatasetManifestEntry 
 
 type Db = typeof import('./index');
 let m: Db;
+
+/** What can be wrong with the reference of Genesis 1:3 in the ASV while the record still has every field, and the reason given. */
+const WRONG_REFERENCES: Array<[string, Partial<VerseRecord>, string]> = [
+    ['a verse is in chapter 0', { id: 'ASV.Gen.0.3', osisId: 'Gen.0.3', chapter: 0 }, 'chapter or verse number below 1'],
+    ['a verse is in a negative chapter', { id: 'ASV.Gen.-1.3', osisId: 'Gen.-1.3', chapter: -1 }, 'chapter or verse number below 1'],
+    ['a verse is numbered 0', { id: 'ASV.Gen.1.0', osisId: 'Gen.1.0', verse: 0 }, 'chapter or verse number below 1'],
+    ['a verse has a negative number', { id: 'ASV.Gen.1.-3', osisId: 'Gen.1.-3', verse: -3 }, 'chapter or verse number below 1'],
+    ['a verse is in a book nobody knows', { id: 'ASV.Hez.1.3', osisId: 'Hez.1.3', book: 'Hez' }, 'unknown book "Hez"'],
+    ['a verse is in a book named by its alias, which no lookup finds', { id: 'ASV.Genesis.1.3', osisId: 'Genesis.1.3', book: 'Genesis' }, 'unknown book "Genesis"'],
+    ['a verse gives one book and its reference another', { book: 'Exod' }, 'its fields say Exod\\.1\\.3'],
+    ['a verse gives one chapter and its reference another', { chapter: 2 }, 'its fields say Gen\\.2\\.3'],
+    ['a verse gives one number and its reference another', { verse: 4 }, 'its fields say Gen\\.1\\.4'],
+    ['a verse is filed under another reference', { id: 'ASV.Gen.1.4' }, 'filed as ASV\\.Gen\\.1\\.4'],
+    ['a verse is filed under another translation', { id: 'WEB.Gen.1.3' }, 'filed as WEB\\.Gen\\.1\\.3'],
+    ['a verse belongs to another translation', { translationId: 'WEB' }, 'filed as .* of WEB'],
+    ['a joined verse ends before it begins', { verseEnd: 2 }, 'ends at verse 2'],
+    ['a joined verse ends at no whole number', { verseEnd: 4.5 }, 'ends at verse 4\\.5'],
+];
 
 beforeAll(async () => {
     const legacy = new Dexie('codex-scriptura');
@@ -76,8 +94,8 @@ describe('compareDataset', () => {
         expect(m.compareDataset(current, e)).toBe('current');
         expect(m.compareDataset({ ...current, version: 'other' }, e)).toBe('stale');
         expect(m.compareDataset({ ...current, contentHash: hash('zzz') }, e)).toBe('stale');
-        // Record count is a sanity check, never identity
-        expect(m.compareDataset({ ...current, recordCount: 999 }, e)).toBe('current');
+        // The identity alone is not believed: v0.4.3 wrote it over whatever number of records had arrived
+        expect(m.compareDataset({ ...current, recordCount: 999 }, e)).toBe('stale');
     });
 });
 
@@ -171,6 +189,64 @@ describe('reconciliation', () => {
         expect(await m.getDatasetState(e)).toBe('current');
     });
 
+    describe('a shared dataset whose number of records is not the one in the manifest (issue #441)', () => {
+        const person = (id: string) => ({ id, name: id, verseRefs: [] });
+        async function* inParts(...parts: string[][]) {
+            for (const [index, ids] of parts.entries()) yield { records: ids.map(person), index, count: parts.length };
+        }
+        const install = (e: DatasetManifestEntry, ...parts: string[][]) => m.installDatasetStream(e, m.wholeTablePlan(m.db.persons), inParts(...parts));
+
+        it.each<[string, string[]]>([['short', ['abel_1']], ['long', ['abel_1', 'adam_1', 'cain_1']], ['empty', []]])('is refused when it is %s: none of it is written, and no receipt', async (_what, ids) => {
+            const e = entry('persons', 'c1', 2);
+            await expect(install(e, ids)).rejects.toThrow(`persons: the install was refused, because it holds ${ids.length} records and the manifest says 2`);
+            expect(await m.db.persons.count()).toBe(0);
+            expect(await m.getDatasetState(e)).toBe('missing');
+        });
+
+        it('says how many each file held when it came in several', async () => {
+            const e = { ...entry('persons', 'c2', 4), files: ['persons-part1.json', 'persons-part2.json'] };
+            await expect(install(e, ['abel_1', 'adam_1'], ['cain_1'])).rejects.toThrow('it holds 3 records and the manifest says 4 (persons-part1.json: 2, persons-part2.json: 1)');
+            expect(await m.getDatasetState(e)).toBe('missing');
+        });
+
+        it('is refused when the parts stop early without an error', async () => {
+            const e = entry('persons', 'c3', 2);
+            async function* cut() { yield { records: [person('abel_1')], index: 0, count: 2 }; }
+            await expect(m.installDatasetStream(e, m.wholeTablePlan(m.db.persons), cut())).rejects.toThrow('it holds 1 records and the manifest says 2');
+            expect(await m.getDatasetState(e)).toBe('missing');
+        });
+
+        afterAll(() => m.installWholeTable(entry('persons', 'p4', 2), m.db.persons, [person('abel_1'), person('adam_1')]));
+    });
+
+    describe('a record that comes twice would be stored once and counted twice, so it is refused before anything is written', () => {
+        const PLANS: Array<[string, () => StreamInstallPlan<never>, Record<string, unknown>, Record<string, unknown>, string]> = [
+            ['genealogy', () => m.wholeTablePlan(m.db.relationships) as never, { id: 'r1', personFrom: 'a', personTo: 'b', type: 'father-of' }, { id: 'r2', personFrom: 'a', personTo: 'c', type: 'father-of' }, 'r1'],
+            ['strongs-index:ylt', () => m.strongsIndexPlan('YLT') as never, { strongsId: 'H430', osisIds: ['Gen.1.1'] }, { strongsId: 'H776', osisIds: ['Gen.1.1'] }, 'H430'],
+            ['commentary:mh', () => m.commentaryPlan('mh') as never, { id: 'a', resourceId: 'mh', chapters: ['Gen.1'] }, { id: 'b', resourceId: 'mh', chapters: ['Gen.1'] }, 'a'],
+            ['book-matrix', () => m.aggregatePlan('book-matrix') as never, { from: 'Rev', to: 'Gen', count: 1 }, { from: 'Rev', to: 'Ps', count: 1 }, 'Rev Gen'],
+            ['verse-degrees', () => m.aggregatePlan('verse-degrees') as never, { osisId: 'Gen.1.1', degree: 1 }, { osisId: 'Gen.1.2', degree: 1 }, 'Gen.1.1'],
+        ];
+        it.each(PLANS)('%s', async (id, plan, one, two, key) => {
+            const parts = async function* () { yield { records: [one, two, { ...one }] as never[], index: 0, count: 1 }; };
+            const rows = () => Promise.all(plan().tables.map((t) => t.count()));
+            const before = await rows();
+            await expect(m.installDatasetStream(entry(id, 'twice', 3), plan(), parts())).rejects.toThrow(`${id}: the install was refused, because ${id}.json: ${key} is in it twice`);
+            expect([await rows(), await m.getInstalledDataset(id)]).toEqual([before, undefined]);
+        });
+
+        it('also when it comes again in a later file', async () => {
+            const e = { ...entry('genealogy', 'twice2', 3), files: ['g1.json', 'g2.json'] };
+            const [, plan, one, two] = PLANS[0];
+            await expect(m.installDatasetStream(e, plan(), (async function* () {
+                yield { records: [one, two] as never[], index: 0, count: 2 };
+                yield { records: [one] as never[], index: 1, count: 2 };
+            })())).rejects.toThrow('g2.json: r1 is in it twice');
+            expect(await m.getInstalledDataset('genealogy')).toBeUndefined();
+            await m.db.relationships.clear();
+        });
+    });
+
     it('replaces only the mismatched dataset', async () => {
         const kjvBefore = await m.getInstalledDataset('translation:kjv');
         const xref = entry('cross-references', 'x1', 1);
@@ -188,6 +264,7 @@ describe('reconciliation', () => {
             tables: [m.db.lexicon],
             clear: () => m.db.lexicon.where('language').equals('greek').delete(),
             insertPart: async (records) => { await m.db.lexicon.bulkPut(records); return records.length; },
+            keyOf: (r) => r.id,
         }, m.singlePart([{ id: 'G2', strongsNumber: 'G2', language: 'greek', lemma: 'Ἀαρών', transliteration: 'Aaron', gloss: 'Aaron', description: '' }]));
         expect((await m.db.lexicon.toCollection().primaryKeys()).sort()).toEqual(['G2', 'H1']);
         expect(await m.getDatasetState(greek)).toBe('current');
@@ -257,8 +334,8 @@ describe('reconciliation', () => {
     describe('an installed translation is replaced whole or not at all (issue #562)', () => {
         const asv = { id: 'ASV', name: 'ASV', abbreviation: 'ASV', language: 'en', license: 'PD', description: '', verseCount: 0 };
         const verse = (n: number, text: string) => ({ id: `ASV.Gen.1.${n}`, translationId: 'ASV', book: 'Gen', chapter: 1, verse: n, osisId: `Gen.1.${n}`, text });
-        type Verse = ReturnType<typeof verse>;
-        const NEW = [verse(1, 'new 1'), verse(2, 'new 2'), verse(3, 'new 3')];
+        type Verse = ReturnType<typeof verse> & Partial<VerseRecord>;
+        const NEW: Verse[] = [verse(1, 'new 1'), verse(2, 'new 2'), verse(3, 'new 3')];
         async function* inParts(...parts: Verse[][]) {
             for (const [index, records] of parts.entries()) yield { records, index, count: parts.length };
         }
@@ -293,10 +370,42 @@ describe('reconciliation', () => {
             ['a later verse has no text', () => update(inParts(NEW.slice(0, 2), [verse(3, '')])), /translation:asv.*record 3 \(Gen\.1\.3\) is not a complete verse/],
             ['a later verse has a number that is not one', () => update(inParts([NEW[0], { ...NEW[1], verse: '2' as unknown as number }, NEW[2]])), /translation:asv.*record 2 \(Gen\.1\.2\) is not a complete verse/],
             ['a verse is in it twice', () => update(inParts([NEW[0], NEW[1]], [NEW[1]])), /translation:asv.*Gen\.1\.2 is in it twice/],
+            ['it has no verses and the manifest says so too', () => update(inParts([]), 0), /translation:asv.*it holds no records/],
+            ['it has no parts and the manifest says zero', () => update(inParts(), 0), /translation:asv.*it holds no records/],
+            ...WRONG_REFERENCES.map(([what, change, why]): [string, () => Promise<unknown>, RegExp] =>
+                [what, () => update(inParts(NEW.slice(0, 2), [{ ...NEW[2], ...change }])), new RegExp(`translation:asv.*installed copy kept.*record 3 .*${why}`)]),
         ])('kept exactly as it was when %s', async (_what, attempt, reason) => {
             await expect(attempt()).rejects.toThrow(reason);
             expect(await held()).toEqual(before);
             expect(await m.getInstalledTranslationIds()).toContain('ASV');
+        });
+
+        it('a joined verse is a verse: the replacement that has one is installed', async () => {
+            await update(inParts([NEW[0], { ...NEW[1], verseEnd: 3 }]), 2);
+            expect((await held()).verses).toEqual(['new 1', 'new 2']);
+            expect((await m.db.verses.get('ASV.Gen.1.2'))?.verseEnd).toBe(3);
+        });
+
+        describe('and a first install is held to the same checks', () => {
+            beforeEach(() => m.removeTranslationData('ASV'));
+
+            it.each<[string, () => Promise<unknown>, RegExp]>([
+                ['has no verses and the manifest says so too', () => update(inParts([]), 0), /the install was refused.*it holds no records/],
+                ['is a verse short', () => update(inParts(NEW.slice(0, 2))), /the install was refused.*holds 2 records and the manifest says 3/],
+                ['has a verse too many', () => update(inParts(NEW), 2), /the install was refused.*holds 3 records and the manifest says 2/],
+                ['has a verse without text', () => update(inParts([NEW[0], NEW[1], { ...NEW[2], text: '' }])), /the install was refused.*record 3 \(Gen\.1\.3\) is not a complete verse/],
+                ...WRONG_REFERENCES.map(([what, change, why]): [string, () => Promise<unknown>, RegExp] =>
+                    [`is wrong because ${what}`, () => update(inParts([NEW[0], NEW[1], { ...NEW[2], ...change }])), new RegExp(`the install was refused.*record 3 .*${why}`)]),
+            ])('one that %s writes no verse and leaves no receipt', async (_what, attempt, reason) => {
+                await expect(attempt()).rejects.toThrow(reason);
+                expect(await held()).toMatchObject({ verses: [], receipts: [undefined, undefined], catalog: { verseCount: 0 } });
+                expect(await m.getInstalledTranslationIds()).not.toContain('ASV');
+            });
+
+            it('a verse that comes again in a later part is found, and the part it came in is named', async () => {
+                await expect(update(inParts([NEW[0], NEW[1]], [NEW[1]]))).rejects.toThrow(/part 2: Gen\.1\.2 is in it twice/);
+                expect(await m.getInstalledDataset('translation:asv')).toBeUndefined();
+            });
         });
 
         it.each<[string, () => MockInstance]>([

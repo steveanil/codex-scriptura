@@ -250,12 +250,12 @@ interface InstalledDataset {
   version: string;        // from the shipped manifest
   contentHash: string | null;
   installedAt: number;
-  recordCount: number;    // sanity check only, no longer the identity
+  recordCount: number;    // no part of the identity; checked against the manifest
   resourceId?: string;    // once D2 lands
 }
 ```
 
-The manifest is written by `copy-to-static.ts`, hashing each logical dataset before splitting, and served next to the data. Identity is `id + version + contentHash`. Record count stays as a sanity check.
+The manifest is written by `copy-to-static.ts`, hashing each logical dataset before splitting, and served next to the data. Identity is `id + version + contentHash`. Record count is no part of it, but it is checked: since #441 an install that does not match it is refused, and an installed copy whose receipt has another number than the manifest is replaced like an old one.
 
 **Migration.** One last data-driven bump, v30, adds the table and backfills a row per seeded dataset with `version: "legacy"` and `contentHash: null`. On the next boot every legacy row mismatches the manifest and is replaced once. After that there should be zero legacy rows.
 

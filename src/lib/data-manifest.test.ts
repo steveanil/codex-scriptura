@@ -166,6 +166,14 @@ describe('isDatasetManifestEntry', () => {
         expect(isDatasetManifestEntry({ ...good, recordCount: 0 })).toBe(true);
     });
 
+    it('refuses a translation of no records: there is no Bible without verses (issue #441)', () => {
+        const kjv = manifest.datasets[1];
+        expect(isDatasetManifestEntry({ ...kjv, recordCount: 0, books: {} })).toBe(false);
+        expect(isDatasetManifest({ ...manifest, datasets: [good, { ...kjv, recordCount: 0, books: {} }] })).toBe(false);
+        // A dataset that is not a text may have come out empty, as the genealogy does without its source
+        expect(isDatasetManifestEntry({ ...good, id: 'genealogy', recordCount: 0 })).toBe(true);
+    });
+
     it('accepts an absent or non-negative integer byte count only', () => {
         expect(isDatasetManifestEntry({ ...good, bytes: 1024 })).toBe(true);
         expect(isDatasetManifestEntry({ ...good, bytes: -1 })).toBe(false);

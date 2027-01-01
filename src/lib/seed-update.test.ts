@@ -173,8 +173,13 @@ const FAULTS: Record<string, Fault> = {
     'the host answers with the app page instead of a file': { over: (d, id) => { delete d[part(id, 2)]; }, reason: /part2\.json is missing or not JSON/ },
     'the files hold fewer verses than the manifest says': { over: (d, id) => { d[part(id, 2)] = NEW_VERSES.slice(2, 3); }, reason: /holds 3 records and the manifest says 4/ },
     'a later verse has no text': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], { ...NEW_VERSES[3], text: '' }]; }, reason: /record 4 \(Gen\.1\.4\) is not a complete verse/ },
-    'a later record is not a verse at all': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], null]; }, reason: /TypeError/ },
+    'a later record is not a verse at all': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], null]; }, reason: /part2\.json records lack the expected keys .*first at record 2/ },
     'a verse arrives twice': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], NEW_VERSES[2]]; }, reason: /Gen\.1\.3 is in it twice/ },
+    // The right number of records, and none of them the verses they say they are (issue #441)
+    'a later verse is numbered 0': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], { ...NEW_VERSES[3], osisId: 'Gen.1.0', verse: 0 }]; }, reason: /record 4 \(Gen\.1\.0\) has a chapter or verse number below 1/ },
+    'a later verse is in no known book': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], { ...NEW_VERSES[3], osisId: 'Hez.1.4', book: 'Hez' }]; }, reason: /record 4 \(Hez\.1\.4\) is in the unknown book "Hez"/ },
+    'a later verse is not the one its reference names': { over: (d, id) => { d[part(id, 2)] = [NEW_VERSES[2], { ...NEW_VERSES[3], chapter: 2 }]; }, reason: /record 4 \(Gen\.1\.4\) contradicts itself: its fields say Gen\.2\.4/ },
+    "the second file is another translation's": { over: (d, id) => { d[part(id, 2)] = NEW_VERSES.slice(2).map((v) => ({ ...v, translation: 'WEB' })); }, reason: /part2\.json holds verses of WEB/ },
     'the database fails half way through the swap': {
         breakWrites: () => {
             const write = db.verses.bulkPut.bind(db.verses) as (items: readonly unknown[]) => PromiseLike<unknown>;
@@ -223,6 +228,60 @@ describe.each(['ASV', 'BSB'])('a device holding only the %s, when its update goe
         expect(after.receipt?.contentHash).not.toBe(before.receipt?.contentHash);
         expect([after.postings, after.indexes, after.postingsReceipt]).toEqual([[], [], undefined]);
         expect(await capabilities(id)).toEqual(WITHDRAWN);
+    });
+});
+
+// v0.4.3 warned about a wrong number of records, installed them all the same, and wrote the identity of the manifest over them
+describe('a device whose receipt has the identity of the deploy and another number of verses', () => {
+    async function installShort() {
+        await installOnly('KJV');
+        await db.verses.delete('KJV.Gen.1.3');
+        await db.datasets.update('translation:kjv', { recordCount: 2 });
+        return held('KJV');
+    }
+
+    it('gets the text again, with its postings, and is then left alone', async () => {
+        await installShort();
+        await start(deployOf('KJV', tagged));
+        await seedEnhancements();
+        const after = await held('KJV');
+        expect([after.verses.length, after.receipt?.recordCount, after.postings.length]).toEqual([3, 3, 2]);
+        expect(seedStatus.failures).toEqual([]);
+
+        fakeFetch.mockClear();
+        await start(deployOf('KJV', tagged));
+        await seedEnhancements();
+        expect(fakeFetch.mock.calls.map(([url]) => String(url))).toEqual(['/data/manifest.json']);
+    });
+
+    it('keeps what it has when the text cannot be had, and gets no postings made for the whole text', async () => {
+        const before = await installShort();
+        await db.transaction('rw', db.strongsPostings, db.datasets, async () => { await db.strongsPostings.clear(); await db.datasets.delete('strongs-index:kjv'); });
+        await start(deployOf('KJV', tagged), { 'kjv-verses-old-part1.json': 503 });
+        await seedEnhancements();
+        expect(await held('KJV')).toEqual({ ...before, postings: [], postingsReceipt: undefined });
+        expect(seedStatus.failures).toEqual([expect.objectContaining({ dataset: 'KJV text', kept: true })]);
+    });
+});
+
+describe.each(['ASV', 'BSB'])('a device holding only the %s, when the deploy says that text has no verses (issue #441)', (id) => {
+    it('the manifest is refused and the text stays as it is, until a manifest that can be believed', async () => {
+        await installOnly(id);
+        const before = await held(id);
+
+        await start(deployOf(id, { ...corrected, parts: [[]] }));
+        await seedEnhancements();
+        expect(await held(id)).toEqual(before);
+        expect((await getChapter(id, 'Gen', 1)).map((v) => v.text)).toEqual(OLD_VERSES.map((v) => v.text));
+        expect((await db.translations.get(id))?.verseCount).toBe(3);
+        expect(versesAsked()).toEqual([]);
+        expect(warn.mock.calls.map(([message]) => String(message))).toContainEqual(expect.stringContaining('manifest.json has an unexpected shape'));
+        expect(await capabilities(id)).toEqual(WITHDRAWN);
+
+        await start(deployOf(id, corrected));
+        await seedEnhancements();
+        expect((await getChapter(id, 'Gen', 1)).map((v) => v.text)).toEqual(NEW_VERSES.map((v) => v.text));
+        expect(seedStatus.failures).toEqual([]);
     });
 });
 

@@ -22,14 +22,25 @@ export class DatasetPartError extends Error {
 
 export type SourceOptions = {
     fetchFn?: typeof fetch;
-    /** Keys every record must carry; the first record of each part is checked (a malformed deploy must not seed durable garbage). */
+    /** Keys every record must carry, with something in them; every record of each part is checked (a malformed deploy must not seed durable garbage). */
     shape?: readonly string[];
 };
 
-/** A record shape is plausible when it is an object carrying every required key. */
+/** A record shape is plausible when it is an object with something under every required key. */
 export function hasShape(record: unknown, shape: readonly string[]): boolean {
     if (!record || typeof record !== 'object') return false;
-    return shape.every((key) => key in (record as Record<string, unknown>));
+    return shape.every((key) => (record as Record<string, unknown>)[key] != null);
+}
+
+/** Why these records are not a part of the dataset, or null. What needs the whole dataset, its size first, is checked where it is installed. */
+function wrongRecords(records: unknown[], entry: DatasetManifestEntry, shape: readonly string[] | undefined): string | null {
+    const malformed = shape ? records.findIndex((r) => !hasShape(r, shape)) : -1;
+    if (malformed !== -1) return `records lack the expected keys (${shape!.join(', ')}), first at record ${malformed + 1}`;
+    // Every verse the pipeline writes names its translation. The seeder stamps its own over it, so this is the last place to see it
+    const id = entry.translation?.id;
+    const named = (r: unknown) => (r as { translation?: string } | null)?.translation;
+    const foreign = id ? records.findIndex((r) => named(r) && named(r) !== id) : -1;
+    return foreign === -1 ? null : `holds verses of ${named(records[foreign])}, first at record ${foreign + 1}`;
 }
 
 /**
@@ -47,9 +58,8 @@ export async function* manifestSource<T>(entry: DatasetManifestEntry, opts: Sour
         const records = await fetchJsonAsset<unknown>(file, fetchFn);
         if (!records) throw new DatasetPartError(entry.id, file, `is missing or not JSON (${i + 1} of ${count})`);
         if (!Array.isArray(records)) throw new DatasetPartError(entry.id, file, 'is not a record array');
-        if (shape && records.length > 0 && !hasShape(records[0], shape)) {
-            throw new DatasetPartError(entry.id, file, `records lack the expected keys (${shape.join(', ')})`);
-        }
+        const wrong = wrongRecords(records, entry, shape);
+        if (wrong) throw new DatasetPartError(entry.id, file, wrong);
         return records as T[];
     };
 
@@ -61,16 +71,11 @@ export async function* manifestSource<T>(entry: DatasetManifestEntry, opts: Sour
         return p;
     };
     let next: Promise<T[]> | null = count > 0 ? prefetch(0) : null;
-    let total = 0;
     for (let i = 0; i < count; i++) {
         const records = await next!;
         // Start the next download before handing this part to the inserter
         next = i + 1 < count ? prefetch(i + 1) : null;
-        total += records.length;
         yield { records, index: i, count };
-    }
-    if (total !== entry.recordCount) {
-        console.warn(`[seed] ${entry.id}: streamed ${total} records, manifest says ${entry.recordCount}`);
     }
 }
 

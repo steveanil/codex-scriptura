@@ -116,6 +116,13 @@ describe('publishDatasets', () => {
         expect(files).toEqual(['kjv-verses.json', MANIFEST_FILE, 'persons.json']);
     });
 
+    it('refuses to publish a translation without verses, which every client would refuse too, and allows another dataset to be empty (issue #441)', () => {
+        writeSrc('persons.json', []);
+        expect(publish().manifest.datasets[0]).toMatchObject({ id: 'persons', recordCount: 0 });
+        writeSrc('kjv-verses.json', []);
+        expect(() => publish()).toThrow('"translation:kjv" is a translation without verses');
+    });
+
     it('rejects a processed file that is not a record array', () => {
         writeSrc('persons.json', { not: 'an array' } as unknown as unknown[]);
         expect(() => publish()).toThrow(/not a JSON array/);

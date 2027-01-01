@@ -61,7 +61,8 @@ export function isDatasetManifestEntry(value: unknown): value is DatasetManifest
     if (!Number.isInteger(d.recordCount) || (d.recordCount as number) < 0) return false;
     if (d.bytes !== undefined && (!Number.isInteger(d.bytes) || (d.bytes as number) < 0)) return false;
     if (!Array.isArray(d.files) || d.files.length === 0 || !d.files.every(nonEmptyString)) return false;
-    if (d.translation !== undefined && !nonEmptyString((d.translation as Partial<TranslationMeta>)?.id)) return false;
+    // A text without verses would be installed over a good one, and match its own manifest while doing it (issue #441)
+    if (d.translation !== undefined && (!nonEmptyString((d.translation as Partial<TranslationMeta>)?.id) || d.recordCount === 0)) return false;
     if (d.derivedFrom !== undefined && (!nonEmptyString(d.derivedFrom?.id) || typeof d.derivedFrom.contentHash !== 'string' || !SHA256_HEX.test(d.derivedFrom.contentHash))) return false;
     if (!nonEmptyString(d.resourceId)) return false;
     if (d.contentFormat !== undefined && !nonEmptyString(d.contentFormat)) return false;
