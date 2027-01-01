@@ -5,6 +5,7 @@ import { LatestOnly } from '$lib/utils/latestOnly';
 import { chapterFallbackOrder } from '$lib/utils/chapterAvailability';
 import type { EntityRead } from '$lib/reader/chapterEntities';
 import type { PassageTarget } from '$lib/reader/navigation';
+import type { WentTo } from '$lib/commentary-reading';
 import {
     getChapter,
     getBookList,
@@ -69,6 +70,8 @@ export class PaneState {
 
     // Pane UI state
     selectedVerses = $state<number[]>([]);
+    /** The verse the reader last went to in the chapter on screen: where a commentary opened on it begins. */
+    wentTo = $state.raw<WentTo | null>(null);
     /** The pane's Study Rail (issue #243): tabs stay resident across chapter loads. */
     rail = new StudyRailState();
     bookSelectorOpen = $state(false);
@@ -102,6 +105,7 @@ export class PaneState {
     #enrichmentReads = 0;
     #enrichmentShown = 0;
     #disposed = false;
+    #goings = 0;
 
     constructor(loc: Partial<PaneLocation> = {}) {
         this.id = crypto.randomUUID();
@@ -268,6 +272,7 @@ export class PaneState {
         // fails, and an empty chapter has none. The same chapter read again
         // with its verses keeps them: nothing flickers.
         if (loaded.length === 0 || this.#shown?.book !== this.book || this.#shown?.chapter !== this.chapter) this.enrichment = null;
+        if (this.#shown?.book !== this.book || this.#shown?.chapter !== this.chapter) this.wentTo = null;
         this.verses = loaded;
         this.#shown = {
             translation: this.translation,
@@ -374,6 +379,12 @@ export class PaneState {
     #arrived({ moved = true, silent = false }: { moved?: boolean; silent?: boolean } = {}): void {
         this.onArrive?.(moved);
         if (!silent) this.onAfterNavigate?.();
+    }
+
+    /** The reader has been taken to a verse of the chapter on screen. `asked` as in WentTo. An address made by hand may name none (#verse-abc). */
+    goneTo(verse: number | string, asked = true): void {
+        const n = Number(verse);
+        if (Number.isInteger(n) && n > 0) this.wentTo = { verse: n, asked, nth: ++this.#goings };
     }
 
     // Asking for the passage already named is a no-op only with nothing in

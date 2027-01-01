@@ -28,7 +28,7 @@
     export function returnToText() {}
 </script>
 
-<div class="reader-content" data-testid="pane" data-loc="{pane.translation}:{pane.book}.{pane.chapter}" data-loading={pane.loading}>
+<div class="reader-content" data-testid="pane" data-loc="{pane.translation}:{pane.book}.{pane.chapter}" data-loading={pane.loading} data-went-to={pane.wentTo && `${pane.wentTo.verse} ${pane.wentTo.asked ? 'asked' : 'in passing'} ${pane.wentTo.nth}`}>
     <button onclick={() => onNavigate?.({ book: 'Exod', chapter: 2, verse: 3 })}>xref</button>
     <button onclick={() => onNavigate?.({ book: 'Ps', chapter: 3 }, true)}>open in split</button>
     <button onclick={onOpenAnnotationSidebar}>notes</button>

@@ -617,6 +617,74 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
         expect(visited()).toEqual(['Gen.1', 'Exod.2', 'Ps.3']);
     });
 
+    describe('the verse a pane was taken to, which a commentary opened there begins at (issue #635)', () => {
+        const wentTo = (pane = 0) => panes()[pane].dataset.wentTo;
+        const router = (path: string, type = 'goto') => routing.afterNavigate!({ to: { url: new URL(`http://localhost/read${path}`) }, type });
+        const xref = (pane = 0) => fireEvent.click(within(panes()[pane]).getByText('xref'));
+
+        it('is the one the address opens on, and goes with the chapter', async () => {
+            window.history.replaceState(null, '', '/read?book=Ps&chapter=3#verse-7');
+            await boot(['KJV:Ps.3']);
+            expect(wentTo()).toBe('7 asked 1');
+            await router('?book=Ps&chapter=4');
+            expect(wentTo()).toBeUndefined();
+        });
+
+        it('a palette jump and a link are asked for, in the chapter on show too, and each time anew', async () => {
+            await boot(['KJV:Gen.1']);
+            await router('?book=Ps&chapter=3#verse-7');
+            expect(wentTo()).toBe('7 asked 1');
+            await router('?book=Ps&chapter=3#verse-7', 'link');
+            expect(wentTo()).toBe('7 asked 2');
+        });
+
+        it("the browser's Back to an address with a verse in it is a return, not a request", async () => {
+            await boot(['KJV:Gen.1']);
+            await router('?book=Ps&chapter=3#verse-7', 'popstate');
+            expect(wentTo()).toBe('7 in passing 1');
+        });
+
+        it('a cross-reference is asked for in another chapter, and only followed inside the one on show', async () => {
+            await boot(['KJV:Gen.1']);
+            await xref();
+            await waitFor(() => expect(wentTo()).toBe('3 asked 1'));
+            await xref();
+            await waitFor(() => expect(wentTo()).toBe('3 in passing 2'));
+            await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+            await waitFor(() => expect(locations()).toEqual(['KJV:Gen.1']));
+            await waitFor(() => expect(wentTo()).toBeUndefined());
+        });
+
+        it('belongs to its pane: a reference and a picker verse in the second leave the first alone', async () => {
+            kv.set('splitPanes', { count: 2, locations: [{ book: 'Gen', chapter: 1, translation: 'KJV' }, { book: 'Ps', chapter: 1, translation: 'WEB' }] });
+            await boot(['KJV:Gen.1', 'WEB:Ps.1']);
+            await xref(1);
+            await waitFor(() => expect(wentTo(1)).toBe('3 asked 1'));
+            await fireEvent.click(within(screen.getAllByTestId('pane-header')[1]).getByText('picker verse'));
+            expect(wentTo(1)).toBe('3 asked 2');
+            expect(wentTo(0)).toBeUndefined();
+        });
+
+        it('is not noted for a chapter the pane fell back from, when the reader opens either', async () => {
+            await boot(['KJV:Gen.1']);
+            await router('?book=Ps&chapter=9#verse-7');
+            expect(locations()).toEqual(['KJV:Ps.1']);
+            expect(wentTo()).toBeUndefined();
+            cleanup();
+            window.history.replaceState(null, '', '/read?book=Ps&chapter=9#verse-7');
+            await boot(['KJV:Ps.1']);
+            await settle();
+            expect(wentTo()).toBeUndefined();
+        });
+
+        it.each(['abc', '14-18', '', '0'])('an address made by hand with #verse-%s names none', async (made) => {
+            window.history.replaceState(null, '', `/read?book=Ps&chapter=3#verse-${made}`);
+            await boot(['KJV:Ps.3']);
+            await settle();
+            expect(wentTo()).toBeUndefined();
+        });
+    });
+
     it('a verse whose chapter is not the one the pane fell back to is not flashed', async () => {
         await boot(['KJV:Gen.1']);
         window.history.pushState(null, '', '/read?book=Ps&chapter=9#verse-7');

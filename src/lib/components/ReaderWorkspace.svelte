@@ -161,6 +161,7 @@
     /** Flash a verse in a pane once its chapter has rendered (the passage pickers). */
     function flashIn(pane: PaneState, verse: number) {
         const { book, chapter } = pane;
+        pane.goneTo(verse);
         requestAnimationFrame(() => {
             // Rechecked in the frame: the pane may have closed, shifted or moved on since.
             if (pane.loading || pane.book !== book || pane.chapter !== chapter) return;
@@ -665,6 +666,7 @@
         const pane = idx === 0 ? pane0 : extraPanes[idx - 1];
         if (!pane) return;
         const silent = intent.mode === 'replace';
+        const stays = pane.book === target.book && pane.chapter === target.chapter;
         if (!(await pane.goTo(target, { silent }))) {
             // The router had already moved the address. loadError is set only
             // for the current request, so an overtaken one writes nothing.
@@ -677,6 +679,8 @@
         }
         const verse = target.verse;
         if (verse === undefined) return;
+        // A reference followed inside the chapter leaves the commentary where it is being read
+        if (stillShows(idx, pane, target.book, target.chapter)) pane.goneTo(verse, !silent && (!stays || !!intent.named));
         // Not when the pane fell back to another chapter: the verse belongs to the one asked for
         const flash = () => {
             if (stillShows(idx, pane, target.book, target.chapter)) paneRefAt(idx)?.flashVerse(verse);
@@ -782,7 +786,7 @@
         // The route announcer is not heard when its words stay the same: back
         // to the passage it named last, after moves made inside the reader
         routerNamed = routerSaidLast === titleFor(target) ? null : target;
-        await navigate({ target, mode: modeForNavigation(type) });
+        await navigate({ target, mode: modeForNavigation(type), named: true });
     });
 
     onMount(() => {
@@ -832,6 +836,7 @@
 
             const addressNamedPassage = targetFromUrl(bootUrl, pane0) !== null;
             await pane0.start({ book: startAt.book, chapter: startAt.chapter, translation: resolved.id ?? DEFAULT_TRANSLATION });
+            if (startAt.verse !== undefined && stillShows(0, pane0, startAt.book, startAt.chapter)) pane0.goneTo(startAt.verse);
             // A passage the address named is where the person is now reading,
             // so it becomes the last location once it lands (issue #531). Only
             // the location: the split layout has not been restored yet, and a
