@@ -236,6 +236,7 @@ describe('corrections', () => {
         expect(() => applyCorrections(blocks(), [{ ...c, verseEnd: 5 }], 'item')).toThrow(/not parsed/);
         expect(() => applyCorrections(blocks(), [{ ...c, excerpt: 2 }], 'item')).toThrow(/excerpt 2 of a block with 1/);
         expect(() => applyCorrections(blocks(), [{ ...c, leaf: 10 }], 'item')).toThrow(/read from leaf 10/);
+        for (const leaf of [undefined, '9', '1O']) expect(() => applyCorrections(blocks(), [{ ...c, leaf: leaf as unknown as number }], 'item')).toThrow(/names no leaf it was read from/);
         expect(() => applyCorrections(blocks(), [{ ...c, find: 'a' }], 'item')).toThrow(/ambiguous/);
         expect(applyCorrections(blocks(), [{ ...c, item: 'other' }], 'item')[0].excerpts[0].text).toContain('arid');
     });
@@ -645,6 +646,14 @@ describe('a lemma the edition runs over a chapter end (issue #541)', () => {
         expect(() => applyJoins(parse().blocks, [join], 'scan', verseCounts, [])).toThrow(/no chapter head inside the lemma at 15:39 on leaf 180/);
         expect(() => applyJoins(parse().blocks, [join], 'scan', verseCounts, [{ chapter: 15, verse: 39, leaf: 179 }])).toThrow(/no chapter head inside the lemma/);
         expect(applyJoins(parse().blocks, [join], 'scan', verseCounts, parse().report.chapterHeadsInLemma)).toHaveLength(2);
+    });
+
+    it('is refused when either block has no lemma, which would quote one part and claim both (issue #595)', () => {
+        for (const [at, lemma] of [[2, ''], [2, ' '], [1, ' ']] as const) {
+            const blocks = parse().blocks;
+            blocks[at].lemma = lemma;
+            expect(() => applyJoins(blocks, [join], 'scan', verseCounts, heads), `block ${at}, lemma "${lemma}"`).toThrow(/with a lemma/);
+        }
     });
 
     it('is refused when the chain carries a verse marker, which would not say its chapter', () => {
