@@ -12,9 +12,11 @@
     import { SearchIndexSet } from '$lib/search/index-set.svelte';
     import { ANNOTATIONS_QUERY_KEY, parseSearchUrl, searchHref, type SearchMode } from '$lib/search/urlState';
     import { LatestOnly } from '$lib/utils/latestOnly';
+    import InlineError from '$lib/components/ui/InlineError.svelte';
     import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
     import type { SegmentOption } from '$lib/components/ui/segmented';
     import FullTextResults from '$lib/components/search/FullTextResults.svelte';
+    import SearchStatus from '$lib/components/search/SearchStatus.svelte';
     import WordStudyResults from '$lib/components/search/WordStudyResults.svelte';
     import TopicsResults from '$lib/components/search/TopicsResults.svelte';
     import AnnotationResults from '$lib/components/search/AnnotationResults.svelte';
@@ -333,11 +335,23 @@
         else if (urlReady) writeAddress();
     });
 
-    onMount(async () => {
-        // Installed translations only (issue #238) - catalog-only records
-        // (not yet downloaded via the Translation Manager) can't be searched.
-        availableTranslations = await readInstalledTranslations();
-        savedSearches = await getSavedSearches();
+    /** What is installed could not be read, so no search of a text can say anything. */
+    let listFailed = $state(false);
+
+    onMount(readLibrary);
+
+    async function readLibrary() {
+        listFailed = false;
+        try {
+            // Installed translations only (issue #238) - catalog-only records
+            // (not yet downloaded via the Translation Manager) can't be searched.
+            availableTranslations = await readInstalledTranslations();
+            savedSearches = await getSavedSearches();
+        } catch (err) {
+            console.error('[search] Could not read the installed translations:', err);
+            listFailed = true;
+            return;
+        }
         defaultTranslations = defaultSelection();
         selectedTranslations = [...defaultTranslations];
 
@@ -347,7 +361,7 @@
         translationsLoaded = true;
         await restoring;
         urlReady = true;
-    });
+    }
 </script>
 
 <svelte:head>
@@ -489,6 +503,18 @@
                 <TopicsResults bind:this={topics} {query} {seq} onTopicChange={(id) => (openTopicId = id)} />
             {:else if searchMode === 'annotations'}
                 <AnnotationResults {query} {seq} testament={testamentFilter} />
+            <!-- Until the page knows what is installed, a search would look in the default translation or in none,
+                 and say that the words do not occur. During an update the list can take seconds. -->
+            {:else if listFailed}
+                <InlineError message="The translations on this device could not be read, so nothing was searched." onRetry={readLibrary} />
+            {:else if !translationsLoaded && query.trim()}
+                <SearchStatus loading>
+                    <p>Waiting for the list of translations…</p>
+                </SearchStatus>
+            {:else if translationsLoaded && availableTranslations.length === 0}
+                <SearchStatus>
+                    <p>No translation is installed, so there is nothing to search.</p>
+                </SearchStatus>
             {:else if searchMode === 'concordance'}
                 <WordStudyResults
                     {query}
