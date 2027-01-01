@@ -126,4 +126,10 @@ describe.runIf(corpusText !== '')(`${sample.resource}: the passage Matthew 5:14-
         expect(entries.filter((e) => e.lemmaRange).map((e) => e.id)).toEqual(['catena-matt-5-14-16']);
         expect(entries.filter((e) => e.id === 'catena-matt-5-14')).toEqual([]);
     });
+
+    // Issue #588: the OCR read the italic "house" of printed page 165 as "louse"
+    it('has Augustine say the house, as the page prints it', () => {
+        const paragraphs = entries.find((e) => e.id === 'catena-matt-5-14-16')!.content.split('\n\n');
+        expect(paragraphs.filter((p) => p.startsWith('**'))[21]).toMatch(/^\*\*Augustine\.\*\* For it is not absurd if any one will understand the house to be the Church\. Or, the house may be the world itself/);
+    });
 });
