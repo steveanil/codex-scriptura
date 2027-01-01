@@ -22,6 +22,16 @@ describe('library', () => {
         const [asv] = libraryItems([t('ASV', { strongsWithdrawn: true })], new Set());
         expect(asv.meta).toBe("Translation · Strong's numbers withdrawn as unreliable · Public Domain");
     });
+    it("says what a translation's Strong's numbers reach when they are not on every word (issue #576)", () => {
+        const [typed, verse, unknown] = libraryItems([
+            t('DBY', { strongs: true, aligned: true, strongsTagging: 'word-type' }),
+            t('NEW', { strongs: true, strongsTagging: 'verse' }),
+            t('NEWER', { strongs: true, aligned: true, strongsTagging: 'unknown' }),
+        ], new Set());
+        expect(typed.meta).toBe("Translation · Strong's by verse, word-aligned for most main words · Public Domain");
+        expect(verse.meta).toBe("Translation · Strong's by verse · Public Domain");
+        expect(unknown.meta).toBe("Translation · Strong's by verse · Public Domain");
+    });
     it('prefers the resource descriptor\'s license over the catalog copy (issue #51)', () => {
         const oeb: ResourceDescriptor = {
             id: 'oeb', type: 'translation', title: 'Open English Bible', version: 'r1',

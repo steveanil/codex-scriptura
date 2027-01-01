@@ -79,6 +79,7 @@ import ReaderWorkspace from './ReaderWorkspace.svelte';
 import { navHistory } from '$lib/stores/navHistory.svelte';
 import { ui } from '$lib/stores/ui.svelte';
 import { toast } from '$lib/stores/toast.svelte';
+import { announcer } from '$lib/stores/announcer.svelte';
 import { readerOpened } from '$lib/reader/opening';
 import { stubLog } from '../../../tests/stubs/reader/log';
 
@@ -98,6 +99,8 @@ beforeEach(() => {
     kv.clear();
     stubLog.flashes = [];
     stubLog.scrolls = [];
+    stubLog.resumes = [];
+    stubLog.reading = undefined;
     navHistory.clear();
     ui.annotationSidebarOpen = false;
     window.history.replaceState(null, '', '/read?book=Gen&chapter=1');
@@ -319,6 +322,23 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
         expect(window.location.search).toBe('?book=Gen&chapter=1');
         // Both ends were visited: going back from here lands on Exodus 2
         expect(navHistory.goBack()).toMatchObject({ book: 'Exod', chapter: 2 });
+    });
+
+    it('Back and the trail go on at the verse a keyboard reader left, and at the scroll place for anyone else (issue #515)', async () => {
+        await boot(['KJV:Gen.1']);
+        stubLog.reading = 24;
+        await fireEvent.click(within(panes()[0]).getByText('xref'));
+        await waitFor(() => expect(visited()).toEqual(['Gen.1', 'Exod.2']));
+        stubLog.reading = undefined;
+        await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+        await backAtGenesis1();
+        await waitFor(() => expect(stubLog.resumes).toEqual(['KJV:Gen.1:24']));
+
+        await fireEvent.click(within(panes()[0]).getByText('xref'));
+        await waitFor(() => expect(locations()).toEqual(['KJV:Exod.2']));
+        await fireEvent.click(await screen.findByRole('button', { name: 'Genesis 1' }));
+        await backAtGenesis1();
+        await waitFor(() => expect(stubLog.resumes).toEqual(['KJV:Gen.1:24', 'KJV:Gen.1:scroll place']));
     });
 
     it("the browser's Back or Forward moves pane 0 without recording, saves the location, and flashes the #verse- anchor", async () => {
@@ -976,5 +996,299 @@ describe('the split layout saves the passage each pane landed on (issue #534)', 
         await fireEvent.click(syncScrollToggle());
         expect(lastSave().syncScroll).toBe(true);
         expect(lastSave().locations).toEqual([genesis1, psalm1]);
+    });
+});
+
+describe('a move made inside the reader is announced (issue #557)', () => {
+    beforeEach(() => { announcer.items = []; });
+    afterEach(() => {
+        vi.useRealTimers();
+        document.getElementById('svelte-announcer')?.remove();
+    });
+
+    /** Boot, then take over the clock: every wait below is the test's own. */
+    async function open(expected: string[]) {
+        await boot(expected);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+    }
+    const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    /** What has been announced since last asked, once every pane has had time to settle. */
+    async function heard() {
+        await pass(1200);
+        expect(panes().map((p) => p.dataset.loading)).not.toContain('true');
+        return announcer.items.splice(0).map((a) => a.text);
+    }
+    /** The pane is on this chapter, a moment after it was asked to be. */
+    async function shows(loc: string, idx = 0) {
+        await pass(50);
+        expect(locations()[idx]).toBe(loc);
+        expect(panes()[idx].dataset.loading).toBe('false');
+    }
+    const button = (name: string) => screen.getByRole('button', { name });
+    const press = (name: string) => fireEvent.click(button(name));
+    const altLeft = () => fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+
+    /** SvelteKit's announcer: it holds the title it read last, and is heard only when that changes. */
+    function routeAnnouncer(text = '') {
+        const el = document.createElement('div');
+        el.id = 'svelte-announcer';
+        el.textContent = text;
+        document.body.append(el);
+        return el;
+    }
+    /** A navigation through the router, the way SvelteKit runs one. */
+    async function route(path: string, type = 'goto') {
+        const url = new URL(`http://localhost${path}`);
+        routing.onNavigate?.({ to: { url, route: { id: '/read' } } });
+        await tick();
+        const region = document.getElementById('svelte-announcer');
+        if (region) region.textContent = document.title;
+        window.history.pushState(null, '', path);
+        await routing.afterNavigate!({ to: { url }, type });
+    }
+
+    it('opening the reader announces nothing, restored panes included', async () => {
+        kv.set('splitPanes', { count: 2, locations: [{ book: 'Gen', chapter: 1, translation: 'KJV' }, { book: 'Ps', chapter: 2, translation: 'WEB' }] });
+        await boot(['KJV:Gen.1', 'WEB:Ps.2']);
+        // On the real clock, which anything said at boot would be waiting for
+        await new Promise((r) => setTimeout(r, 700));
+        expect(announcer.items).toEqual([]);
+    });
+
+    it('Next and Previous, once each, and focus stays on the button', async () => {
+        await open(['KJV:Gen.1']);
+        button('Next chapter').focus();
+        await press('Next chapter');
+        expect(await heard()).toEqual(['Genesis 2']);
+        expect(document.activeElement).toBe(button('Next chapter'));
+        await press('Previous chapter');
+        expect(await heard()).toEqual(['Genesis 1']);
+    });
+
+    it('Alt+Left, the trail\'s Back button and a crumb', async () => {
+        await open(['KJV:Gen.1']);
+        await press('Next chapter');
+        await shows('KJV:Gen.2');
+        await press('Next chapter');
+        await shows('KJV:Gen.3');
+        await heard();
+        await altLeft();
+        expect(await heard()).toEqual(['Genesis 2']);
+        button('Go back').focus();
+        await press('Go back');
+        expect(await heard()).toEqual(['Genesis 1']);
+        // The trail has nothing further back now, and the button still has focus
+        expect(button('Go back').getAttribute('aria-disabled')).toBe('true');
+        expect(document.activeElement).toBe(button('Go back'));
+        await press('Go back');
+        expect(await heard()).toEqual([]);
+        expect(locations()).toEqual(['KJV:Gen.1']);
+
+        const crumb = button('Genesis 3');
+        crumb.focus();
+        await fireEvent.click(crumb);
+        expect(await heard()).toEqual(['Genesis 3']);
+        expect(document.activeElement).toBe(crumb);
+        expect(crumb.textContent).toBe('Genesis 3');
+        expect(crumb.getAttribute('aria-current')).toBe('true');
+        expect(button('Genesis 1').getAttribute('aria-current')).toBeNull();
+        // It goes nowhere now, and is plain text again once focus has left it
+        await fireEvent.click(crumb);
+        expect(await heard()).toEqual([]);
+        crumb.blur();
+        await tick();
+        const trail = document.querySelector('.breadcrumb-trail') as HTMLElement;
+        expect(within(trail).getByText('Genesis 3').tagName).toBe('SPAN');
+        expect(within(trail).getAllByRole('button').map((b) => b.textContent)).toEqual(['Genesis 1', 'Genesis 2']);
+    });
+
+    it('a passage link in the text, in the notes and in a preview', async () => {
+        await open(['KJV:Gen.1']);
+        await fireEvent.click(screen.getByText('xref'));
+        expect(await heard()).toEqual(['Exodus 2']);
+        await fireEvent.click(screen.getByText('sidebar note'));
+        expect(await heard()).toEqual(['Psalms 5']);
+        await fireEvent.click(screen.getByText('preview link'));
+        expect(await heard()).toEqual(['Exodus 1']);
+    });
+
+    it('a quick walk through five chapters is told where it ended', async () => {
+        await open(['KJV:Gen.1']);
+        for (const loc of ['KJV:Gen.2', 'KJV:Gen.3', 'KJV:Exod.1', 'KJV:Exod.2', 'KJV:Ps.1']) {
+            await press('Next chapter');
+            await shows(loc);
+        }
+        expect(announcer.items).toEqual([]);
+        expect(await heard()).toEqual(['Psalms 1']);
+    });
+
+    it('a chapter that is not on screen yet is not named', async () => {
+        await open(['KJV:Gen.1']);
+        const release = holdChapter('Gen', 2);
+        await press('Next chapter');
+        await pass(1200);
+        expect(announcer.items).toEqual([]);
+        release();
+        expect(await heard()).toEqual(['Genesis 2']);
+    });
+
+    it('a chapter that was on screen while the next one loads slowly is not named late', async () => {
+        await open(['KJV:Gen.1']);
+        await press('Next chapter');
+        await shows('KJV:Gen.2');
+        const release = holdChapter('Gen', 3);
+        await press('Next chapter');
+        await pass(1200);
+        expect(announcer.items).toEqual([]);
+        release();
+        expect(await heard()).toEqual(['Genesis 3']);
+    });
+
+    it('a move whose read fails is not named, and a walk it ends is told where it stopped', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            await open(['KJV:Gen.1']);
+            db.getChapter.mockRejectedValueOnce(new Error('disk'));
+            await press('Next chapter');
+            expect(await heard()).toEqual([]);
+            expect(locations()).toEqual(['KJV:Gen.1']);
+
+            await press('Next chapter');
+            await shows('KJV:Gen.2');
+            db.getChapter.mockRejectedValueOnce(new Error('disk'));
+            await press('Next chapter');
+            expect(await heard()).toEqual(['Genesis 2']);
+            expect(locations()).toEqual(['KJV:Gen.2']);
+        } finally {
+            error.mockRestore();
+        }
+    });
+
+    it('a move that goes through the router is left to the route announcer', async () => {
+        const region = routeAnnouncer();
+        await open(['KJV:Gen.1']);
+        await route('/read?book=Ps&chapter=3#verse-1');
+        expect(region.textContent).toBe('Psalms 3 - Codex Scriptura');
+        expect(await heard()).toEqual([]);
+        await route('/read?book=Gen&chapter=1', 'popstate');
+        expect(region.textContent).toBe('Genesis 1 - Codex Scriptura');
+        expect(await heard()).toEqual([]);
+        // The next move of the reader's own is the reader's to announce, even to where the router last went
+        await press('Next chapter');
+        expect(await heard()).toEqual(['Genesis 2']);
+        await press('Previous chapter');
+        expect(await heard()).toEqual(['Genesis 1']);
+    });
+
+    it('a router move to the passage the route announcer named last is announced by the reader', async () => {
+        const region = routeAnnouncer();
+        await open(['KJV:Gen.1']);
+        await route('/read?book=Ps&chapter=3');
+        await press('Next chapter');
+        expect(await heard()).toEqual(['Psalms 4']);
+        const before = region.textContent;
+        await route('/read?book=Ps&chapter=3');
+        expect(region.textContent).toBe(before);
+        expect(await heard()).toEqual(['Psalms 3']);
+    });
+
+    it('a router move just after one of the reader\'s own leaves only the router\'s words', async () => {
+        routeAnnouncer();
+        await open(['KJV:Gen.1']);
+        await press('Next chapter');
+        await shows('KJV:Gen.2');
+        await route('/read?book=Ps&chapter=3');
+        expect(await heard()).toEqual([]);
+    });
+
+    it('a router move that lands somewhere else than the router said is corrected', async () => {
+        const region = routeAnnouncer();
+        await open(['KJV:Gen.1']);
+        await route('/read?book=Ps&chapter=9');
+        expect(region.textContent).toBe('Psalms 9 - Codex Scriptura');
+        expect(locations()).toEqual(['KJV:Ps.1']);
+        expect(await heard()).toEqual(['Psalms 1']);
+    });
+
+    it('a router move overtaken by one of the reader\'s own is corrected', async () => {
+        routeAnnouncer();
+        await open(['KJV:Gen.1']);
+        const release = holdChapter('Ps', 3);
+        const overtaken = route('/read?book=Ps&chapter=3');
+        await pass(50);
+        expect(panes()[0].dataset.loading).toBe('true');
+        await press('Next chapter');
+        release();
+        await overtaken;
+        expect(locations()).toEqual(['KJV:Ps.4']);
+        expect(await heard()).toEqual(['Psalms 4']);
+    });
+
+    it('a move in another pane says which pane, and a pane closed meanwhile says nothing', async () => {
+        kv.set('splitPanes', { count: 3, locations: [
+            { book: 'Gen', chapter: 1, translation: 'KJV' }, { book: 'Ps', chapter: 2, translation: 'WEB' }, { book: 'Ps', chapter: 4, translation: 'WEB' },
+        ] });
+        await open(['KJV:Gen.1', 'WEB:Ps.2', 'WEB:Ps.4']);
+        await fireEvent.click(within(panes()[1]).getByText('xref'));
+        expect(await heard()).toEqual(['Exodus 2, second pane']);
+        await fireEvent.click(within(panes()[2]).getByText('xref'));
+        expect(await heard()).toEqual(['Exodus 2, third pane']);
+        await fireEvent.click(within(panes()[0]).getByText('xref'));
+        expect(await heard()).toEqual(['Exodus 2']);
+
+        await fireEvent.click(within(panes()[2]).getByText('xref'));
+        await shows('WEB:Exod.2', 2);
+        await fireEvent.click(screen.getAllByText('close pane')[2]);
+        expect(await heard()).toEqual([]);
+    });
+
+    it('two panes moved together are both told', async () => {
+        kv.set('splitPanes', { count: 2, locations: [{ book: 'Gen', chapter: 1, translation: 'KJV' }, { book: 'Ps', chapter: 2, translation: 'WEB' }] });
+        await open(['KJV:Gen.1', 'WEB:Ps.2']);
+        await fireEvent.click(within(panes()[0]).getByText('xref'));
+        await fireEvent.click(within(panes()[1]).getByText('xref'));
+        expect((await heard()).sort()).toEqual(['Exodus 2', 'Exodus 2, second pane']);
+    });
+
+    it('a book the translation does not have is not named as if its text were there', async () => {
+        CANON.WEB = { Gen: [1, 2, 3], Ps: [1, 2, 3, 4, 5] };
+        try {
+            kv.set('splitPanes', { count: 2, locations: [{ book: 'Gen', chapter: 1, translation: 'KJV' }, { book: 'Ps', chapter: 2, translation: 'WEB' }] });
+            await open(['KJV:Gen.1', 'WEB:Ps.2']);
+            await fireEvent.click(within(panes()[1]).getByText('xref'));
+            expect(await heard()).toEqual(['Exodus 2, no text in WEB, second pane']);
+        } finally {
+            CANON.WEB = { Gen: [1, 2, 3], Exod: [1, 2], Ps: [1, 2, 3, 4, 5] };
+        }
+    });
+
+    it('another translation of the same chapter is left to the picker, one without the book is told where it went', async () => {
+        const moved = CANON.WEB;
+        library.requestPaneTranslation.mockImplementation((pane: { switchTranslation(id: string): Promise<void> }, id: string) => pane.switchTranslation(id));
+        try {
+            await open(['KJV:Gen.1']);
+            const picker = () => screen.getByRole('combobox', { name: 'Translation' });
+            await fireEvent.change(picker(), { target: { value: 'WEB' } });
+            await shows('WEB:Gen.1');
+            expect(await heard()).toEqual([]);
+            await fireEvent.change(picker(), { target: { value: 'KJV' } });
+            await shows('KJV:Gen.1');
+            CANON.WEB = { Ps: [1, 2] };
+            await fireEvent.change(picker(), { target: { value: 'WEB' } });
+            await shows('WEB:Ps.1');
+            expect(await heard()).toEqual(['Psalms 1']);
+        } finally {
+            CANON.WEB = moved;
+            library.requestPaneTranslation.mockReset();
+        }
+    });
+
+    it('a reader left before its move settles says nothing on the next page', async () => {
+        await open(['KJV:Gen.1']);
+        await press('Next chapter');
+        await shows('KJV:Gen.2');
+        cleanup();
+        await pass(1200);
+        expect(announcer.items).toEqual([]);
     });
 });

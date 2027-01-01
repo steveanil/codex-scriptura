@@ -2,11 +2,11 @@ import { describe, it, expect } from 'vitest';
 import {
     lemmaToStrongs,
     parseMorphhbBook,
-    parseVerseMap,
     mapWlcToEnglish,
     parseByzantineBook,
     type WlcVerse,
 } from './derive-strongs.js';
+import { parseVerseMap } from '../core/bhs-versification.js';
 
 describe('lemmaToStrongs', () => {
     it('converts a plain numeric lemma', () => {
@@ -75,46 +75,6 @@ describe('parseMorphhbBook', () => {
             { kjv: 'Ps.13.5', tokens: ['H982'] },
             { kjv: 'Ps.13.6', tokens: ['H7891'] },
         ]);
-    });
-});
-
-describe('parseVerseMap', () => {
-    const xml = `
-        <verseMap>
-            <verse wlc="Gen.32.1" kjv="Gen.31.55" type="full"/>
-            <verse wlc="1Kgs.18.34!a" kjv="1Kgs.18.33!b" type="partial"/>
-            <verse wlc="Isa.63.19!b" kjv="Isa.64.1" type="partial"/>
-        </verseMap>`;
-
-    it('strips markers and records claimed targets', () => {
-        const vm = parseVerseMap(xml);
-        expect(vm.wholeVerse.get('Gen.32.1')).toEqual(['Gen.31.55']);
-        expect(vm.wholeVerse.get('1Kgs.18.34')).toEqual(['1Kgs.18.33']);
-        expect(vm.claimed.has('Gen.31.55')).toBe(true);
-        expect(vm.claimed.has('Isa.64.1')).toBe(true);
-    });
-
-    it('records pre-note homes only for WLC-side !a entries', () => {
-        const vm = parseVerseMap(xml);
-        // "1Kgs.18.34!a" - the first part of WLC 18.34 belongs to 18.33.
-        expect(vm.preNoteHome.get('1Kgs.18.34')).toBe('1Kgs.18.33');
-        // "Isa.63.19!b" - the first part stays at 63.19 (identity default).
-        expect(vm.preNoteHome.has('Isa.63.19')).toBe(false);
-    });
-
-    it('flags explicitly-mapped second title verses via shared KJV targets (issue #176)', () => {
-        // Real VerseMap shape for a two-verse Hebrew superscription: both
-        // the second title verse AND the first content verse map to English
-        // verse 1. The earlier claimant is the title.
-        const vm = parseVerseMap(`
-            <verseMap>
-                <verse wlc="Ps.51.2" kjv="Ps.51.1" type="full"/>
-                <verse wlc="Ps.51.3" kjv="Ps.51.1" type="full"/>
-                <verse wlc="Ps.51.4" kjv="Ps.51.2" type="full"/>
-                <verse wlc="Ps.3.2" kjv="Ps.3.1" type="full"/>
-                <verse wlc="Num.25.19" kjv="Num.26.1" type="full"/>
-            </verseMap>`);
-        expect(vm.titleVerses).toEqual(new Set(['Ps.51.2']));
     });
 });
 

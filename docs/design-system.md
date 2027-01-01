@@ -29,6 +29,20 @@ Two governing habits:
 - The accent means "interactive or selected" and nothing else.
   `--color-mark` is the one attention colour (search hit, jump flash,
   lineage seed). Categorical colour comes from the `--cat-*` pool.
+- Text on an accent wash (`--color-accent-subtle`, or a `color-mix` of the
+  accent with transparent) is `--color-text-primary`, never the accent: the
+  accent is tuned for text on a plain surface, and its own tint behind it
+  takes that away. A selected state or a link on a wash also has a border,
+  a weight, an underline or an icon, so nothing hangs on the text colour.
+  A mark whose colour means something else (red letter, the Hebrew and
+  Greek badges) keeps its hue, in a shade that holds there too, with one
+  exception: red letter in the dark theme on divergence shading inside a
+  hovered or selected verse, where one wash lies on another. It is 3.6:1 at
+  worst there, because the first red that holds is a pink.
+  `src/lib/accent-wash.test.ts` looks for every wash in the sources and
+  fails when text on one is under 4.5:1 (an icon under 3:1, the exception
+  under 3.5:1) in either theme with any of the six presets. An accent the
+  reader picks freely is not covered, and Settings says so.
 
 ## Elevation
 
@@ -154,6 +168,13 @@ what you need, extend it.
   Who's here panel, the topical search and the graph's link matrix go
   through it; the reader's cross-reference pills and entity marks re-query
   on the same signal.
+- **Announcer** (`Announcer.svelte`, `announce(text)` in
+  `stores/announcer.svelte.ts`): one polite live region for the whole app,
+  for a change on screen that focus does not move to. New code uses it
+  rather than adding a live region. Every message is read, in order, so a
+  message that goes out of date within moments waits until it has settled.
+  Moves through the router are already announced by SvelteKit; do not
+  announce them again.
 
 ## Reader passage bar
 
@@ -191,6 +212,67 @@ Two zones, and a rule for what goes where:
   would fall inside an entity mark or a divergence span sits just after it.
 - Every icon-only control in the bar carries a `title` and an `aria-label`.
 
+### The text from the keyboard
+
+The scripture text of a pane is one Tab stop, however many verses, names,
+callouts and badges it holds; one Tab goes in and one goes out
+(`reader/textKeys.ts`, issue #515).
+
+- **A verse is reached through its number**, which is a toggle button
+  ("Verse 3", pressed when selected; "Verse 3, highlighted, has a note" when
+  it carries those). The words themselves get no role: it
+  would hide them from a screen reader, or nest the controls among them.
+  With verse numbers hidden the button is hidden from sight only.
+- **Up, Down, Home, End** move by verse; **Left, Right** move between the
+  controls of one verse and the rows open under it. A new control in the
+  text is `tabindex="-1"` and joins them; it is never a Tab stop of its own.
+- **A name is a control only while pressing it opens something**: always for
+  the Table of Nations, otherwise with the Entities layer.
+- **The ring goes round the whole verse** when its number has the focus: a
+  3px accent outline. It is an outline, not the shared `--focus-ring`
+  shadow, because it has to follow a verse over its lines and to show in
+  forced colours. Any other control in the verse has the shared ring.
+- **What takes the focus away gives it back.** When what had it goes (the
+  toolbar after an action, Undo after a highlight is taken off, the rail, the
+  notes drawer, a verse drawn again, a split pane) it returns to the verse; a menu or the palette, closed without
+  going anywhere, returns it to what opened it. Back and the trail return to
+  the verse a keyboard reader left, and to the scroll place for everyone else.
+- **A pointer never puts the focus in the text**, and then the arrows scroll
+  as always. A number and a name are not focusable while the mouse button
+  goes down on them. They must not be blurred afterwards instead: that ends
+  the drag or the text selection that starts there.
+- **One action, one message.** A change of the selection is said once it has
+  settled. An action that ends the selection says what it did ("Verses 3 to 5
+  highlighted", or its toast) in place of "Selection cleared".
+- **An action is for the verses selected when it is given.** Their selection
+  ends there and then, not when the write is done, so whatever the reader
+  selects or opens meanwhile is left alone. A highlight names its verses, and
+  also the chapter or the translation once the pane shows another; the toasts
+  of a tag, a note and a highlight taken off name none. A write that fails
+  says so, and the selection comes back unless the reader has moved on. The
+  note editor is the exception: its selection stays until the note is
+  written, because the draft goes with it, and longer if the reader has
+  written on meanwhile. If the editor is gone when the write fails, a toast
+  has the text and offers to try again; that saves the text and touches
+  nothing else.
+- **Verses that follow each other on screen are one passage.** A number the
+  edition leaves out between two selected verses belongs to it (Matthew 17:20
+  and 22 in the BSB are 17:20-22), and verses an edition joins count as all
+  of them, so what is said, copied, highlighted, tagged and noted is the same
+  passage. The number itself is never selected: whatever reads the selection
+  (the count, the eraser, Edit note, the commentary) sees only verses that are
+  on screen, and `passageOf` in `textKeys.ts` adds the number where a passage
+  is written or named. The scratch pad quotes verse by verse.
+- **A toast goes by itself**, after four seconds, or eight with an action
+  such as Undo, but not while the focus or the pointer is on it; its time
+  starts again when they leave. Three stay until they are used or dismissed:
+  an action that failed and is offered again, the text of a note that could
+  not be saved and whose editor is gone, and the Undo of Clear annotations in
+  Settings, which has the only copy of everything of a kind. A newer toast
+  never pushes one of these out.
+- **Escape** closes one thing at a time: a menu, dialog or picker, the theme
+  field, the row open under the verse, and last the selection.
+
 ### Selection toolbar
 
 Selected verses bring up `SelectionToolbar.svelte` in the pane's text
@@ -206,6 +288,8 @@ then icons only (each action keeps its word as its accessible name, and
 a `title`), then two rows, count and colours above the actions, with
 `--radius-lg` in place of the pill. Phones keep the one labelled row that
 scrolls sideways. The theme popover sits above it in the same column.
+It is one Tab stop, the next after the text: Left, Right, Home and End move
+along it. Nothing in it has a fixed id, since a split shows several.
 
 ### Decoration grammar
 
@@ -284,10 +368,12 @@ the column.
   edge to edge with its close button in reach, and the covered text leaves
   the tab order until the rail closes.
 - **Empty state**: the rail open with no tabs lists what it can show and
-  how to get there: Who's here (a button, disabled when the chapter has no
-  entities), commentary (a button), word lookup (double-click any word),
-  lineage (tap a Table of Nations name), annotations (a button). This is
-  where discoverability for the invisible entry points lives.
+  how to get there: Who's here (a button with the chapter's count, disabled
+  when none are recorded; while they are still being installed or read, or
+  could not be, it says that and stays usable), commentary (a button), word
+  lookup (double-click any word), lineage (tap a Table of Nations name),
+  annotations (a button). This is where discoverability for the invisible
+  entry points lives.
 - **Resource tabs**: a passage-contextual resource type gets one
   host-owned tab kind (commentary, dictionary entry, citations); which
   commentary or dictionary fills it is a selection inside the tab, the
@@ -351,7 +437,8 @@ the column.
   another selected passage and the next passage as quiet bordered buttons,
   since they move the panel. The
   **outline** takes the passage's place: the commentary's title, the
-  selector, "About this text" (byline, licence, source, the OCR notice),
+  selector, "About this text" (byline, licence, source, the resource's own
+  description with what this copy lacks, how citations are marked),
   then one row per passage (reference, the start of its lemma, its number
   of excerpts), the current row marked with `aria-current` and a row that
   covers a selected verse tagged "selected". Choosing another commentary

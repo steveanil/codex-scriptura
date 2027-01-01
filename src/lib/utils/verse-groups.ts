@@ -1,3 +1,8 @@
+/** The verse numbers one record shows: more than one where the edition joins verses. */
+export function numbersOf({ verse, verseEnd = verse }: { verse: number; verseEnd?: number }): number[] {
+    return Array.from({ length: verseEnd - verse + 1 }, (_, i) => verse + i);
+}
+
 /**
  * Group a sorted array of verse numbers into contiguous runs.
  *

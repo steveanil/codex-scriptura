@@ -237,3 +237,37 @@ describe('CommandPalette Open commentary (issue #570)', () => {
         expect(screen.queryByPlaceholderText(/Search verses, books, or notes/)).toBeNull();
     });
 });
+
+describe('CommandPalette focus when it closes (issue #515)', () => {
+    async function openFrom(opener: HTMLElement) {
+        document.body.append(opener);
+        opener.focus();
+        render(CommandPalette);
+        await toggle();
+        await waitFor(() => expect(document.activeElement?.tagName).toBe('INPUT'));
+        return opener;
+    }
+    const opener = () => document.createElement('button');
+
+    it('goes back to what had it, on Escape and on the shortcut', async () => {
+        const button = await openFrom(opener());
+        await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+        expect(document.querySelector('.palette')).toBeNull();
+        expect(document.activeElement).toBe(button);
+        await toggle();
+        await waitFor(() => expect(document.activeElement?.tagName).toBe('INPUT'));
+        await toggle();
+        expect(document.activeElement).toBe(button);
+        button.remove();
+    });
+
+    it('does not after a jump, which goes somewhere itself', async () => {
+        const button = await openFrom(opener());
+        await fireEvent.input(document.activeElement!, { target: { value: 'John 3:16' } });
+        await waitFor(() => expect(screen.getByText('Jump to reference')).toBeTruthy());
+        await fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+        expect(nav.goto).toHaveBeenCalled();
+        expect(document.activeElement).not.toBe(button);
+        button.remove();
+    });
+});

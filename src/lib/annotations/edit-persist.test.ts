@@ -62,7 +62,7 @@ describe('editing keeps the record and stamps modified', () => {
 
     it('a toolbar recolour updates the covering highlight instead of adding one', async () => {
         await db.annotations.put(highlight());
-        const records = planHighlight({ book: 'Gen', chapter: 1, verses: [3], color: 'blue', translation: 'KJV', visible: [highlight()] });
+        const records = planHighlight({ book: 'Gen', chapter: 1, verses: [3], rows: [{ verse: 3 }], color: 'blue', translation: 'KJV', visible: [highlight()] });
         for (const r of records) await saveAnnotation(r);
         const all = await db.annotations.toArray();
         expect(all).toHaveLength(1);

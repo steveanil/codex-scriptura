@@ -7,7 +7,8 @@ Record page-read corrections and reviewed discrepancies, from a JSON list on std
     {"type": "review", "kind": "text", "id": "catena-luke-7-11-17#3", "leaf": ..., "note": ..., "omissions": [...], "reviewer": ...}
     {"type": "footnote", "item": ..., "leaf": ..., "y": ..., "reading": <the OCR line as queue.ts prints it>, "note": ..., "issue": 429}
     {"type": "page", "item": ..., "leaf": ..., "scope": "whole page" | "strips", "reviewer": ..., "corrections": [...], "verdicts": [...],
-     "questions": [...], "outcome": ..., "blockers": [...], "reviewed": <date, today if absent>, "revision": <commit, HEAD if absent>}
+     "questions": [...], "outcome": ..., "blockers": [...], "reviewed": <date, today if absent>, "revision": <commit, HEAD if absent>,
+     "reviewerKind": "human" when a person read the page; without it the reader is told an AI model did}
 
 A line correction's find must occur once on the leaf; a line whose reading is not unique there (a whole line read as "r") is
 named by its y as linecheck.ts prints it, with the whole line as find. A correction that puts back a line the OCR read as
@@ -117,7 +118,7 @@ for r in recs:
         known = {v['id'] for v in json.load(open(CORRECTIONS / 'catena-aurea.transforms-verified.json'))}
         if set(r['verdicts']) - known:
             sys.exit(f"page {r['item']} {r['leaf']}: verdicts not recorded: {sorted(set(r['verdicts']) - known)}")
-        pagereviews.append({'item': r['item'], 'leaf': r['leaf'], 'scope': r['scope'], 'reviewer': r['reviewer'], 'reviewed': r.get('reviewed', today),
+        pagereviews.append({'item': r['item'], 'leaf': r['leaf'], 'scope': r['scope'], 'reviewer': r['reviewer'], **({'reviewerKind': r['reviewerKind']} if 'reviewerKind' in r else {}), 'reviewed': r.get('reviewed', today),
                             'image': image, 'ocr': ocr, 'revision': r.get('revision', head), 'corrections': r['corrections'], 'verdicts': r['verdicts'],
                             'questions': r['questions'], 'outcome': r['outcome'], 'blockers': r['blockers']})
         print('page', r['item'][:12], r['leaf'], r['scope'])

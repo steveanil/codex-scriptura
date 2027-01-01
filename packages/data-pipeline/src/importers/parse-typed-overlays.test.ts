@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildTypeOverlay, lookupOverlay, lookupOverlayType, matchProfile, ubsCrossTestamentType, type TypeOverlay } from './parse-typed-overlays.js';
+import { bhsToCanonical, parseVerseMap } from '../core/bhs-versification.js';
 
 // Fixtures mirror the real source formats:
 //   OT-NT-Reference-Map: links.push({ "linkID": "OTNT1", "bkSource": "NTMt", ... })
@@ -39,8 +40,32 @@ const UBS_FIXTURE = `<?xml version="1.0"?>
     <Verse GRK="0000300012252222">MAT 19:4</Verse>
     <Verse GRK="0000000000000000">MRK 10:6</Verse>
   </Passage>
+  <Passage>
+    <Verse HEB="222220052223000000000">PSA 22:2</Verse>
+    <Verse GRK="112221222204122125122522">MAT 27:46</Verse>
+    <Verse GRK="12221222241221215212224222">MRK 15:34</Verse>
+  </Passage>
+  <Passage>
+    <Verse HEB="11222222222212">2SA 22:1</Verse>
+    <Verse HEB="00010122222222212">PSA 18:1</Verse>
+  </Passage>
+  <Passage>
+    <Verse HEB="222222222222">1KI 22:21</Verse>
+    <Verse HEB="222222222222">2CH 18:20</Verse>
+  </Passage>
+  <Passage>
+    <Verse HEB="2222">PSA 22:1</Verse>
+    <Verse GRK="2222">ACT 1:1</Verse>
+    <Verse GRK="2222">ACT 1:2</Verse>
+  </Passage>
 </Passages>
 `;
+
+const VERSE_MAP = parseVerseMap(`
+    <verse wlc="1Kgs.22.21!b" kjv="1Kgs.22.22!a" type="partial"/>
+    <verse wlc="Ps.18.2" kjv="Ps.18.1" type="full"/>
+    <verse wlc="Ps.22.2" kjv="Ps.22.1" type="full"/>
+`);
 
 let tmpDir: string;
 let overlay: TypeOverlay;
@@ -49,7 +74,7 @@ beforeAll(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'typed-overlays-test-'));
     fs.writeFileSync(path.join(tmpDir, 'otnt.js'), OTNT_FIXTURE);
     fs.writeFileSync(path.join(tmpDir, 'ubs.xml'), UBS_FIXTURE);
-    overlay = buildTypeOverlay(path.join(tmpDir, 'otnt.js'), path.join(tmpDir, 'ubs.xml'));
+    overlay = buildTypeOverlay(path.join(tmpDir, 'otnt.js'), path.join(tmpDir, 'ubs.xml'), (osisId) => bhsToCanonical(osisId, VERSE_MAP));
 });
 
 afterAll(() => {
@@ -148,5 +173,28 @@ describe('lookupOverlayType', () => {
         expect(lookupOverlay(overlay, 'Luke.4.18', 'Isa.61.1')).toEqual({ type: 'quotation', level: 'verse' });
         expect(lookupOverlay(overlay, 'Gen.1.27', 'Gen.5.2')).toEqual({ type: 'parallel', level: 'verse' });
         expect(lookupOverlay(overlay, 'Gen.2.1', 'Rev.22.21')).toBeNull();
+    });
+});
+
+describe('UBS numbers the Hebrew Bible as the BHS does (issue #283)', () => {
+    it('keys a verse pair by the English number: Ps 22:2 is Ps 22:1', () => {
+        expect(lookupOverlay(overlay, 'Matt.27.46', 'Ps.22.1')).toEqual({ type: 'quotation', level: 'verse' });
+        expect(lookupOverlay(overlay, 'Ps.22.1', 'Mark.15.34')).toEqual({ type: 'quotation', level: 'verse' });
+        expect(lookupOverlay(overlay, 'Matt.27.46', 'Ps.22.2')).toBeNull();
+    });
+
+    it('makes no pair from a verse that is none or several in English, and lists it', () => {
+        expect(overlay.stats.ubsUnplaced).toEqual([
+            { reference: 'PSA 18:1', verses: [] },
+            { reference: '1KI 22:21', verses: ['1Kgs.22.21', '1Kgs.22.22'] },
+            { reference: 'PSA 22:1', verses: [] },
+        ]);
+        // English Ps 18:1 is another verse than the title UBS compares with 2 Sam 22:1
+        expect(lookupOverlay(overlay, 'Ps.18.1', '2Sam.22.1')).toBeNull();
+        expect(lookupOverlay(overlay, '2Chr.18.20', '1Kgs.22.21')).toBeNull();
+    });
+
+    it('does not make parallels of the NT verses left when their Hebrew verse has no place', () => {
+        expect(lookupOverlay(overlay, 'Acts.1.2', 'Acts.1.1')).toBeNull();
     });
 });

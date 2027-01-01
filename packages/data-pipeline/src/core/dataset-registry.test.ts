@@ -14,6 +14,11 @@ describe('dataset registry - Strong\'s capabilities', () => {
         expect(translations.filter((t) => t.aligned && !t.strongs)).toEqual([]);
     });
 
+    it('says how every tagged translation was tagged, and says it of no other (issue #576)', () => {
+        const allowed = (t: (typeof translations)[number]) => (!t.strongs ? [undefined] : t.aligned ? ['word', 'word-type'] : ['verse']);
+        expect(translations.filter((t) => !(allowed(t) as unknown[]).includes(t.strongsTagging)).map((t) => ({ id: t.id, strongsTagging: t.strongsTagging }))).toEqual([]);
+    });
+
     it('a translation whose numbers are withdrawn offers neither Strong\'s search nor alignment (issue #562)', () => {
         for (const t of translations.filter((t) => t.strongsWithdrawn)) expect({ id: t.id, strongs: t.strongs, aligned: t.aligned }).toEqual({ id: t.id, strongs: undefined, aligned: undefined });
     });
