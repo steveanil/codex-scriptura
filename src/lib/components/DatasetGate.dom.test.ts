@@ -54,6 +54,23 @@ describe('DatasetGate', () => {
         await db.datasets.delete('persons');
     });
 
+    it('retries every failed dataset at once, not one after the other', async () => {
+        const trio = ['persons', 'places', 'events'];
+        // The test before this one had the people installed
+        await vi.waitFor(() => expect(datasetStatus.isInstalled('persons')).toBe(false));
+        datasetStatus.setPhase('done');
+        datasetStatus.plan(trio.map((id) => ({ id, label: id })));
+        for (const id of trio) datasetStatus.fail(id, 'the library data could not be reached');
+        retryDataset.mockClear();
+        let release!: () => void;
+        const silent = new Promise<void>((resolve) => { release = resolve; });
+        retryDataset.mockImplementation(() => silent);
+        const { getByRole } = mount(trio);
+        await fireEvent.click(getByRole('button', { name: 'Retry' }));
+        await vi.waitFor(() => expect(retryDataset.mock.calls.map(([id]) => id)).toEqual(trio));
+        release();
+    });
+
     it('is a neutral empty state for a dataset the deploy does not carry', () => {
         datasetStatus.setPhase('done');
         datasetStatus.plan([]);

@@ -25,6 +25,8 @@ function createDatasetStatusStore() {
     let phase = $state<DatasetPhase>('idle');
     /** Datasets this boot intends to install, in order, whether or not they have started. */
     let queue = $state<DatasetProgress[]>([]);
+    /** Whether a manifest drew up the queue. Until one has, a dataset that is not on it may still be in the library. */
+    let complete = $state(true);
     let failed = $state<Record<string, string>>({});
     /** True when this boot could not sync the resource descriptors from the manifest, so the stored ones may lag the catalog. */
     let resourceCatalogStale = $state(false);
@@ -84,7 +86,7 @@ function createDatasetStatusStore() {
             if (installed.has(id)) return 'installed';
             if (id in failed) return 'failed';
             const q = entry(id);
-            if (!q) return 'absent';
+            if (!q) return complete ? 'absent' : phase === 'done' ? 'failed' : 'loading';
             // In flight (a retry after boot included), or still queued while boot is working through the plan
             if (q.fraction !== null && q.fraction < 1) return 'loading';
             if (phase === 'critical' || phase === 'enhancing') return 'loading';
@@ -93,9 +95,10 @@ function createDatasetStatusStore() {
 
         setPhase(next: DatasetPhase) { phase = next; },
         setResourceCatalogStale(stale: boolean) { resourceCatalogStale = stale; },
-        /** Declare this boot's plan; datasets already installed are listed too so the screen can show them done. */
-        plan(items: Array<Pick<DatasetProgress, 'id' | 'label' | 'bytes'>>) {
+        /** Declare this boot's plan; datasets already installed are listed too so the screen can show them done. Not `whole` when it was made without a manifest. */
+        plan(items: Array<Pick<DatasetProgress, 'id' | 'label' | 'bytes'>>, whole = true) {
             queue = items.map((i) => ({ ...i, fraction: null }));
+            complete = whole;
             failed = {};
         },
         progress(id: string, fraction: number) {

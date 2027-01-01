@@ -42,9 +42,8 @@
         if (retrying) return;
         retrying = true;
         try {
-            for (const id of ids) {
-                if (datasetStatus.state(id) === 'failed') await retryDataset(id);
-            }
+            // Together, so they share one request for the manifest: on a silent line each of its own would be 30 s
+            await Promise.all(ids.filter((id) => datasetStatus.state(id) === 'failed').map((id) => retryDataset(id)));
         } finally {
             retrying = false;
         }
