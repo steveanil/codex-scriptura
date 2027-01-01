@@ -134,6 +134,7 @@ function catalogRecord(m: TranslationCatalogEntry, verseCount: number): Translat
         ...(m.coverage ? { coverage: m.coverage } : {}),
         ...(m.strongs ? { strongs: true } : {}),
         ...(m.aligned ? { aligned: true } : {}),
+        ...(m.strongsTagging ? { strongsTagging: m.strongsTagging } : {}),
         ...(m.strongsWithdrawn ? { strongsWithdrawn: true } : {}),
         resourceId: m.resourceId,
         verseCount,
@@ -348,7 +349,9 @@ async function loadTranslationCatalog(): Promise<TranslationCatalogEntry[]> {
  *
  * `strongs` and `aligned` describe the verses of one copy. While the device
  * holds another copy than the manifest's they may be taken away here but
- * not added: the install writes them with the verses that carry them.
+ * not added: the install writes them with the verses that carry them. So
+ * is how that copy was tagged (issue #576): its own word stands, and one
+ * from before it was declared may be limited here but not called 'word'.
  */
 async function upsertCatalog(manifest: DatasetManifest, catalog: TranslationCatalogEntry[]): Promise<void> {
     for (const m of catalog) {
@@ -362,6 +365,7 @@ async function upsertCatalog(manifest: DatasetManifest, catalog: TranslationCata
                     ...m,
                     strongs: m.strongs && (!otherCopy || existing?.strongs),
                     aligned: m.aligned && (!otherCopy || existing?.aligned),
+                    strongsTagging: otherCopy ? existing?.strongsTagging ?? (m.strongsTagging === 'word' ? undefined : m.strongsTagging) : m.strongsTagging,
                 }, existing?.verseCount ?? 0));
             });
         } catch (err) {
@@ -373,39 +377,50 @@ async function upsertCatalog(manifest: DatasetManifest, catalog: TranslationCata
 
 // Which translations this profile wants installed, persisted in the kv
 // table. Fresh profiles start with just the default so first boot doesn't
-// download ~95MB of translations the user may never read; profiles that
-// seeded before this feature keep everything they already have.
+// download ~95MB of translations the user may never read; every other id
+// is added once its translation is installed. The list is read, changed and
+// written in one transaction, so another tab cannot come in between (issue #597).
 const WANTED_KV = 'wantedTranslations';
 const DEFAULT_WANTED = ['KJV'];
 
-async function resolveWantedTranslations(catalog: TranslationCatalogEntry[]): Promise<string[]> {
-    const known = new Set(catalog.map((m) => m.id));
+async function storedWanted(): Promise<string[] | undefined> {
     const stored = await getKv<string[]>(WANTED_KV);
-    if (Array.isArray(stored)) {
-        // Drop ids that no longer exist in the catalog; never drop to zero. The fallback is stored, because a
-        // translation that is not in the stored set gets no updates.
-        const valid = stored.filter((id) => known.has(id));
-        if (valid.length === 0) await setKv(WANTED_KV, DEFAULT_WANTED);
-        return valid.length > 0 ? valid : [...DEFAULT_WANTED];
-    }
-
-    // No stored set: an existing profile keeps what it already seeded
-    // (grandfathering - nobody loses data or re-downloads); a fresh
-    // profile gets the default starter set.
-    const installed = (await getInstalledTranslationIds()).filter((id) => known.has(id));
-    const wanted = installed.length > 0 ? installed : [...DEFAULT_WANTED];
-    await setKv(WANTED_KV, wanted);
-    return wanted;
+    return Array.isArray(stored) ? stored : undefined;
 }
 
-async function addWantedTranslation(id: string, catalog: TranslationCatalogEntry[]): Promise<void> {
-    const wanted = await resolveWantedTranslations(catalog);
-    if (!wanted.includes(id)) await setKv(WANTED_KV, [...wanted, id]);
+/**
+ * The list this start works from, and what the device holds. An installed
+ * translation the list does not name is put (back) on it: a finished
+ * removal leaves none, so the list is damaged or from before this feature,
+ * or an install or a removal was cut short.
+ *
+ * The default is the one id that gets on the list without having been
+ * installed: a fresh profile starts with it, and removing a translation
+ * offline used to replace the whole list with it. Beside an installed
+ * translation nobody is waiting for it, so unless it is the one the reader
+ * is set to, it goes, rather than being downloaded unasked.
+ */
+async function reconcileWanted(catalog: TranslationCatalogEntry[], active: string | undefined): Promise<{ wanted: string[]; installed: string[] }> {
+    return db.transaction('rw', db.kv, db.datasets, db.translations, async () => {
+        const installed = await getInstalledTranslationIds();
+        const stored = await storedWanted();
+        let wanted = [...new Set([...(stored ?? []), ...installed])];
+        if (installed.length > 0) {
+            wanted = wanted.filter((id) => installed.includes(id) || id === active || !DEFAULT_WANTED.includes(id));
+        } else if (!catalog.some((m) => wanted.includes(m.id))) {
+            wanted = [...DEFAULT_WANTED];
+        }
+        if (wanted.join() !== stored?.join()) await setKv(WANTED_KV, wanted);
+        return { wanted, installed };
+    });
 }
 
-async function removeWantedTranslation(id: string): Promise<void> {
-    const wanted = await resolveWantedTranslations(await loadTranslationCatalog());
-    await setKv(WANTED_KV, wanted.filter((w) => w !== id));
+/** Put a translation that was just installed on the list, unless another tab has removed it since. */
+async function addWantedTranslation({ id, datasetId }: TranslationCatalogEntry): Promise<void> {
+    await db.transaction('rw', db.kv, db.datasets, async () => {
+        const wanted = await storedWanted() ?? [];
+        if (!wanted.includes(id) && await getInstalledDataset(datasetId)) await setKv(WANTED_KV, [...wanted, id]);
+    });
 }
 
 /**
@@ -419,34 +434,51 @@ export async function installTranslation(id: string, onProgress?: (fraction: num
     if (!manifest) throw new Error(`Unknown translation '${id}'`);
     await withTranslationLock(id, async () => {
         await seedTranslationLocked(manifest, onProgress);
-        await addWantedTranslation(id, catalog);
+        await addWantedTranslation(manifest);
         // The translation is usable without its postings; a failure is theirs alone and the next boot retries
         await run(strongsIndexLabel(manifest), strongsIndexDatasetId(manifest.id), () => seedStrongsIndexLocked(manifest));
     });
 }
 
+/** Take one translation off the list and leave the rest of it alone. */
+async function dropWantedTranslation(id: string): Promise<void> {
+    await db.transaction('rw', db.kv, async () => {
+        const wanted = await storedWanted();
+        if (wanted?.includes(id)) await setKv(WANTED_KV, wanted.filter((w) => w !== id));
+    });
+}
+
 /**
  * Remove an installed translation's verses, cached search indexes,
- * Strong's postings and identity rows, and take it off the wanted set. UX guards (last installed,
- * in use by a pane) belong to the caller.
+ * Strong's postings and identity rows, and take it off the wanted set.
+ * Needs no manifest. UX guards (last installed, in use by a pane) belong to
+ * the caller.
+ *
+ * The list comes first: cut short after it, the translation is still there
+ * and the next start lists it again, where the other order would have it
+ * downloaded again. It is not one transaction, because deleting the verses
+ * takes 5 to 15 seconds and `kv` also keeps the scratch pad.
  */
 export async function removeTranslation(id: string): Promise<void> {
     await withTranslationLock(id, async () => {
+        await dropWantedTranslation(id).catch((err) => console.warn(`[seed] ${id} is still on the list, trying again after its removal:`, err));
         await removeTranslationData(id);
-        await removeWantedTranslation(id);
+        // Again, for a write that failed on a full disk, or a start in another tab that found it installed and unlisted
+        await dropWantedTranslation(id);
     });
 }
 
 // ─── Boot orchestration ────────────────────────────────────
 
 /**
- * The translation the reader opens with: the active one when this profile
- * wants it, else the default, else whatever comes first in the wanted set.
+ * The translation the reader opens with: the active one, else the default,
+ * else whatever comes first. Picked from the installed ones when there are
+ * any, so a missing one is never waited for; from the wanted set otherwise.
  */
-export function pickCriticalTranslation(wanted: string[], active: string | undefined): string {
-    if (active && wanted.includes(active)) return active;
-    const fallback = DEFAULT_WANTED.find((id) => wanted.includes(id));
-    return fallback ?? wanted[0];
+export function pickCriticalTranslation(candidates: string[], active: string | undefined): string {
+    if (active && candidates.includes(active)) return active;
+    const fallback = DEFAULT_WANTED.find((id) => candidates.includes(id));
+    return fallback ?? candidates[0];
 }
 
 type BootPlan = {
@@ -505,7 +537,8 @@ export async function seedCritical(): Promise<void> {
 
     const catalog = translationCatalog(manifest);
     const commentaries = commentaryCatalog(manifest);
-    const wanted = await resolveWantedTranslations(catalog);
+    const active = (await getSettings().catch(() => undefined))?.activeTranslation;
+    const { wanted, installed } = await reconcileWanted(catalog, active);
     await upsertCatalog(manifest, catalog);
     // Descriptors are metadata about content that installs below; a failure here must not stop the reader from
     // opening, but the descriptors on disk may now lag the catalog records just written, so surfaces prefer the latter
@@ -517,8 +550,7 @@ export async function seedCritical(): Promise<void> {
         datasetStatus.setResourceCatalogStale(true);
     }
 
-    const active = (await getSettings().catch(() => undefined))?.activeTranslation;
-    const criticalId = pickCriticalTranslation(wanted, active);
+    const criticalId = pickCriticalTranslation(installed.length > 0 ? installed : wanted.filter((id) => catalog.some((m) => m.id === id)), active);
     const critical = catalog.find((m) => m.id === criticalId);
     const otherTranslations = catalog.filter((m) => wanted.includes(m.id) && m.id !== criticalId);
 

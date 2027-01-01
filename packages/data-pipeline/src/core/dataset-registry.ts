@@ -36,7 +36,7 @@ export type DatasetDefinition = {
     derivedFrom?: string;
 };
 
-type TranslationFlags = Pick<TranslationMeta, 'coverage' | 'strongs' | 'aligned' | 'strongsWithdrawn'>;
+type TranslationFlags = Pick<TranslationMeta, 'coverage' | 'strongs' | 'aligned' | 'strongsTagging' | 'strongsWithdrawn'>;
 
 /**
  * A translation's catalog record is the reader-facing copy of its resource
@@ -74,11 +74,11 @@ const strongsIndex = (parent: DatasetDefinition): DatasetDefinition => ({
 });
 
 const TRANSLATIONS: DatasetDefinition[] = [
-    translation('KJV', { strongs: true, aligned: true }),
+    translation('KJV', { strongs: true, aligned: true, strongsTagging: 'word' }),
     translation('OEB', { coverage: 'NT + partial OT' }),
     // Verse-level Strong's derived from OSHB morphhb + the Byzantine
     // Majority Text (issue #134) - no word alignment, so not `aligned`.
-    translation('WEB', { strongs: true }),
+    translation('WEB', { strongs: true, strongsTagging: 'verse' }),
     // eBible's ASV and BSB tagging uses no Strong's number below 1000, so
     // words like God (H430), earth (H776) and love (G26) are credited to
     // other numbers (issue #562). Their numbers are not shipped until the
@@ -86,7 +86,15 @@ const TRANSLATIONS: DatasetDefinition[] = [
     translation('BSB', { strongsWithdrawn: true }),
     translation('ASV', { strongsWithdrawn: true }),
     translation('YLT'),
-    translation('DBY', { strongs: true, aligned: true }),
+    // eBible's DBY gives each English word one number per verse, shared by all
+    // its occurrences, so "the" and "and" carry a neighbour's number and no
+    // number can be counted (issue #576). The numbers a verse has are nearly
+    // all right, except in about 1,800 Old Testament verses that carry those of
+    // another verse (issue #601), and many are missing: G907 (baptize) stands
+    // in 8 verses of 65.
+    // Before this says 'word': devices that still hold the old copy have to
+    // stay limited (see the last comment on #562).
+    translation('DBY', { strongs: true, aligned: true, strongsTagging: 'word-type' }),
 ];
 
 export const DATASETS: DatasetDefinition[] = [
