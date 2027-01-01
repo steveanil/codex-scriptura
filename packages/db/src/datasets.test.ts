@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi, type MockInstance } from 'vitest';
 import Dexie from 'dexie';
-import type { DatasetManifestEntry, InstalledDataset, VerseRecord } from '@codex-scriptura/core';
+import type { DatasetManifestEntry, InstalledDataset, Translation, VerseRecord } from '@codex-scriptura/core';
 
 // Exactly the stores a v29 profile has, so opening CodexDB on top of it
 // exercises the real v29 -> v30 upgrade rather than a fresh create.
@@ -264,6 +264,7 @@ describe('reconciliation', () => {
                 ['nothing arrives', () => m.installDatasetStream(e(k, 'a1', 2), k.plan(), (async function* () { throw new Error('HTTP 503'); })()), /HTTP 503/],
                 ['it is a record short', () => m.installDatasetStream(e(k, 'a1', k.next.length + 1), k.plan(), inParts(k.next)), /was refused.*manifest says/],
                 ['it arrives empty', () => m.installDatasetStream(e(k, 'a1', k.next.length), k.plan(), inParts([])), /was refused.*holds 0 records/],
+                ['fewer rows would be stored than arrived', () => m.installDatasetStream(e(k, 'a1', k.next.length), { ...k.plan(), stored: async () => k.next.length - 1 }, inParts(k.next)), /given up and the installed copy kept.*would hold \d of its \d records/],
                 ['a record comes twice', () => m.installDatasetStream(e(k, 'a1', 2), k.plan(), inParts([k.next[0], { ...k.next[0] }])), /was refused and the installed copy kept.*f1\.json: .* is in it twice/],
             ])('stays in use, receipt and all, when %s', async (_what, update, reason) => {
                 await expect(update()).rejects.toThrow(reason);
@@ -305,6 +306,141 @@ describe('reconciliation', () => {
                 expect(await m.getInstalledDataset(k.id)).toBeUndefined();
                 await m.installDatasetStream(e(k, 'a1', k.next.length), k.plan(), inParts(k.next));
                 expect(await m.getDatasetState(e(k, 'a1', k.next.length))).toBe('current');
+            });
+        });
+
+        // A receipt is written last, over parts that other tabs may have touched (issue #445)
+        describe.each(KINDS.filter((k) => k.id !== 'book-matrix').map((k): [string, Kind] => [k.id, k]))('%s, were it to come in several files', (_id, k) => {
+            const split = (records: Rows) => [records.slice(0, 1), records.slice(1)];
+            const next = k.next.length > 1 ? k.next : [...k.next, { strongsId: 'H999', osisIds: ['Gen.1.3'] }];
+            beforeEach(async () => {
+                await m.db.lexicon.bulkPut([word('H1', 'hebrew')] as never[]);
+                await m.db.strongsPostings.put({ translationId: 'WEB', strongsId: 'H1', osisIds: ['Gen.1.1'] });
+                await m.db.transaction('rw', k.plan().tables, () => k.plan().clear());
+                await m.forgetDataset(k.id);
+            });
+            afterAll(async () => {
+                await m.db.transaction('rw', k.plan().tables, () => k.plan().clear());
+                await m.forgetDataset(k.id);
+                await m.db.strongsPostings.where('translationId').equals('WEB').delete();
+            });
+
+            it('gets its receipt when all of it is there, whatever else its table holds', async () => {
+                await m.installDatasetStream(e(k, 'c1', 2, 2), k.plan(), inParts(...split(next)));
+                expect(await m.getDatasetState(e(k, 'c1', 2, 2), k.plan())).toBe('current');
+            });
+
+            it('gets none when another tab has cleared the first file meanwhile', async () => {
+                const [one, two] = split(next);
+                const other = await k.other?.();
+                await expect(m.installDatasetStream(e(k, 'c1', 2, 2), k.plan(), (async function* () {
+                    yield { records: one as never[], index: 0, count: 2 };
+                    await m.db.transaction('rw', k.plan().tables, () => k.plan().clear());
+                    yield { records: two as never[], index: 1, count: 2 };
+                })())).rejects.toThrow(`${k.id}: the install was given up, because the device holds 1 of its 2 records`);
+                expect(await m.getInstalledDataset(k.id)).toBeUndefined();
+                expect(await k.other?.()).toEqual(other);
+            });
+
+            it('leaves the copy another tab has finished meanwhile, and answers with its receipt', async () => {
+                const [one, two] = split(next);
+                const theirs = { ...e(k, 'c2', 2), recordCount: 2 };
+                const answer = await m.installDatasetStream(e(k, 'c1', 2, 2), k.plan(), (async function* () {
+                    yield { records: one as never[], index: 0, count: 2 };
+                    await m.installDatasetStream(theirs, k.plan(), inParts(next));
+                    yield { records: two as never[], index: 1, count: 2 };
+                })());
+                expect(answer).toEqual(await m.getInstalledDataset(k.id));
+                expect(answer?.version).toBe(theirs.version);
+            });
+        });
+
+        it('a first install of a text in two files gets no receipt, and no verse count in the catalog, when another tab has cleared the first meanwhile', async () => {
+            const dby = { id: 'DBY', name: 'Darby', abbreviation: 'DBY', language: 'en', license: 'PD', description: '', verseCount: 0 } as Translation;
+            const verse = (n: number) => ({ id: `DBY.Gen.1.${n}`, translationId: 'DBY', book: 'Gen', chapter: 1, verse: n, osisId: `Gen.1.${n}`, text: `${n}` });
+            const files = { ...entry('translation:dby', 'dd', 2), files: ['dby-part1.json', 'dby-part2.json'] };
+            await expect(m.installDatasetStream(files, m.translationInstallPlan(dby), (async function* () {
+                yield { records: [verse(1)], index: 0, count: 2 };
+                await m.db.transaction('rw', m.translationInstallPlan(dby).tables.concat(m.db.datasets), () => m.translationInstallPlan(dby).clear());
+                yield { records: [verse(2)], index: 1, count: 2 };
+            })())).rejects.toThrow('translation:dby: the install was given up, because the device holds 1 of its 2 records');
+            expect([await m.getInstalledDataset('translation:dby'), await m.db.translations.get('DBY')]).toEqual([undefined, undefined]);
+            await m.db.verses.where('translationId').equals('DBY').delete();
+        });
+
+        describe('and its receipt, looked at after an install', () => {
+            const [k] = KINDS;
+            const stored = vi.fn(() => k.plan().stored!());
+            const state = (version: string, files: number) => m.getDatasetState(e(k, version, 2, files), { tables: k.plan().tables, stored });
+            const install = (version: string, files: number, whole = false) =>
+                m.installDatasetStream(e(k, version, 2, files), { ...k.plan(), keepUntilReplaced: whole }, files === 1 ? inParts(k.next) : inParts([k.next[0]], [k.next[1]]));
+            beforeEach(async () => { await m.forgetDataset(k.id); stored.mockClear(); });
+            afterAll(async () => { await m.db.relationships.clear(); await m.forgetDataset(k.id); });
+
+            it.each<[string, () => Promise<unknown>]>([
+                ['written part by part', () => install('d1', 2)],
+                ['replaced in one piece', async () => { await install('d0', 2); await install('d1', 2, true); }],
+            ])('is counted once for a dataset in several files, %s, and never again', async (_how, put) => {
+                await put();
+                expect(await state('d2', 2)).toBe('stale');
+                expect(stored).not.toHaveBeenCalled();
+                expect([await state('d1', 2), await state('d1', 2), await state('d1', 2)]).toEqual(['current', 'current', 'current']);
+                expect(stored).toHaveBeenCalledTimes(1);
+            });
+
+            it('is counted again after the next install', async () => {
+                await install('d1', 2);
+                await state('d1', 2);
+                await install('d1', 2);
+                expect([await state('d1', 2), await state('d1', 2)]).toEqual(['current', 'current']);
+                expect(stored).toHaveBeenCalledTimes(2);
+            });
+
+            it('is counted once for a dataset in one file too: two tabs of v0.4.3 could leave a full receipt over none of it', async () => {
+                await install('d1', 1);
+                expect([await state('d1', 1), await state('d1', 1)]).toEqual(['current', 'current']);
+                expect(stored).toHaveBeenCalledTimes(1);
+                await m.db.relationships.clear();
+                await m.db.datasets.update(k.id, { counted: undefined });
+                expect(await state('d1', 1)).toBe('missing');
+            });
+
+            it.each([1, 2])('of another number than the manifest is not believed for a dataset in %i file(s), counted or not', async (files) => {
+                await install('d1', files);
+                await m.db.relationships.delete('r2');
+                for (const counted of [undefined, true] as const) {
+                    await m.db.datasets.update(k.id, { recordCount: 1, counted });
+                    expect(await state('d1', files)).toBe('stale');
+                }
+                expect(stored).not.toHaveBeenCalled();
+                await install('d1', files);
+                expect(await state('d1', files)).toBe('current');
+            });
+
+            it('is looked at again in the moment of counting: a copy that another tab has replaced since is neither marked nor called current', async () => {
+                await install('d1', 2);
+                const entryOf = e(k, 'd1', 2, 2);
+                const get = m.db.datasets.get.bind(m.db.datasets) as (id: string) => Promise<InstalledDataset | undefined>;
+                const spy = vi.spyOn(m.db.datasets, 'get').mockImplementationOnce((async (id: string) => {
+                    const seen = await get(id);
+                    await m.db.datasets.update(k.id, { version: 'theirs', contentHash: hash('theirs') });
+                    return seen;
+                }) as never);
+                try {
+                    expect(await m.getDatasetState(entryOf, k.plan())).toBe('stale');
+                } finally { spy.mockRestore(); }
+                expect(await m.getInstalledDataset(k.id)).not.toHaveProperty('counted');
+            });
+
+            it.each<[string, () => Promise<unknown>]>([
+                ['fewer', () => m.db.relationships.delete('r2')],
+                ['more', () => m.db.relationships.put({ ...k.next[0], id: 'r9' } as never)],
+            ])('is not believed over %s rows', async (_what, meddle) => {
+                await install('d1', 2);
+                await meddle();
+                expect([await state('d1', 2), await state('d1', 2)]).toEqual(['missing', 'missing']);
+                await install('d1', 2);
+                expect(await state('d1', 2)).toBe('current');
             });
         });
 
@@ -664,6 +800,19 @@ describe('reconciliation', () => {
         // KJV holds the two verses the reinstall above wrote
         expect(await m.db.verses.where('translationId').equals('KJV').count()).toBe(2);
         expect(await m.getKv('wantedTranslations')).toEqual(['KJV', 'WEB']);
+    });
+
+    it.each([1, 3])('a sound and current copy in %i file(s) stays current on a full disk, where the mark that it was counted cannot be stored', async (count) => {
+        const of = { ...entry('genealogy', 'full', 1), files: Array.from({ length: count }, (_, i) => `genealogy-${i}.json`) };
+        const link = { id: 'full', personFrom: 'a', personTo: 'b', type: 'father-of' } as never;
+        async function* parts() { for (let index = 0; index < count; index++) yield { records: index ? [] : [link], index, count }; }
+        await m.installDatasetStream(of, m.wholeTablePlan(m.db.relationships), parts());
+        const full = vi.spyOn(m.db.datasets, 'update').mockRejectedValue(new DOMException('full', 'QuotaExceededError'));
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            expect(await m.getDatasetState(of, m.wholeTablePlan(m.db.relationships))).toBe('current');
+            expect(warn).toHaveBeenCalledOnce();
+        } finally { full.mockRestore(); warn.mockRestore(); await m.db.relationships.clear(); await m.forgetDataset('genealogy'); }
     });
 
     it('forgetDataset drops only the identity row', async () => {

@@ -1,5 +1,5 @@
 import type { SavedSearch } from '@codex-scriptura/core';
-import { db } from './database.js';
+import { db, writeAndEnd } from './database.js';
 
 // ─── Saved Searches ───────────────────────────────────────
 
@@ -11,10 +11,10 @@ export async function getSavedSearches(): Promise<SavedSearch[]> {
 /** Save or update a saved search. */
 export async function saveSearch(search: SavedSearch): Promise<void> {
     search.modified = Date.now();
-    await db.savedSearches.put(search);
+    await writeAndEnd(() => db.savedSearches.put(search));
 }
 
 /** Delete a saved search. */
 export async function deleteSavedSearch(id: string): Promise<void> {
-    await db.savedSearches.delete(id);
+    await writeAndEnd(() => db.savedSearches.delete(id));
 }

@@ -29,6 +29,7 @@ export function commentaryPlan(resourceId: string, descriptor?: ResourceDescript
             return records.length;
         },
         keyOf: (e) => e.id,
+        stored: () => db.commentaryEntries.where('resourceId').equals(resourceId).count(),
         keepUntilReplaced: 'in-one-file',
     };
 }

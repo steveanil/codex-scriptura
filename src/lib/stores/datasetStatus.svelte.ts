@@ -38,7 +38,7 @@ function createDatasetStatusStore() {
         observeInstalledDatasets().subscribe({
             next: (rows) => {
                 installed = new Set(rows.map((r) => r.id));
-                copies = new Map(rows.map((r) => [r.id, `${r.version}:${r.contentHash ?? ''}`]));
+                copies = new Map(rows.map((r) => [r.id, `${r.version}:${r.contentHash ?? ''}:${r.installedAt}`]));
             },
             error: (err) => console.error('[datasets] live query failed:', err),
         });
@@ -76,7 +76,7 @@ function createDatasetStatusStore() {
 
         watch,
         isInstalled(id: string): boolean { return installed.has(id); },
-        /** The installed copy's identity: another value once the dataset was replaced, undefined while none is installed. */
+        /** The installed copy's identity: another value once the dataset was replaced, by the same version too, undefined while none is installed. */
         copyOf(id: string): string | undefined { return copies.get(id); },
         /** Every installed translation and which copy of it, as one string that changes only when one lands, is replaced or goes. */
         get translationCopies(): string {

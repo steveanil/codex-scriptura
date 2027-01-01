@@ -329,6 +329,11 @@ export type InstalledDataset = {
     /** Records written by the install. No part of the identity, but a copy with another number than the manifest's is replaced. */
     recordCount: number;
     /**
+     * A look at this receipt after the install found that many rows on the
+     * device, so they are not counted again (issue #445).
+     */
+    counted?: true;
+    /**
      * The resource this dataset is part of (D2, issue #51). Written by every
      * install and backfilled from the manifest on boot; absent only on a
      * receipt written before descriptors existed and not yet reconciled.
