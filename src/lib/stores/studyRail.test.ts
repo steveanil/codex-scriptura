@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { RAIL_MAX_RESIDENT, RAIL_MAX_WIDTH, RAIL_MIN_WIDTH, StudyRailState, clampRailWidth } from './studyRail.svelte';
+import { RAIL_MAX_RESIDENT, RAIL_MAX_WIDTH, RAIL_MIN_WIDTH, StudyRailState, clampRailWidth, type RailTabKind } from './studyRail.svelte';
 
-const tab = (id: string, kind: 'entities' | 'entity' | 'lookup' | 'lineage' | 'plugin' = 'entity') => ({ id, kind, title: id });
+const tab = (id: string, kind: RailTabKind = 'entity') => ({ id, kind, title: id });
 
 describe('StudyRailState residency (issue #243)', () => {
     it('starts closed and empty', () => {
@@ -43,6 +43,33 @@ describe('StudyRailState residency (issue #243)', () => {
         for (const id of ['a', 'b', 'c', 'd', 'e']) r.show(tab(id));
         expect(r.has('e')).toBe(true);
         expect(r.has('a')).toBe(false);
+    });
+
+    it('never evicts the commentary, however many words are looked up since (issue #635)', () => {
+        const r = new StudyRailState();
+        r.show({ ...tab('commentary', 'commentary'), payload: 'the place' });
+        for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) r.show(tab(id, 'lookup'));
+        expect(r.tabs.map((t) => t.id)).toEqual(['commentary', 'd', 'e', 'f']);
+        expect(r.tabs[0].payload).toBe('the place');
+        expect(r.active?.id).toBe('f');
+    });
+
+    it('beside the commentary the least recently used goes, whatever its kind', () => {
+        const r = new StudyRailState();
+        r.show(tab('commentary', 'commentary'));
+        r.show(tab('entities', 'entities'));
+        r.show(tab('lineage', 'lineage'));
+        r.show(tab('panel', 'plugin'));
+        r.activate('entities');
+        r.show(tab('word', 'lookup'));
+        expect(r.tabs.map((t) => t.id)).toEqual(['commentary', 'entities', 'panel', 'word']);
+    });
+
+    it('opening the commentary as the fifth tab evicts as any other does', () => {
+        const r = new StudyRailState();
+        for (const id of ['a', 'b', 'c', 'd']) r.show(tab(id));
+        r.show(tab('commentary', 'commentary'));
+        expect(r.tabs.map((t) => t.id)).toEqual(['b', 'c', 'd', 'commentary']);
     });
 
     it('closing the active tab hands over to the most recently used remaining tab', () => {

@@ -3,8 +3,8 @@
  * up to four resident panels. Dictionary lookup, Who's here, entity
  * detail, lineage and (later) plugin panels all register as tabs; nothing
  * else may claim the column. Showing a fifth tab evicts the least
- * recently used one; re-showing an existing id updates it in place and
- * brings it forward instead of duplicating it.
+ * recently used one, never the commentary; re-showing an existing id
+ * updates it in place and brings it forward instead of duplicating it.
  */
 
 export type RailTabKind = 'entities' | 'entity' | 'lookup' | 'lineage' | 'commentary' | 'plugin';
@@ -51,12 +51,12 @@ export class StudyRailState {
         const idx = this.tabs.findIndex((t) => t.id === tab.id);
         if (idx === -1) {
             const next = [...this.tabs, { ...tab, lastUsed: stamp } as RailTab];
-            // Evict least recently used beyond the residency limit; the tab
-            // just added is the newest and can never be the victim.
+            // Evict least recently used beyond the residency limit, but not
+            // the commentary, which holds the reader's place. The tab just
+            // added is the newest and can never be the victim.
             while (next.length > RAIL_MAX_RESIDENT) {
-                let victim = 0;
-                for (let i = 1; i < next.length; i++) if (next[i].lastUsed < next[victim].lastUsed) victim = i;
-                next.splice(victim, 1);
+                const victim = next.filter((t) => t.kind !== 'commentary').reduce((a, b) => (b.lastUsed < a.lastUsed ? b : a));
+                next.splice(next.indexOf(victim), 1);
             }
             this.tabs = next;
         } else {
