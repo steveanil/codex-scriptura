@@ -89,9 +89,10 @@ const TRANSLATIONS: DatasetDefinition[] = [
     // eBible's DBY gives each English word one number per verse, shared by all
     // its occurrences, so "the" and "and" carry a neighbour's number and no
     // number can be counted (issue #576). The numbers a verse has are nearly
-    // all right, except in about 1,800 Old Testament verses that carry those of
-    // another verse (issue #601), and many are missing: G907 (baptize) stands
-    // in 8 verses of 65.
+    // all right, but many are missing: G907 (baptize) stands in 8 verses of 65,
+    // and 1,972 Old Testament verses have none: the source follows the Hebrew
+    // verse numbering, had none for 159 of them and another verse's for 1,813
+    // (issue #601, strongsNumbering in the source registry).
     // Before this says 'word': devices that still hold the old copy have to
     // stay limited (see the last comment on #562).
     translation('DBY', { strongs: true, aligned: true, strongsTagging: 'word-type' }),

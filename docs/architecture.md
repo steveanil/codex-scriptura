@@ -77,7 +77,7 @@ One fetch script per upstream source. All support `--force`; without it they ski
 | CrossWire KJV (GitLab) | `kjva.osis.xml` (Apocrypha edition, Strong's-tagged) | PD text, free tagging | KJV verses + lemmas/alignment |
 | open-bibles (GitHub) | OEB OSIS | CC-BY-4.0 | OEB verses (NT + partial OT) |
 | eBible.org | WEB, ASV, BSB, YLT, DBY USFX | Public domain | verses (+ lemmas/alignment where tagged) |
-| morphhb / OSHB (GitHub) | WLC XML + `VerseMap.xml` | CC-BY-4.0 | WEB OT Strong's derivation; verse numbers of the UBS overlay |
+| morphhb / OSHB (GitHub) | WLC XML + `VerseMap.xml` | CC-BY-4.0 | WEB OT Strong's derivation; verse numbers of the UBS overlay and of the DBY's Strong's tagging |
 | Byzantine Majority Text (GitHub) | Strong's-tagged `.BP5` files | Public domain | WEB NT Strong's derivation |
 | Theographic Bible Metadata | People/Places/Events/Easton CSVs | CC-BY-SA-4.0 | persons, places, events, dictionary |
 | BibleData | Person, PersonLabel, PersonRelationship, HebrewStrongs CSVs | Open | person enrichment, genealogy supplement, Hebrew lexicon |
@@ -101,7 +101,7 @@ The **source registry** (`src/core/source-registry.ts`) is the canonical catalog
 **Bible texts.** Two importers share one output shape, `RawVerse { translation, book, chapter, verse, verseEnd?, osisId, text, lemmas?, align?, wj?, notes? }`:
 
 - `importers/import-osis.ts` handles KJV and OEB (verse text between `<verse sID>`/`<verse eID>` milestones, tolerant of both attribute orderings).
-- `importers/import-usfx.ts` handles the eBible translations (`<c id>`/`<v id>`...`<ve/>`; USFM book codes mapped to OSIS; bridged verses like `<v id="15-16"/>` produce `verseEnd`).
+- `importers/import-usfx.ts` handles the eBible translations (`<c id>`/`<v id>`...`<ve/>`; USFM book codes mapped to OSIS; bridged verses like `<v id="15-16"/>` produce `verseEnd`). A source declared `strongsNumbering: 'bhs'` in `core/source-registry.ts` (the DBY) gave each verse the numbers of the Hebrew verse with the same number: `importers/strongs-numbering.ts` takes them off the 1,813 verses where that is another verse, or in five cases only partly the same, and off nine more where they are a Psalm title's, and leaves the text alone (issue #601). `golden-strongs.test.ts` fails when the source stops numbering that way. A device with an older copy keeps the wrong numbers until that translation's update is installed.
 
 Both strip footnote/cross-reference note elements (`f`, `fe`, `x`) entirely and unwrap formatting tags (`add`, `wj`, `nd`, ...) with no replacement so punctuation stays attached to words. Strong's handling:
 

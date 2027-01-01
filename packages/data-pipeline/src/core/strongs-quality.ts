@@ -116,7 +116,19 @@ export function uniformRepeats(verses: TaggedVerse[]): { repeated: number; unifo
     return { repeated, uniform, share: repeated === 0 ? 0 : uniform / repeated };
 }
 
-/** Verse lemmas by reference, for `lemmaRecall`. */
+/**
+ * Verses of whose numbers the reference verse has fewer than half. A tagging that follows another verse numbering gives a
+ * verse the numbers of one beside it (issue #601). Verses the reference has no numbers for are passed over.
+ */
+export function mostlyForeign(verses: TaggedVerse[], reference: Map<string, ReadonlySet<string>>): string[] {
+    return verses.flatMap((v) => {
+        const own = reference.get(v.osisId);
+        const numbers = tokens(v.lemmas);
+        return own?.size && numbers.length > 0 && numbers.filter((id) => own.has(id)).length / numbers.length < 0.5 ? [v.osisId] : [];
+    });
+}
+
+/** Verse lemmas by reference, for `lemmaRecall` and `mostlyForeign`. */
 export function lemmaSets(verses: TaggedVerse[]): Map<string, ReadonlySet<string>> {
     return new Map(verses.map((v) => [v.osisId, new Set(tokens(v.lemmas))]));
 }

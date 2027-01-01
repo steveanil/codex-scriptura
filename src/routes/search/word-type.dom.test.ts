@@ -52,7 +52,7 @@ describe('an installed DBY whose stored record is from before its tagging was de
         await waitFor(() => expect(count()).toBe('1 verse'));
         expect(marks()).toEqual(['God']);
         expect(text('.result-card .hit-badge')).toEqual([]);
-        expect(text('.strongs-note')[0]).toMatch(/^DBY gives each English word one Strong's number per verse, .* for some numbers only part of the verses are found/);
+        expect(text('.strongs-note')[0]).toMatch(/^DBY gives each English word one Strong's number per verse, .* most numbers are found in only part of their verses/);
     });
 
     it('a number that stands on small words alone still finds its verse, with nothing marked', async () => {
@@ -93,7 +93,7 @@ describe('an installed DBY whose stored record is from before its tagging was de
     it('the Library says what its numbers reach, and the record on the device is untouched', async () => {
         await translationLibrary.refresh();
         const meta = Object.fromEntries(libraryItems(translationLibrary.catalog, new Set()).map((i) => [i.id, i.meta]));
-        expect(meta.DBY).toContain("Strong's by verse, word-aligned for main words only");
+        expect(meta.DBY).toContain("Strong's by verse, word-aligned for most main words");
         expect(meta.KJV).toContain("Strong's, word-aligned ·");
         expect(await db.translations.get('DBY')).not.toHaveProperty('strongsTagging');
     });

@@ -14,7 +14,7 @@ This document details the assessment of publicly available biblical datasets and
 We arrange Biblical resources by domain integration, mapping their role inside the native application architecture.
 
 ### 1. Texts
-- **KJV, WEB, OEB, ASV, BSB, YLT, DBY:** shipped. KJV and DBY ship with Strong's tagging and word alignment from upstream, the DBY's with one number per English word per verse, so only its main words are aligned (issue #576); ASV and BSB carry tagging upstream too, but it uses no number below 1000 and is not shipped (issue #562); WEB is tagged by derivation from OSHB/morphhb and the Byzantine Majority Text (issue #134); YLT and OEB are untagged.
+- **KJV, WEB, OEB, ASV, BSB, YLT, DBY:** shipped. KJV and DBY ship with Strong's tagging and word alignment from upstream, the DBY's with one number per English word per verse, so only main words are aligned, about four in five of them (issue #576), and none in the 1,972 Old Testament verses for which the source, following the Hebrew verse numbering, had no numbers or another verse's (issue #601); ASV and BSB carry tagging upstream too, but it uses no number below 1000 and is not shipped (issue #562); WEB is tagged by derivation from OSHB/morphhb and the Byzantine Majority Text (issue #134); YLT and OEB are untagged.
 - **ULT/UST, SBLGNT, UHB:** candidates, no milestone.
 - **SWORD Modules:** Later iteration support for standard text distribution.
 

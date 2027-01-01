@@ -78,7 +78,7 @@ describe('translations that answer with a limit (issue #576)', () => {
     const group = (results: ConcordanceSearchResult[]) => ({ strongsId: 'H430', entry: null, hitCount: results.reduce((s, r) => s + (r.hitCount ?? 0), 0), surfaces: [], results }) as LemmaGroup;
 
     it("a Strong's number says why verses are counted, that only part of them may be found, and what is not marked", () => {
-        const typed = 'DBY gives each English word one Strong\'s number per verse, so its matching verses are counted, not occurrences. Many of its words have no number, so for some numbers only part of the verses are found. Most small words, like "the", are not marked.';
+        const typed = 'DBY gives each English word one Strong\'s number per verse, so its matching verses are counted, not occurrences. Many of its words have no number, so most numbers are found in only part of their verses. Most small words, like "the", are not marked.';
         const verse = 'The numbers in WEB belong to the whole verse, so its matching verses are counted and no word is marked.';
         expect(strongsLimitNote([KJV])).toBeNull();
         expect(strongsLimitNote([KJV, TYPED])).toBe(typed);

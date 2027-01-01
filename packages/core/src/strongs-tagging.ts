@@ -8,8 +8,7 @@
  *   A tagging can still leave a word out: the KJV has most particles and pronouns in few of their verses, and the
  *   posting of such a number says so (`inOriginal`, issue #599).
  * - `word-type`: each English word got one number per verse, shared by every occurrence of that word. The numbers a verse
- *   has are nearly all right (but about 1,800 Old Testament verses of the DBY carry another verse's, issue #601), many are
- *   missing, function words mostly carry a neighbour's, and nothing can be counted.
+ *   has are nearly all right, but many are missing, function words mostly carry a neighbour's, and nothing can be counted.
  * - `verse`: the numbers belong to the whole verse and to none of its words.
  * - `unknown`: never declared. What the app says of a tagged translation that neither it nor the record describes;
  *   nothing is counted, and marks are as careful as for `word-type`.
@@ -52,10 +51,9 @@ export const FUNCTION_WORDS: ReadonlySet<string> = new Set([
  * (G2307), "own" (G2398), "must" (G1163). Closed and measured on the DBY on 2026-12-23, the last condition again on
  * 2026-12-31. A number is here when it is no function word itself, the KJV puts it on this word alone in at least two
  * thirds of the same verses, and over its words here at most a tenth of the marks exceed its occurrences in the same
- * verse of the original (G5225 has the most, 1 of 15; verses that carry another verse's numbers, issue #601, left out).
- * Of the words with 8 or more marks for a number, all others failed one of these: G2192 "have" has 152 of 780 marks too
- * many (19.5%). Two are let in by judgement: G5108 "such" as an adjective, and G4160, which is over the limit with 37 of
- * 296 (12.5%, as in "ye do not believe").
+ * verse of the original (G5225 has the most, 1 of 15). Of the words with 8 or more marks for a number, all others failed
+ * one of these: G2192 "have" has 152 of 780 marks too many (19.5%). Two are let in by judgement: G5108 "such" as an
+ * adjective, and G4160, which is over the limit with 37 of 296 (12.5%, as in "ye do not believe").
  */
 export const FUNCTION_WORD_RENDERINGS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
     ['H14', ['would']],
