@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import type { LemmaGroup, Translation, VerseRecord } from '@codex-scriptura/core';
-import type { LexiconMatch, LexiconSearchOptions } from '@codex-scriptura/db';
+import type { LexiconMatch, LexiconSearchOptions, StrongsReach } from '@codex-scriptura/db';
 
 const db = vi.hoisted(() => ({
-    strongsReach: vi.fn(async () => new Map()),
+    strongsReach: vi.fn(async (_tid: string, _ids: string[]) => new Map<string, StrongsReach>()),
     searchLexicon: vi.fn(async (_q: string, _opts?: LexiconSearchOptions) => [] as LexiconMatch[]),
     getTranslations: vi.fn(async () => [] as unknown[]),
 }));
@@ -29,7 +29,7 @@ function show(query: string) {
 /** The lexicon list as read from top to bottom: each heading, and the Strong's numbers under it. */
 const listed = (c: HTMLElement) => [...c.querySelectorAll('.extras-heading, .lex-card .lex-strongs')].map((el) => el.textContent?.trim());
 
-beforeEach(() => { for (const f of Object.values(db)) f.mockClear(); });
+beforeEach(() => { for (const f of [...Object.values(db), ...Object.values(engine)]) f.mockClear(); });
 afterEach(cleanup);
 
 describe('Word Study keeps entries that are only a similar spelling apart (issue #565)', () => {
@@ -88,5 +88,53 @@ describe('Word Study keeps entries that are only a similar spelling apart (issue
         answer([found('H5121'), found('H5030', true)]);
         await new Promise((r) => setTimeout(r, 20));
         expect(listed(container)).toEqual(['Similar spellings in the lexicon', 'H430']);
+    });
+});
+
+// The two lists of #565 beside the coverage of #599: whichever is merged last must keep the other
+describe('the lexicon lists and how far a number is tagged', () => {
+    const group = (id: string): LemmaGroup => ({ strongsId: id, entry: null, hitCount: 1, surfaces: [{ surface: 'x', count: 1 }], results: [] });
+    const answers = (ids: string[]) => ({ groups: ids.map(group), totalHits: ids.length, totalVerses: 1, sharedHits: 0 });
+    /** The button under an entry, which says whether its verses are all there. */
+    const buttonOf = async (c: HTMLElement, id: string) => {
+        const card = [...c.querySelectorAll('.lex-card')].find((el) => el.querySelector('.lex-strongs')?.textContent === id)!;
+        // A single group is open from the start
+        if (!card.querySelector('.lex-occ-btn')) await fireEvent.click(card.querySelector('.lex-toggle')!);
+        return card.querySelector('.lex-occ-btn')?.textContent?.trim();
+    };
+
+    it('an entry in another spelling that is tagged in part of its verses is not promised in full', async () => {
+        engine.searchWordByLemma.mockResolvedValueOnce(answers(['H3068']));
+        db.searchLexicon.mockResolvedValueOnce([found('H5121'), found('H3068', true), found('H3605', true), found('H430', true)]);
+        db.strongsReach.mockResolvedValueOnce(new Map([['H3605', { verses: 24, inOriginal: 4241 }], ['H430', { verses: 2248 }], ['H3068', { verses: 5520 }]]));
+        const { container } = show('kol');
+        // The grouped number is in neither list
+        await waitFor(() => expect(listed(container)).toEqual(['H3068', 'From the lexicon', 'H5121', 'Similar spellings in the lexicon', 'H3605', 'H430']));
+        // Coverage is asked for what is on the page, once each
+        expect(db.strongsReach.mock.calls.map(([, ids]) => ids)).toEqual([['H3068', 'H5121', 'H3605', 'H430']]);
+        expect(await buttonOf(container, 'H3605')).toBe('See its verses');
+        expect(await buttonOf(container, 'H430')).toBe('See every occurrence');
+        expect(await buttonOf(container, 'H3068')).toBe('Every H3068 occurrence, all renderings');
+    });
+
+    it.each(['searchWordByLemma', 'searchLexicon', 'strongsReach'] as const)('a search that is overtaken while it waits for %s leaves nothing behind', async (step) => {
+        const late = { searchWordByLemma: answers(['H1']), searchLexicon: [found('H2'), found('H3', true)], strongsReach: new Map([['H430', { verses: 1, inOriginal: 900 }]]) };
+        let release = () => {};
+        const held = new Promise<never>((resolve) => { release = () => resolve(late[step] as never); });
+        const mock = { ...engine, ...db }[step];
+        mock.mockReturnValueOnce(held);
+        if (step !== 'searchWordByLemma') engine.searchWordByLemma.mockResolvedValueOnce(answers(['H1']));
+        if (step === 'strongsReach') db.searchLexicon.mockResolvedValueOnce(late.searchLexicon);
+        const { container, rerender } = show('first');
+        await waitFor(() => expect(mock).toHaveBeenCalled());
+        engine.searchWordByLemma.mockResolvedValueOnce(answers(['H3068']));
+        db.searchLexicon.mockResolvedValueOnce([found('H430', true)]);
+        await rerender({ query: 'second', seq: 2 });
+        const now = ['H3068', 'Similar spellings in the lexicon', 'H430'];
+        await waitFor(() => expect(listed(container)).toEqual(now));
+        release();
+        await new Promise((r) => setTimeout(r, 20));
+        expect(listed(container)).toEqual(now);
+        expect(await buttonOf(container, 'H430')).toBe('See every occurrence');
     });
 });
