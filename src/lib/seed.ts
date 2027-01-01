@@ -141,6 +141,7 @@ function catalogRecord(m: TranslationCatalogEntry, verseCount: number): Translat
         ...(m.coverage ? { coverage: m.coverage } : {}),
         ...(m.strongs ? { strongs: true } : {}),
         ...(m.aligned ? { aligned: true } : {}),
+        ...(m.strongsTagging ? { strongsTagging: m.strongsTagging } : {}),
         ...(m.strongsWithdrawn ? { strongsWithdrawn: true } : {}),
         resourceId: m.resourceId,
         verseCount,
@@ -365,7 +366,9 @@ async function seedCommentaryLocked(deploy: DatasetManifest, { entry: catalogEnt
  *
  * `strongs` and `aligned` describe the verses of one copy. While the device
  * holds another copy than the manifest's they may be taken away here but
- * not added: the install writes them with the verses that carry them.
+ * not added: the install writes them with the verses that carry them. So
+ * is how that copy was tagged (issue #576): its own word stands, and one
+ * from before it was declared may be limited here but not called 'word'.
  *
  * Resolves to whether any record changed: the reader is open by now, and
  * has nothing to read again when none did.
@@ -383,6 +386,7 @@ async function upsertCatalog(manifest: DatasetManifest, catalog: TranslationCata
                     ...m,
                     strongs: m.strongs && (!otherCopy || existing?.strongs),
                     aligned: m.aligned && (!otherCopy || existing?.aligned),
+                    strongsTagging: otherCopy ? existing?.strongsTagging ?? (m.strongsTagging === 'word' ? undefined : m.strongsTagging) : m.strongsTagging,
                 }, existing?.verseCount ?? 0);
                 if (JSON.stringify(next) === JSON.stringify(existing)) return;
                 await db.translations.put(next);

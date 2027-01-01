@@ -39,7 +39,7 @@ function record(
     };
 }
 
-/** `verses` sorted ascending, as pane.selectedVerses always is. */
+/** `verses` sorted ascending, as passageOf gives them. */
 function runs(book: string, chapter: number, verses: readonly number[]): NoteAnchor[] {
     return getContiguousGroups([...verses]).map((g) => ({ book, chapter, startVerse: g[0], endVerse: g[g.length - 1] }));
 }

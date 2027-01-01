@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir } from './core/paths.js';
 import { sha256File } from './core/checksums.js';
+import { ownName } from './core/download.js';
 import { CATENA_ORACLE_FILES } from './core/catena-oracle-files.js';
 
 const BASE = 'https://isidore.co/aquinas/english';
@@ -30,7 +31,7 @@ for (const [file, sha256] of Object.entries(CATENA_ORACLE_FILES)) {
     }
     const res = await fetch(`${BASE}/${file}`);
     if (!res.ok) throw new Error(`[fetch:catena-oracle] ${BASE}/${file}: HTTP ${res.status}`);
-    const partial = `${dest}.part`;
+    const partial = ownName(dest, 'part');
     fs.writeFileSync(partial, Buffer.from(await res.arrayBuffer()));
     const got = sha256File(partial);
     if (got !== sha256) {

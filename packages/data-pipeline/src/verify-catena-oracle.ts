@@ -24,7 +24,8 @@ import { resolveAuthor, type Gospel } from './importers/catena-aurea.js';
 import { verseCountsFor } from './import-catena-aurea.js';
 
 type OracleExcerpt = { author: string; text: string; citation?: string };
-type OracleBlock = { chapter: number; verseStart: number; verseEnd: number; excerpts: OracleExcerpt[] };
+/** `divided` is set on blocks of one range merged for comparison: how many excerpts each of them has. */
+type OracleBlock = { chapter: number; verseStart: number; verseEnd: number; excerpts: OracleExcerpt[]; divided?: number[] };
 
 const GOSPEL_FILE: Record<string, string> = { Matt: 'CAMatthew.htm', Mark: 'CAMark.htm', Luke: 'CALuke.htm', John: 'CAJohn.htm' };
 
@@ -501,8 +502,8 @@ export function verify(entries: RawCommentaryEntry[], oracleDir: string, review:
             const merged: OracleBlock[] = [];
             for (const b of oracleIn(ch)) {
                 const last = merged[merged.length - 1];
-                if (last && last.verseStart === b.verseStart && last.verseEnd === b.verseEnd) last.excerpts.push(...b.excerpts);
-                else merged.push({ ...b, excerpts: [...b.excerpts] });
+                if (last && last.verseStart === b.verseStart && last.verseEnd === b.verseEnd) { last.excerpts.push(...b.excerpts); last.divided!.push(b.excerpts.length); }
+                else merged.push({ ...b, excerpts: [...b.excerpts], divided: [b.excerpts.length] });
             }
             pending = new Map();
             for (const b of merged) { const k = `${b.verseStart}-${b.verseEnd}`; pending.set(k, [...(pending.get(k) ?? []), b]); }
@@ -543,8 +544,18 @@ export function verify(entries: RawCommentaryEntry[], oracleDir: string, review:
                 // The page is that of the entry the excerpt was read in, as its id and leaf are
                 const pageAt = (i: number) => pageOf(parts[i].entry);
                 const pairs = alignExcerpts(oe, ob.excerpts);
+                // An excerpt ours lacks has no place of its own. Where the transcription divides the range into as many blocks
+                // as the edition, it is filed under the block it stands in there, else under that of the excerpt before it
+                const inRange = [...new Set(parts.map((p) => p.entry))];
+                const lackedBy = ob.divided?.length === inRange.length ? ob.divided.flatMap((n, k) => Array.from({ length: n }, () => inRange[k])) : [];
+                let before = e;
                 for (const [last, j, merged = 0, absorbed = 0] of pairs) {
-                    if (last < 0) { findings.push({ id: `${e.id}#oracle${j + 1}`, page, kind: 'missing-excerpt', detail: `oracle has ${ob.excerpts[j].author}: ${ob.excerpts[j].text.slice(0, 90)}`, compared: `${ob.excerpts[j].author}: ${ob.excerpts[j].text}`, ...where(e) }); continue; }
+                    if (last < 0) {
+                        const from = lackedBy[j] ?? before;
+                        findings.push({ id: `${from.id}#oracle${j + 1}`, page: pageOf(from), kind: 'missing-excerpt', detail: `oracle has ${ob.excerpts[j].author}: ${ob.excerpts[j].text.slice(0, 90)}`, compared: `${ob.excerpts[j].author}: ${ob.excerpts[j].text}`, ...where(from) });
+                        continue;
+                    }
+                    before = parts[last].entry;
                     if (j < 0) { findings.push({ id: idOf(last), page: pageAt(last), kind: 'extra-excerpt', detail: `ours has ${oe[last].author}: ${oe[last].text.slice(0, 90)}`, compared: `${oe[last].author}: ${oe[last].text}`, ...whereOf(last) }); continue; }
                     // Two of ours the transcription ran together are compared as one, under the first's number; and the
                     // paragraphs the transcription split off an excerpt are compared as part of it

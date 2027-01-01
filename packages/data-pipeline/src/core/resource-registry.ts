@@ -128,8 +128,9 @@ export const RESOURCES: ResourceDefinition[] = [
         type: 'cross-references',
         title: 'Cross-references',
         description: 'Verse-to-verse links from the Treasury of Scripture Knowledge via OpenBible, typed with the OT-NT Reference Map and the UBS parallel passages',
-        sources: ['openbible-xref', 'otnt-reference-map', 'ubs-parallel-passages'],
-        // The merged dataset is a derivative of all three; the share-alike source governs the whole
+        // morphhb's table of verse numbers places the UBS passages (issue #283)
+        sources: ['openbible-xref', 'otnt-reference-map', 'ubs-parallel-passages', 'oshb-morphhb'],
+        // The merged dataset is a derivative of all four; the share-alike source governs the whole
         license: 'CC-BY-SA-4.0',
     },
     {
@@ -161,7 +162,8 @@ export const RESOURCES: ResourceDefinition[] = [
         title: 'Catena Aurea',
         author: 'Thomas Aquinas',
         publisher: 'John Henry Parker, Oxford, 1841-1845',
-        description: 'A continuous commentary on the four Gospels, gathered by Thomas Aquinas from the Fathers, in the English translation published at Oxford from 1841 to 1845. Read from scans of that edition by OCR and corrected against the page images; citations are OCR readings unless marked as checked',
+        // The credits and the commentary panel both show this. It says what this copy lacks, and a clause goes only when the corpus no longer needs it (#429)
+        description: "A continuous commentary on the four Gospels, gathered by Thomas Aquinas from the Fathers, in the English translation published at Oxford from 1841 to 1845. Read from scans of that edition by text-recognition software (OCR); only part of the text, and few of its citations, have been compared with the page images. The edition's Greek and Hebrew words are not reproduced: where one stood in the text this copy has misread letters, and where one stood in the margin it has nothing, or misread letters shown as a citation or part of one. The editors' footnotes are left out, except for fragments that remain inside some excerpts.",
         language: 'en',
         // One source per scanned part, in the edition's order
         sources: ['catena-1841-matt-1', 'catena-1841-matt-2', 'catena-1841-matt-3', 'catena-1841-mark', 'catena-1841-luke-1', 'catena-1841-luke-2', 'catena-1841-john-1', 'catena-1841-john-2'],

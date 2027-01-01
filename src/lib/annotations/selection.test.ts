@@ -22,7 +22,7 @@ describe('coveringAnnotations', () => {
 });
 
 describe('planHighlight', () => {
-    const base = { book: 'Gen', chapter: 1, translation: 'KJV', now: 50 };
+    const base = { rows: [1, 2, 3, 4, 5].map((verse) => ({ verse })), book: 'Gen', chapter: 1, translation: 'KJV', now: 50 };
 
     it('creates one highlight per contiguous run when nothing is highlighted', () => {
         const out = planHighlight({ ...base, verses: [1, 2, 5], color: 'blue', visible: [] });
@@ -47,6 +47,15 @@ describe('planHighlight', () => {
             ['h1', 'Gen.1.1', 'Gen.1.3'],
             ['new', 'Gen.1.4', 'Gen.1.5'],
         ]);
+    });
+
+    it('makes one over a number the edition leaves out, and none for it alone', () => {
+        const gap = { ...base, rows: [1, 2, 4, 5].map((verse) => ({ verse })), color: 'blue' };
+        const made = (verses: number[], ...on: number[]) => planHighlight({ ...gap, verses, visible: on.map((v) => hl(`h${v}`, `Gen.1.${v}`, `Gen.1.${v}`)) }).filter((a) => !a.id.startsWith('h')).map((a) => [a.verseStart, a.verseEnd]);
+        expect(made([2, 4])).toEqual([['Gen.1.2', 'Gen.1.4']]);
+        expect(made([2, 4], 2)).toEqual([['Gen.1.4', 'Gen.1.4']]);
+        expect(made([2, 4], 2, 4)).toEqual([]);
+        expect(made([1, 2, 4, 5], 1)).toEqual([['Gen.1.2', 'Gen.1.5']]);
     });
 
     it('writes nothing when the colour is already the one chosen', () => {

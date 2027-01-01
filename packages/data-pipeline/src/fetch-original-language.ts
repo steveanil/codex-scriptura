@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir } from './core/paths.js';
+import { fetchWholeText, saveDownload } from './core/download.js';
 import { MORPHHB_BOOKS, BYZANTINE_FILES } from './importers/derive-strongs.js';
 
 // Pinned 2026-07-22 for reproducible fetches.
@@ -46,15 +47,7 @@ type FetchTask = { url: string; localPath: string; label: string };
 async function fetchOne(task: FetchTask): Promise<boolean> {
     if (!FORCE && fs.existsSync(task.localPath)) return false;
 
-    const res = await fetch(task.url);
-    if (!res.ok) {
-        throw new Error(
-            `HTTP ${res.status} fetching ${task.url}\n` +
-            `Download manually: curl -L -o ${task.localPath} ${task.url}`
-        );
-    }
-    const text = await res.text();
-    fs.writeFileSync(task.localPath, text, 'utf-8');
+    saveDownload(task.localPath, await fetchWholeText(task.url));
     return true;
 }
 

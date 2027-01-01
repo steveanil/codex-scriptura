@@ -1125,12 +1125,81 @@ describe('PaneState loading gate and enrichment', () => {
         await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('Gen.1.1')));
 
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        db.getEntitiesForChapter.mockRejectedValueOnce(new Error('disk'));
+        // Nor on the second try
+        db.getEntitiesForChapter.mockRejectedValueOnce(new Error('disk')).mockRejectedValueOnce(new Error('disk'));
         await pane.navigateTo('Exod', 1);
         expectShowing(pane, 'KJV:Exod.1');
-        await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+        await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
         warn.mockRestore();
         expect(pane.enrichment).toBeNull();
+    });
+
+    it('a read of the chapter\'s people that fails once is made again, and they arrive', async () => {
+        perChapter();
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        db.getEntitiesForChapter.mockRejectedValueOnce(new Error('aborted'));
+        const pane = await makePane({ book: 'Gen', chapter: 1 });
+        await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('Gen.1.1')));
+        expect(warn).toHaveBeenCalledTimes(1);
+        warn.mockRestore();
+    });
+
+    it('a failed read is not made again for a chapter the reader has left', async () => {
+        perChapter();
+        const pane = await makePane({ book: 'Gen', chapter: 1 });
+        await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('Gen.1.1')));
+
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        let fail!: (err: Error) => void;
+        db.getEntitiesForChapter.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+        await pane.navigateToChapter(2);
+        await pane.navigateToChapter(3);
+        await vi.waitFor(() => expect(pane.enrichment).toEqual(ents('Gen.3.1')));
+        db.getEntitiesForChapter.mockClear();
+        fail(new Error('aborted'));
+        await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+        warn.mockRestore();
+        expect(db.getEntitiesForChapter).not.toHaveBeenCalled();
+        expect(pane.enrichment).toEqual(ents('Gen.3.1'));
+    });
+
+    it('while the datasets land one by one, a read that began earlier and ends last does not take people away', async () => {
+        const pane = await makePane({ book: 'Gen', chapter: 1 });
+        // The people are in and the places are not: this read finds only the first, and is slow
+        const early = deferred<ReturnType<typeof ents>>();
+        db.getEntitiesForChapter.mockImplementationOnce(() => early.promise);
+        const first = pane.refreshEnrichment();
+        const whole = { persons: [{ id: 'adam' }], places: [{ id: 'eden' }], events: [{ id: 'fall' }] };
+        db.getEntitiesForChapter.mockResolvedValueOnce(whole);
+        await pane.refreshEnrichment();
+        expect(pane.enrichment).toEqual(whole);
+        early.resolve(ents('adam'));
+        await first;
+        expect(pane.enrichment).toEqual(whole);
+    });
+
+    it('how the newest read went is what counts, however late an earlier one fails', async () => {
+        perChapter();
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        db.getEntitiesForChapter.mockRejectedValueOnce(new Error('aborted'));
+        let failAgain!: (err: Error) => void;
+        db.getEntitiesForChapter.mockImplementationOnce(() => new Promise((_, reject) => { failAgain = reject; }));
+        const pane = await makePane({ book: 'Gen', chapter: 1 });
+        await vi.waitFor(() => expect(failAgain).toBeDefined());
+        expect(pane.enrichmentRead).toBe('reading');
+        await pane.refreshEnrichment();
+        expect(pane.enrichmentRead).toBe('done');
+        failAgain(new Error('aborted'));
+        await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
+        expect(pane.enrichmentRead).toBe('done');
+
+        db.getEntitiesForChapter.mockRejectedValueOnce(new Error('disk')).mockRejectedValueOnce(new Error('disk'));
+        await expect(pane.refreshEnrichment()).rejects.toThrow('disk');
+        expect(pane.enrichmentRead).toBe('failed');
+        // The next chapter starts afresh
+        await pane.navigateToChapter(2);
+        await vi.waitFor(() => expect(pane.enrichmentRead).toBe('done'));
+        warn.mockRestore();
     });
 
     it('an empty chapter shows none of the previous chapter\'s people', async () => {
@@ -1371,5 +1440,66 @@ describe('split toggles (Settings surface)', () => {
         db.getKv.mockResolvedValue(undefined);
         db.setKv.mockRejectedValue(new Error('quota'));
         await expect(updateSplitToggles({ showDivergence: false })).resolves.toBeUndefined();
+    });
+});
+
+describe('PaneState says when a move has landed (issue #557)', () => {
+    /** `book.chapter`, with `=` for a landing that kept the passage. */
+    function trackArrivals(pane: PaneState): string[] {
+        const seen: string[] = [];
+        pane.onArrive = (moved) => {
+            expect(pane.loading).toBe(false);
+            seen.push(`${moved ? '' : '='}${pane.book}.${pane.chapter}`);
+        };
+        return seen;
+    }
+
+    it('every kind of move, a silent one too, and not opening a pane', async () => {
+        const pane = new PaneState({ book: 'Gen', chapter: 1 });
+        const seen = trackArrivals(pane);
+        await pane.load();
+        await pane.start({ book: 'Gen', chapter: 1, translation: 'KJV' });
+        expect(seen).toEqual([]);
+        await pane.nextChapter();
+        await pane.prevChapter();
+        await pane.navigateToChapter(3);
+        await pane.navigateToBook('Exod');
+        await pane.navigateTo('Ps', 5);
+        await pane.goTo({ book: 'Gen', chapter: 2 });
+        await pane.goTo({ book: 'Exod', chapter: 2 }, { silent: true });
+        expect(seen).toEqual(['Gen.2', 'Gen.1', 'Gen.3', 'Exod.1', 'Ps.5', 'Gen.2', 'Exod.2']);
+    });
+
+    it('a translation switch is a move only when it leaves the passage', async () => {
+        const pane = await makePane({ book: 'Exod', chapter: 2 });
+        const seen = trackArrivals(pane);
+        await pane.switchTranslation('OEB');
+        expect(seen).toEqual(['=Exod.2']);
+        await pane.switchTranslation('WEB');
+        expect(seen).toEqual(['=Exod.2', 'Exod.1']);
+        await pane.goTo({ book: 'Deut', chapter: 7 });
+        await pane.switchTranslation('KJV');
+        expect(seen).toEqual(['=Exod.2', 'Exod.1', 'Deut.7', 'Gen.1']);
+    });
+
+    it('a translation switch that overtakes a move and lands on its chapter counts as that move', async () => {
+        const pane = await makePane({ book: 'Exod', chapter: 1 });
+        const seen = trackArrivals(pane);
+        const overtaken = pane.nextChapter();
+        await Promise.all([overtaken, pane.switchTranslation('OEB')]);
+        expect(pane.toLocation()).toEqual({ book: 'Exod', chapter: 2, translation: 'OEB' });
+        expect(seen).toEqual(['Exod.2']);
+    });
+
+    it('not a move that fails, nor one that is overtaken', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const pane = await makePane({ book: 'Gen', chapter: 1 });
+        const seen = trackArrivals(pane);
+        db.getChapter.mockRejectedValueOnce(new Error('disk'));
+        await pane.nextChapter();
+        expect(seen).toEqual([]);
+        await Promise.all([pane.navigateToChapter(2), pane.navigateToChapter(3)]);
+        expect(seen).toEqual(['Gen.3']);
+        error.mockRestore();
     });
 });

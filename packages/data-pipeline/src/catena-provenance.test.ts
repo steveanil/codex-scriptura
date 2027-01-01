@@ -97,6 +97,16 @@ describe('question records', () => {
             'question 2 (catena-matt-1-12-15, leaf 55): item "scna" is not a scan part',
         ]);
     });
+
+    it('are refused when the status is not a known word, since a mistyped "open" shows the reader an unresolved citation as checked', async () => {
+        const { questionRecordProblems } = await import('./catena-provenance.js');
+        const q = { kind: 'attribution', status: 'open', item: 'scan', leaf: 16, entry: entry.id, question: 'Whose margin note is this?', excerpt: 'ixoAou- Dicy', concerns: 'citation' as const };
+        const shown = (status: string) => of({ reviews: [review(16, 'whole page')], questions: [{ ...q, status }] })[3].citation;
+        expect([shown('open'), shown('Open')]).toEqual(['unresolved', 'checked']);
+        for (const status of ['Open', 'opne', '', undefined]) expect(questionRecordProblems([{ ...q, status: status as string }], ['scan'])).toEqual([`question 1 (${entry.id}, leaf 16): status ${JSON.stringify(status)} is not one of open, answered, resolved`]);
+        for (const status of ['open', 'answered', 'resolved']) expect(questionRecordProblems([{ ...q, status }], ['scan'])).toEqual([]);
+        expect(questionRecordProblems([{ ...q, concerns: 'txt' as 'text' }], ['scan'])).toEqual([`question 1 (${entry.id}, leaf 16): concerns "txt" is not one of citation, attribution, text`]);
+    });
 });
 
 describe('references in the Catena gate and its records', () => {

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { tick } from 'svelte';
     import { goto } from '$app/navigation';
     import type { Annotation, ScratchPadVerseBlock } from '@codex-scriptura/core';
     import { bookDisplayName } from '@codex-scriptura/core';
@@ -9,6 +10,8 @@
     import { isVerseInAnnotation } from '$lib/utils/verse-render';
     import { formatVersesForCopy } from '$lib/utils/copy-verses';
     import { plural } from '$lib/utils/format';
+    import { passageOf, selectionMessage } from '$lib/reader/textKeys';
+    import { announce } from '$lib/stores/announcer.svelte';
     import { ui } from '$lib/stores/ui.svelte';
     import { toast } from '$lib/stores/toast.svelte';
     import { scratchPad } from '$lib/stores/scratchPad.svelte';
@@ -23,6 +26,7 @@
         onSaveAnnotation,
         onDeleteAnnotations,
         onOpenAnnotationSidebar,
+        onClear = () => { pane.selectedVerses = []; },
         onSendToScratchPad,
     }: {
         /** The pane whose selection this acts on; actions clear pane.selectedVerses. */
@@ -33,22 +37,49 @@
         onSaveAnnotation: (ann: Annotation) => Promise<void>;
         onDeleteAnnotations: (ids: string[]) => Promise<void>;
         onOpenAnnotationSidebar: () => void;
+        /** Clear pressed: the pane says so, unlike when an action ends the selection. */
+        onClear?: () => void;
         /** Quotes the selected verses into the workspace scratch pad (issue #23). */
         onSendToScratchPad?: (blocks: ScratchPadVerseBlock[]) => void;
     } = $props();
+
+    // A split has a toolbar per pane, so no fixed ids in here
+    const uid = $props.id();
 
     const bookId = $derived(pane.book);
     const bookName = $derived(bookDisplayName(pane.book));
     const chapter = $derived(pane.chapter);
     const translationId = $derived(pane.translation);
     const allBookAnnotations = $derived(pane.allBookAnnotations);
+    const count = $derived(pane.selectedVerses.length);
+    const passage = $derived(passageOf(pane.verses, pane.selectedVerses));
+
+    /**
+     * Write something for the verses selected now. The selection goes when the
+     * action is given, not when the write is done: by then the reader can have
+     * selected other verses, or be in another chapter. It comes back if the
+     * write fails, unless they have.
+     */
+    async function writeForSelection(write: (verses: number[]) => Promise<void>, failed: string) {
+        const verses = pane.selectedVerses;
+        pane.selectedVerses = [];
+        const emptied = pane.selectedVerses;
+        try {
+            await write(verses);
+        } catch (err) {
+            console.error(`[reader] ${failed}:`, err);
+            if (pane.selectedVerses === emptied) pane.selectedVerses = verses;
+            toast.show(failed);
+        }
+    }
 
     async function copySelection() {
+        const copied = count;
         const selected = pane.verses.filter((v) => pane.selectedVerses.includes(v.verse));
-        const text = formatVersesForCopy(bookName, chapter, translationId, selected);
+        const text = formatVersesForCopy(bookName, chapter, translationId, selected, passage);
         try {
             await navigator.clipboard.writeText(text);
-            toast.show(selected.length === 1 ? 'Copied 1 verse' : `Copied ${selected.length} verses`);
+            toast.show(copied === 1 ? 'Copied 1 verse' : `Copied ${copied} verses`);
         } catch {
             toast.show('Copy failed - clipboard not available');
         }
@@ -69,12 +100,19 @@
             book: bookId,
             chapter,
             verses: pane.selectedVerses,
+            rows: pane.verses,
             color: colorValue,
             translation: translationId,
             visible: $state.snapshot(paneAnnotations),
         });
-        for (const r of records) await onSaveAnnotation(r);
-        pane.selectedVerses = [];
+        const given = { chapter: `${bookName} ${chapter}`, translation: translationId, passage };
+        await writeForSelection(async (verses) => {
+            for (const r of records) await onSaveAnnotation(r);
+            // Where it is, once that is no longer what the pane shows
+            const elsewhere = given.translation !== translationId ? `of ${given.chapter} in ${given.translation} `
+                : given.chapter !== `${bookName} ${chapter}` ? `of ${given.chapter} ` : '';
+            announce(selectionMessage(verses, given.passage, `${elsewhere}highlighted`));
+        }, 'The highlight could not be saved');
     }
 
     let selectionNotes = $derived(coveringAnnotations(chapter, pane.selectedVerses, allBookAnnotations, 'note'));
@@ -95,8 +133,18 @@
 
     async function openThemeInput() {
         themeInputOpen = !themeInputOpen;
-        if (themeInputOpen) knownThemes = await getThemes();
+        if (!themeInputOpen) return;
+        await tick();
+        // Not the autofocus attribute: Svelte leaves the focus where it is when something, here the button, has it
+        themeField?.focus();
+        knownThemes = await getThemes();
     }
+    // It goes with the selection it was opened for, not on to the next one
+    $effect(() => {
+        if (pane.selectedVerses.length > 0) return;
+        themeInputOpen = false;
+        themeInput = '';
+    });
 
     async function applyTheme() {
         const label = themeInput.trim();
@@ -104,13 +152,48 @@
         const slug = themeSlug(label);
         if (!slug) return;
 
-        const tags = themeTagsForSelection({ book: bookId, chapter, verses: pane.selectedVerses, label, slug, existing: allBookAnnotations });
-        for (const t of tags) await onSaveAnnotation(t);
-        const tagged = tags.length;
-        themeInput = '';
+        const tags = themeTagsForSelection({ book: bookId, chapter, verses: passage, label, slug, existing: allBookAnnotations });
+        await writeForSelection(async () => {
+            for (const t of tags) await onSaveAnnotation(t);
+            toast.show(tags.length > 0 ? `Tagged with "${label}"` : `Already tagged with "${label}"`);
+        }, `The tag "${label}" could not be saved`);
+    }
+
+    function closeThemeInput() {
         themeInputOpen = false;
-        pane.selectedVerses = [];
-        toast.show(tagged > 0 ? `Tagged with "${label}"` : `Already tagged with "${label}"`);
+        themeInput = '';
+        themeButton?.focus();
+    }
+
+    // ─── Keyboard (issue #515) ────────────────────────────────
+    // A toolbar is one Tab stop, the button last used, and the arrows move
+    // along it.
+    let toolbar: HTMLDivElement | undefined = $state();
+    let themeButton: HTMLButtonElement | undefined = $state();
+    let themeField: HTMLInputElement | undefined = $state();
+    let stop: HTMLElement | undefined;
+
+    const buttons = () => [...(toolbar?.querySelectorAll('button') ?? [])];
+    function setStop(to: HTMLElement | undefined) {
+        stop = to;
+        for (const b of buttons()) b.tabIndex = b === to ? 0 : -1;
+    }
+    // The Edit note button comes and goes with the selection
+    $effect(() => {
+        void selectionNotes.length;
+        void highlightColors;
+        const all = buttons();
+        setStop(all.find((b) => b === stop) ?? all[0]);
+    });
+
+    function handleToolbarKeys(e: KeyboardEvent) {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        const all = buttons();
+        const at = all.indexOf(e.target as HTMLButtonElement);
+        const to = { ArrowRight: (at + 1) % all.length, ArrowLeft: (at - 1 + all.length) % all.length, Home: 0, End: all.length - 1 }[e.key];
+        if (at === -1 || to === undefined) return;
+        e.preventDefault();
+        all[to].focus();
     }
 
     // The scratch pad is a drawer fixed over the right of the window, on top
@@ -152,31 +235,32 @@
             a.type === 'highlight' &&
             pane.selectedVerses.some(v => isVerseInAnnotation(chapter, v, a))
         );
-        if (toDelete.length > 0) {
-            await onDeleteAnnotations(toDelete.map(a => a.id));
-        }
-        pane.selectedVerses = [];
+        if (toDelete.length === 0) return onClear();
+        // The toast says it
+        await writeForSelection(() => onDeleteAnnotations(toDelete.map(a => a.id)), 'The highlight could not be removed');
     }
 </script>
 
 {#if pane.selectedVerses.length > 0}
-    <div class="selection-dock" bind:this={dock} style:right="{padCover}px">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="selection-dock" bind:this={dock} style:right="{padCover}px" onkeydown={(e) => {
+        if (e.key !== 'Escape' || !themeInputOpen) return;
+        // Only the theme field: the selection is what the next Escape clears (ReaderPane)
+        e.preventDefault();
+        closeThemeInput();
+    }}>
         {#if themeInputOpen}
             <div class="theme-popover">
-                <!-- svelte-ignore a11y_autofocus -->
                 <input
                     class="theme-input"
                     type="text"
                     placeholder="Theme, e.g. covenant"
-                    autofocus
+                    bind:this={themeField}
                     bind:value={themeInput}
-                    list="theme-suggestions"
-                    onkeydown={(e) => {
-                        if (e.key === 'Enter') applyTheme();
-                        if (e.key === 'Escape') { themeInputOpen = false; themeInput = ''; }
-                    }}
+                    list="{uid}-themes"
+                    onkeydown={(e) => { if (e.key === 'Enter') applyTheme(); }}
                 />
-                <datalist id="theme-suggestions">
+                <datalist id="{uid}-themes">
                     {#each knownThemes as t}
                         <option value={t.label}>{t.count} tagged</option>
                     {/each}
@@ -185,9 +269,18 @@
             </div>
         {/if}
 
-        <div class="selection-toolbar" class:with-edit={selectionNotes.length > 0} role="toolbar" aria-label="Actions for {plural(pane.selectedVerses.length, 'selected verse')}">
+        <!-- svelte-ignore a11y_interactive_supports_focus -->
+        <div
+            class="selection-toolbar"
+            class:with-edit={selectionNotes.length > 0}
+            role="toolbar"
+            aria-label="Actions for {plural(count, 'selected verse')}"
+            bind:this={toolbar}
+            onkeydown={handleToolbarKeys}
+            onfocusin={(e) => setStop(e.target as HTMLElement)}
+        >
             <div class="toolbar-group">
-                <span class="selection-count">{plural(pane.selectedVerses.length, 'verse')} selected</span>
+                <span class="selection-count">{plural(count, 'verse')} selected</span>
 
                 <div class="toolbar-divider"></div>
 
@@ -235,7 +328,7 @@
                     </button>
                 {/if}
 
-                <button class="action-btn" class:active={themeInputOpen} onclick={openThemeInput} title="Tag with a theme and thread it across the whole Bible">
+                <button class="action-btn" class:active={themeInputOpen} aria-expanded={themeInputOpen} bind:this={themeButton} onclick={openThemeInput} title="Tag with a theme and thread it across the whole Bible">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
                         <line x1="7" y1="7" x2="7.01" y2="7" />
@@ -252,7 +345,7 @@
                 </button>
 
                 {#if onSendToScratchPad}
-                    <button class="action-btn" id="scratch-pad-send" title="Quote the selected verses in the scratch pad" onclick={sendSelectionToScratchPad}>
+                    <button class="action-btn scratch-send" title="Quote the selected verses in the scratch pad" onclick={sendSelectionToScratchPad}>
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9l-5-6z" />
                             <path d="M16 3v6h5" />
@@ -274,7 +367,7 @@
                     <span class="action-label">Graph</span>
                 </button>
 
-                <button class="action-btn" title="Clear the selection" onclick={() => pane.selectedVerses = []}>
+                <button class="action-btn" title="Clear the selection" onclick={onClear}>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M18 6L6 18M6 6l12 12" />
                     </svg>
@@ -435,6 +528,14 @@
     .action-btn:hover {
         background: var(--color-bg-hover);
         color: var(--color-text-primary);
+    }
+
+    /* The shared ring is a shadow, which forced colours do not draw */
+    @media (forced-colors: active) {
+        .selection-toolbar button:focus-visible {
+            outline: 2px solid Highlight;
+            outline-offset: 1px;
+        }
     }
 
     /* The room is the dock's content box. Toolbar widths measured in Chrome

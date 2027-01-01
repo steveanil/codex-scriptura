@@ -6,6 +6,7 @@
     import { noteContentError } from '$lib/annotations/edit';
     import { ui } from '$lib/stores/ui.svelte';
     import { formatOsisLabel } from '$lib/utils/verse-render';
+    import { getContiguousGroups } from '$lib/utils/verse-groups';
     import NoteEditor from '$lib/components/annotations/NoteEditor.svelte';
     import AnnotationCard from '$lib/components/annotations/AnnotationCard.svelte';
     import type { HighlightSwatch } from '$lib/components/annotations/HighlightEditor.svelte';
@@ -15,6 +16,7 @@
         book,
         chapter,
         selectedVerses,
+        passage,
         bookAnnotations,
         swatches,
         translationId,
@@ -27,14 +29,21 @@
         book: string;
         chapter: number;
         selectedVerses: number[];
+        /** The selection as the note will name it. */
+        passage: number[];
         /** All annotations for the current book */
         bookAnnotations: Annotation[];
         /** Highlight presets, as the verse toolbar shows them. */
         swatches: HighlightSwatch[];
         /** The bound pane's translation: verse numbers for the range pickers. */
         translationId: string;
-        /** anchors: explicit OSIS ids (scratch pad promotion); absent = anchor to the pane selection. */
-        onSaveNote: (text: string, tags: string[], anchors?: string[]) => Promise<void>;
+        /**
+         * anchors: explicit OSIS ids (scratch pad promotion); absent = anchor to the pane selection.
+         * draft.inEditor: the editor it was saved from still has it, with whatever was written since, and says itself what
+         * went wrong. If not, a failure is the host's to say, and the text its to keep.
+         * draft.unchanged: nothing was written since.
+         */
+        onSaveNote: (text: string, tags: string[], anchors: string[] | undefined, draft: { inEditor: () => boolean; unchanged: () => boolean }) => Promise<void>;
         /** Writes an edited record (from the edit module) in place. */
         onUpdateAnnotation: (ann: Annotation) => Promise<void>;
         onDeleteAnnotation: (id: string) => Promise<void>;
@@ -48,6 +57,10 @@
     // Explicit OSIS anchors from a scratch pad promotion; while set, the
     // editor targets these instead of the pane's verse selection.
     let prefillAnchors = $state<string[] | null>(null);
+    /** The editor on screen: none, or another one, once the drawer was closed. */
+    let editor = $state<ReturnType<typeof NoteEditor>>();
+    /** Which draft it is: another selection begins a new one, and so does a passage from the pad. */
+    let draft = 0;
     let consumedPrefillRequest = 0;
 
     // ── Editing an existing card (one at a time) ──────────
@@ -107,6 +120,7 @@
         if (prefillAnchors) return; // prefill targets explicit anchors, not the selection
         noteText = '';
         tags = [];
+        draft++;
     });
 
     $effect(() => {
@@ -119,6 +133,7 @@
             noteText = prefill.text;
             tags = [];
             prefillAnchors = [...prefill.anchors];
+            draft++;
             activeTab = 'chapter';
         }
     });
@@ -136,7 +151,11 @@
     async function submitNote(): Promise<string | null> {
         const err = noteContentError(noteText, tags);
         if (err) return err;
-        await onSaveNote(noteText, $state.snapshot(tags), prefillAnchors ?? undefined);
+        const text = noteText, tagged = tags, asked = editor, mine = draft;
+        const unchanged = () => draft === mine && noteText === text && tags === tagged;
+        await onSaveNote(text, $state.snapshot(tags), prefillAnchors ?? undefined, { inEditor: () => editor === asked && draft === mine, unchanged });
+        // Another selection has begun a draft of its own meanwhile, or the reader has written on
+        if (!unchanged()) return null;
         noteText = '';
         tags = [];
         prefillAnchors = null;
@@ -190,12 +209,12 @@
 
             <!-- New note (only on chapter tab when verses selected) -->
             {#if activeTab === 'chapter' && (prefillAnchors || selectedVerses.length > 0)}
-                <NoteEditor bind:text={noteText} bind:tags submitLabel="Save Note" onSubmit={submitNote}>
+                <NoteEditor bind:this={editor} bind:text={noteText} bind:tags submitLabel="Save Note" onSubmit={submitNote}>
                     {#snippet header()}
                         {#if prefillAnchors}
                             New note on <strong>{prefillAnchors.map((a: string) => formatOsisLabel(a)).join(', ')}</strong> - from the scratch pad
                         {:else}
-                            New note on <strong>{book} {chapter}:{selectedVerses[0]}{selectedVerses.length > 1 ? `–${selectedVerses[selectedVerses.length - 1]}` : ''}</strong>
+                            New note on <strong>{book} {chapter}:{getContiguousGroups(passage).map((g) => (g.length > 1 ? `${g[0]}-${g[g.length - 1]}` : g[0])).join(', ')}</strong>
                         {/if}
                     {/snippet}
                 </NoteEditor>
