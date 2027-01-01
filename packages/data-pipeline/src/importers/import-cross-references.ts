@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { OT_BOOKS, NT_BOOKS, findBook, parseOsisId, compareCanonical, type CrossReference, type CrossReferenceType } from '@codex-scriptura/core';
 import { buildTypeOverlay, lookupOverlay, type TypeOverlay, type OverlayType } from './parse-typed-overlays.js';
+import { bhsToCanonical, parseVerseMap } from '../core/bhs-versification.js';
 import { repoRoot } from '../core/paths.js';
 import { recordImportRun } from '../core/import-runs.js';
 
@@ -328,11 +329,21 @@ export function importCrossReferences(
     // Build typed overlay from external datasets (if available)
     const otntPath = path.join(repoRoot, 'data/texts/typed-crossrefs/otnt-reference-map.js');
     const ubsPath = path.join(repoRoot, 'data/texts/typed-crossrefs/ParallelPassages.xml');
-    const overlayAvailable = fs.existsSync(otntPath) || fs.existsSync(ubsPath);
-    const overlay = overlayAvailable ? buildTypeOverlay(otntPath, ubsPath) : null;
+    // UBS numbers the Hebrew Bible as the BHS does; without this table its keys would name other verses
+    const verseMapPath = path.join(repoRoot, 'data/texts/morphhb/VerseMap.xml');
+    const ubsAvailable = fs.existsSync(ubsPath);
+    if (ubsAvailable && !fs.existsSync(verseMapPath)) {
+        throw new Error(`[cross-refs] Missing ${verseMapPath}. Run: pnpm run fetch:originals`);
+    }
+    const verseMap = parseVerseMap(ubsAvailable ? fs.readFileSync(verseMapPath, 'utf-8') : '');
+    const overlayAvailable = fs.existsSync(otntPath) || ubsAvailable;
+    const overlay = overlayAvailable ? buildTypeOverlay(otntPath, ubsPath, (osisId) => bhsToCanonical(osisId, verseMap)) : null;
 
     if (overlay) {
         console.log(`[cross-refs] Typed overlay loaded: ${overlay.stats.otntEntries} OTNT chapter-pairs, ${overlay.stats.ubsVersePairs} UBS verse-pairs`);
+        for (const { reference, verses } of overlay.stats.ubsUnplaced) {
+            console.warn(`[cross-refs] UBS ${reference} is ${verses.length === 0 ? 'no verse in English numbering' : `several English verses (${verses.join(', ')})`}: no verse pair made from it`);
+        }
     } else {
         console.log('[cross-refs] No typed overlay datasets found - using heuristics only');
         console.log('[cross-refs] Run: pnpm run fetch:typed-crossrefs');
@@ -348,9 +359,9 @@ export function importCrossReferences(
         sourceIds: [
             'openbible-xref',
             ...(fs.existsSync(otntPath) ? ['otnt-reference-map'] : []),
-            ...(fs.existsSync(ubsPath) ? ['ubs-parallel-passages'] : []),
+            ...(ubsAvailable ? ['ubs-parallel-passages', 'oshb-morphhb'] : []),
         ],
-        inputFiles: [inputFile, ...[otntPath, ubsPath].filter(p => fs.existsSync(p))],
+        inputFiles: [inputFile, ...[otntPath, ubsPath].filter(p => fs.existsSync(p)), ...(ubsAvailable ? [verseMapPath] : [])],
         stats: { created: records.length, updated: 0, skipped: 0, conflicts: 0 },
     });
 
