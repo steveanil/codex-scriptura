@@ -236,7 +236,7 @@
     .tag-chip {
         padding: 1px var(--space-2);
         background: var(--color-accent-subtle);
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         border-radius: var(--radius-pill);
         font-size: var(--font-size-xs);
         font-weight: 500;

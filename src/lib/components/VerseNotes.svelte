@@ -34,7 +34,7 @@
         {#each notes as note, i (i)}
             <li class:active={i === active} aria-current={i === active ? 'true' : undefined}>
                 <span class="verse-notes-letter">{footnoteLetter(i)}</span>
-                <span class="verse-notes-body">{#if note.verse !== undefined}<span class="verse-notes-verse">v. {note.verse}</span>{' '}{/if}{noteLeadIn(note)}{#each note.runs as run, r (r)}{#if typeof run === 'string'}{run}{:else if 'ref' in run}<button type="button" class="verse-notes-ref" onclick={() => onNavigate(run.ref)}>{run.t}</button>{:else if run.s === 'catch'}<strong>{run.t}</strong>{:else}<em>{run.t}</em>{/if}{/each}</span>
+                <span class="verse-notes-body">{#if note.verse !== undefined}<span class="verse-notes-verse">v. {note.verse}</span>{' '}{/if}{noteLeadIn(note)}{#each note.runs as run, r (r)}{#if typeof run === 'string'}{run}{:else if 'ref' in run}<button type="button" class="verse-notes-ref" tabindex="-1" onclick={() => onNavigate(run.ref)}>{run.t}</button>{:else if run.s === 'catch'}<strong>{run.t}</strong>{:else}<em>{run.t}</em>{/if}{/each}</span>
             </li>
         {/each}
     </ol>

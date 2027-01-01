@@ -70,6 +70,8 @@
             if (removed.length === 0) return;
             const what = noun(k, removed.length);
             toast.show(`${what} deleted`, {
+                // Everything of a kind at once, and this has the only copy
+                stays: true,
                 action: {
                     label: 'Undo',
                     run: async () => {

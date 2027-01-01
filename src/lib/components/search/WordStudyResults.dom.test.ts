@@ -5,6 +5,7 @@ import type { ConcordanceSearchResult, Translation, VerseRecord } from '@codex-s
 
 const db = vi.hoisted(() => ({
     strongsSearch: vi.fn(async (_tid: string, _id: string) => [] as unknown[]),
+    strongsReach: vi.fn(async () => new Map()),
     getLexiconEntry: vi.fn(async () => undefined),
     searchLexicon: vi.fn(async () => []),
     getTranslations: vi.fn(async () => [] as unknown[]),

@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { importUsfx } from './importers/import-usfx.js';
+import { loadHebrewNumbering } from './importers/strongs-numbering.js';
 import { dataDir } from './core/paths.js';
 import { DATASETS } from './core/dataset-registry.js';
+import { getSource } from './core/source-registry.js';
 
 // All USFX-format translations (eBible.org). Missing source files are
 // skipped with a hint rather than failing, so a partial fetch still
@@ -25,10 +27,11 @@ for (const { id, file, notes } of USFX_TRANSLATIONS) {
     }
     // The source's Strong's numbers are kept only for a translation the registry ships as tagged
     const strongs = DATASETS.some((d) => d.translation?.id === id && d.translation.strongs);
+    const hebrewNumbered = strongs && getSource(`${id.toLowerCase()}-text`).strongsNumbering === 'bhs';
     importUsfx(
         xmlPath,
         id,
         path.join(dataDir, 'processed', `${id.toLowerCase()}-verses.json`),
-        { notes, strongs },
+        { notes, strongs, ...(hebrewNumbered ? { numbering: loadHebrewNumbering(path.join(dataDir, 'texts')) } : {}) },
     );
 }

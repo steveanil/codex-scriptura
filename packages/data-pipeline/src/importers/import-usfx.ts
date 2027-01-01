@@ -14,6 +14,7 @@ import { NoteCollector, parseNoteBody, settleOffsets, type DraftNote, type NoteT
  */
 
 import { extractLemmas, findBook, normalizeStrongsToken, toOsisId, type RawVerse } from '@codex-scriptura/core';
+import { dropForeignNumbers, type StrongsNumbering } from './strongs-numbering.js';
 
 /** eBible USFX carries Strong's in s="H7225" alongside OSIS-style lemma="strong:H7225". */
 const LEMMA_ATTRS = ['lemma', 's'] as const;
@@ -360,7 +361,7 @@ export function importUsfx(
     xmlPath: string,
     translationId: string,
     outputPath: string,
-    { notes: importNotes = true, strongs: importStrongs = true }: { notes?: boolean; strongs?: boolean } = {},
+    { notes: importNotes = true, strongs: importStrongs = true, numbering }: { notes?: boolean; strongs?: boolean; numbering?: StrongsNumbering } = {},
 ): void {
     const xml = fs.readFileSync(xmlPath, 'utf-8');
     const verses: RawVerse[] = [];
@@ -532,6 +533,10 @@ export function importUsfx(
     if (alignMismatches > 0) {
         console.warn(`[${translationId}] Alignment walk diverged from text chain in ${alignMismatches} verses - alignment dropped there (lemmas kept).`);
     }
+    if (numbering) {
+        const { emptied, trimmed } = dropForeignNumbers(verses, numbering.foreign);
+        console.log(`[${translationId}] Strong's numbers of another verse: dropped from ${emptied} verses, those of a Psalm title from ${trimmed} more`);
+    }
     if (importNotes) {
         notes.stats.outsideVerse = notes.stats.source - notesInVerses;
         notes.finish(verses);
@@ -541,8 +546,8 @@ export function importUsfx(
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
     fs.writeFileSync(outputPath, JSON.stringify(verses), 'utf-8');
     recordImportRun(path.join(path.dirname(outputPath), '_metadata'), {
-        sourceIds: [`${translationId.toLowerCase()}-text`],
-        inputFiles: [xmlPath],
+        sourceIds: [`${translationId.toLowerCase()}-text`, ...(numbering ? [numbering.sourceId] : [])],
+        inputFiles: [xmlPath, ...(numbering?.inputFiles ?? [])],
         stats: { created: verses.length, updated: 0, skipped: 0, conflicts: 0 },
     });
     console.log(`[${translationId}] Imported ${verses.length} verses to ${outputPath}`);

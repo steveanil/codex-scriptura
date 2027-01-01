@@ -32,7 +32,7 @@
     // its own (issue #252), so morphology (#32) and boolean search can join.
     const MODE_OPTIONS: SegmentOption<SearchMode>[] = [
         { value: 'fulltext', label: 'Full Text', title: 'Best-matching verses for a phrase' },
-        { value: 'concordance', label: 'Word Study', title: 'Every occurrence of a word or Strong\'s number' },
+        { value: 'concordance', label: 'Word Study', title: 'Every occurrence of a word, or the verses of a Strong\'s number' },
         { value: 'topics', label: 'Topics', title: 'Nave\'s topical index' },
         { value: 'annotations', label: 'Annotations', title: 'Your notes, highlights and theme tags' },
     ];
@@ -370,7 +370,7 @@
                 {#if searchMode === 'fulltext'}
                     Find the most relevant verses for a phrase or topic, best matches first.
                 {:else if searchMode === 'concordance'}
-                    See every occurrence of one word or Strong&rsquo;s number (H7225), grouped by the original Hebrew or Greek word behind it.
+                    See every occurrence of one word, grouped by the original Hebrew or Greek word behind it, or the verses that carry a Strong&rsquo;s number (H7225).
                 {:else if searchMode === 'topics'}
                     Browse curated verse lists by subject from Nave&rsquo;s Topical Bible - 5,300 topics, 78,000 references.
                 {:else}
@@ -620,7 +620,7 @@
 
     .saved-pill-meta {
         background: var(--color-accent-subtle);
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         padding: 1px 4px;
         border-radius: var(--radius-sm);
         font-size: var(--font-size-2xs);

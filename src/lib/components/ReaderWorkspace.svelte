@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount, onDestroy, untrack } from 'svelte';
+    import { onMount, onDestroy, tick, untrack } from 'svelte';
     import { afterNavigate, onNavigate } from '$app/navigation';
     import { page } from '$app/state';
     import AnnotationSidebar from '$lib/components/AnnotationSidebar.svelte';
@@ -17,19 +17,22 @@
     import ChapterPills from '$lib/components/ChapterPills.svelte';
     import TranslationSelect from '$lib/components/TranslationSelect.svelte';
     import { chapterStripMode } from '$lib/utils/chapterStrip';
-    import { saveAnnotation } from '@codex-scriptura/db';
+    import { saveAnnotation, saveAnnotations } from '@codex-scriptura/db';
     import { toast } from '$lib/stores/toast.svelte';
+    import { announce } from '$lib/stores/announcer.svelte';
     import { translationLibrary, requestPaneTranslation } from '$lib/stores/translationLibrary.svelte';
     import { resolveActiveTranslation, DEFAULT_TRANSLATION } from '$lib/utils/activeTranslation';
     import { pickSplitTranslation } from '$lib/utils/translationSelection';
-    import { bookDisplayName } from '@codex-scriptura/core';
+    import { bookDisplayName, parseOsisId } from '@codex-scriptura/core';
     import type { Translation, Annotation } from '@codex-scriptura/core';
     import { withAlpha } from '$lib/utils/color';
+    import { formatOsisLabel } from '$lib/utils/verse-render';
+    import { passageOf } from '$lib/reader/textKeys';
     import { preferences } from '$lib/stores/preferences.svelte';
     import { ui } from '$lib/stores/ui.svelte';
     import { navHistory, type NavEntry } from '$lib/stores/navHistory.svelte';
     import { PaneState, type PaneLocation, persistSplitPanes, restoreSplitLayout } from '$lib/stores/splitPanes.svelte';
-    import { modeForNavigation, targetFromUrl, type NavigationIntent } from '$lib/reader/navigation';
+    import { modeForNavigation, targetFromUrl, type NavigationIntent, type PassageTarget } from '$lib/reader/navigation';
     import { readerOpening } from '$lib/reader/opening';
     import { notesForSelection, notesForAnchors } from '$lib/annotations/create';
     import { deleteWithUndo } from '$lib/annotations/remove.svelte';
@@ -49,7 +52,17 @@
         visitCurrent();
         persistSettings();
     };
-    pane0.onLoadError = () => toast.show('That passage could not be loaded');
+    pane0.onLoadError = () => {
+        routerNamed = null;
+        toast.show('That passage could not be loaded');
+    };
+    pane0.onArrive = (moved) => {
+        const named = routerNamed;
+        routerNamed = null;
+        // Said already: nothing is left to say, of this move or of one just before it
+        if (named?.book === pane0.book && named.chapter === pane0.chapter) stopTelling(pane0);
+        else if (moved || named) tellArrival(pane0);
+    };
 
     // Installed translations only - what panes can actually render. The
     // pickers list nothing else; downloads live in Settings > Translations.
@@ -225,8 +238,14 @@
             book: pane0.book,
             chapter: pane0.chapter,
             scrollTop: getReaderScrollTop(),
+            verseId: paneRefAt(0)?.readingVerse(),
         });
     }
+
+    // The chapter on screen is plain text in the trail. The crumb that was
+    // pressed to get there stays a button until focus leaves it: turned into
+    // text at once, it would drop the focus to the page (issue #557).
+    let pressedCrumb = $state<string | null>(null);
 
     /** Breadcrumb click: records both ends like a move and brings the URL and saved location along. */
     async function jumpToHistoryEntry(entry: NavEntry) {
@@ -240,7 +259,7 @@
             if (!stillShows(0, pane0, entry.book, entry.chapter)) return;
             const scrollEl = leadScrollEl();
             if (scrollEl) scrollEl.scrollTop = entry.scrollTop;
-            if (entry.verseId) flashLead(entry.verseId);
+            paneRefAt(0)?.resumeAt(entry.verseId);
         });
     }
 
@@ -311,6 +330,7 @@
         // reload (known-issues #14).
         pane.onAfterNavigate = () => persistSplitLayout();
         pane.onLoadError = () => toast.show('That passage could not be loaded');
+        pane.onArrive = (moved) => { if (moved) tellArrival(pane); };
         return pane;
     }
 
@@ -345,7 +365,20 @@
             inUse: [pane0.translation, ...extraPanes.map((p) => p.translation)],
             sourceId: pane0.translation,
         });
-        if (translation) await addPaneAtLocation(pane0.book, pane0.chapter, translation);
+        if (!translation) return;
+        // The third pane takes the button that added it away
+        const hadFocus = hasFocus();
+        await addPaneAtLocation(pane0.book, pane0.chapter, translation);
+        await tick();
+        if (hadFocus) paneRefAt(extraPanes.length)?.returnToText();
+    }
+
+    const hasFocus = () => !!document.activeElement && document.activeElement !== document.body;
+    /** What had the focus can go with a pane: the text beside it takes it on. Nothing moves when it was not lost. */
+    async function keepFocusBeside(i: number) {
+        if (!hasFocus()) return;
+        await tick();
+        paneRefAt(i)?.returnToText();
     }
 
     /** The solo picker: the user's choice, so the switch may be written back as the preference. */
@@ -357,6 +390,7 @@
     }
 
     function removePane(idx: number) {
+        keepFocusBeside(idx);
         extraPanes[idx]?.dispose();
         extraPanes = extraPanes.filter((_, i) => i !== idx);
         extraPaneRefs = extraPaneRefs.filter((_, i) => i !== idx);
@@ -374,6 +408,7 @@
     }
 
     function closeAllExtraPanes() {
+        keepFocusBeside(0);
         for (const pane of extraPanes) pane.dispose();
         extraPanes = [];
         extraPaneRefs = [];
@@ -541,29 +576,40 @@
     }
 
     async function handleDeleteAnnotations(pane: PaneState, ids: string[]) {
-        await deleteWithUndo(ids, pane.allBookAnnotations);
+        // A pane closed since then is not found, which makes it the first
+        await deleteWithUndo(ids, pane.allBookAnnotations, () => paneRefAt(extraPanes.indexOf(pane) + 1)?.returnToText());
     }
 
     // ─── Annotation sidebar callbacks ─────────────────────────
 
-    async function saveNote(text: string, tags: string[], anchors?: string[]) {
-        // Scratch pad promotion: explicit OSIS anchors, possibly outside
-        // the current chapter. Same one-note-per-contiguous-run rule.
-        if (anchors && anchors.length > 0) {
-            for (const ann of notesForAnchors({ anchors, text, tags })) await saveAnnotation(ann);
-            toast.show('Note saved');
-            return;
-        }
-
+    async function saveNote(text: string, tags: string[], anchors: string[] | undefined, draft: { inEditor: () => boolean; unchanged: () => boolean }) {
         // The pane whose toolbar opened the sidebar (issue #180) - captured
         // once so an await can't rebind the note mid-save.
         const pane = annotationPane;
-        if (pane.selectedVerses.length === 0) return;
+        const verses = pane.selectedVerses;
+        // Scratch pad promotion: explicit OSIS anchors, possibly outside
+        // the current chapter. Same one-note-per-contiguous-run rule.
+        const promoted = !!anchors && anchors.length > 0;
+        const notes = promoted
+            ? notesForAnchors({ anchors, text, tags })
+            : notesForSelection({ book: pane.book, chapter: pane.chapter, verses: passageOf(pane.verses, verses), text, tags });
+        if (notes.length === 0) return;
 
-        const notes = notesForSelection({ book: pane.book, chapter: pane.chapter, verses: pane.selectedVerses, text, tags });
-        for (const ann of notes) await saveAnnotation(ann);
-        pane.selectedVerses = [];
-        toast.show('Note saved');
+        const write = async () => {
+            await saveAnnotations(notes);
+            toast.show('Note saved');
+        };
+        try {
+            await write();
+            // Only now, because the draft goes with the selection. Verses selected since, and words written since, are for the next note.
+            if (!promoted && pane.selectedVerses === verses && draft.unchanged()) pane.selectedVerses = [];
+        } catch (err) {
+            if (draft.inEditor()) throw err;
+            console.error('[annotations] Could not save the note:', err);
+            const on = notes.map((n) => formatOsisLabel(n.verseStart) + (n.verseEnd === n.verseStart ? '' : `-${parseOsisId(n.verseEnd)?.verse}`));
+            // The toast has the text from here on, not the drawer
+            toast.show(`The note on ${on.join(', ')} could not be saved`, { action: { label: 'Try again', run: write }, stays: true });
+        }
     }
 
     async function handleDeleteAnnotation(id: string) {
@@ -602,7 +648,7 @@
                 if (!stillShows(0, pane0, entry.book, entry.chapter)) return;
                 const scrollEl = leadScrollEl();
                 if (scrollEl) scrollEl.scrollTop = entry.scrollTop;
-                if (entry.verseId) flashLead(entry.verseId);
+                paneRefAt(0)?.resumeAt(entry.verseId);
             });
             return;
         }
@@ -646,6 +692,42 @@
         ui.annotationSidebarOpen = false;
     }
 
+    // ─── Saying where a move ended (issue #557) ───────────────
+    // A move made inside the reader changes the address with replaceState,
+    // so SvelteKit's route announcer never hears of it, and the reader names
+    // the chapter itself. A move that does go through the router (the palette,
+    // the browser's Back) has been named by it already and is not named again.
+
+    // Longer than the gap between quick presses, so a walk through five
+    // chapters is told where it ended.
+    const SETTLE_MS = 500;
+    const arrivals = new Map<PaneState, ReturnType<typeof setTimeout>>();
+    /** The passage the route announcer has named for the move under way. */
+    let routerNamed: PassageTarget | null = null;
+
+    function stopTelling(pane: PaneState) {
+        clearTimeout(arrivals.get(pane));
+        arrivals.delete(pane);
+    }
+
+    /** Announce the chapter a pane has landed on, once it stays there. */
+    function tellArrival(pane: PaneState) {
+        stopTelling(pane);
+        arrivals.set(pane, setTimeout(() => {
+            arrivals.delete(pane);
+            const idx = [pane0, ...extraPanes].indexOf(pane);
+            if (destroyed || idx < 0) return;
+            // On its way elsewhere: say where that ends, also when it fails and the pane is back here
+            if (pane.loading) return tellArrival(pane);
+            const abbr = translations.find((t) => t.id === pane.translation)?.abbreviation ?? pane.translation;
+            announce([
+                `${bookDisplayName(pane.book)} ${pane.chapter}`,
+                ...(pane.verses.length === 0 ? [`no text in ${abbr}`] : []),
+                ...(idx > 0 ? [idx === 1 ? 'second pane' : 'third pane'] : []),
+            ].join(', '));
+        }, SETTLE_MS));
+    }
+
     // ─── Header helpers ───────────────────────────────────────
     const isMac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
 
@@ -679,6 +761,7 @@
         targetFromUrl(page.url, pane0) ?? startupLocation());
     let settledOnce = $state(false);
     const titlePassage = $derived(addressTarget ?? (settledOnce ? pane0 : null));
+    const titleFor = (p: PassageTarget) => `${bookDisplayName(p.book)} ${p.chapter} - Codex Scriptura`;
 
     $effect(() => {
         if (pane0.loading) return;
@@ -686,14 +769,20 @@
         settledOnce = true;
     });
 
+    let routerSaidLast: string | undefined;
     onNavigate(({ to }) => {
+        routerSaidLast = document.getElementById('svelte-announcer')?.textContent?.trim();
         if (to?.route.id === '/read') addressTarget = targetFromUrl(to.url, pane0);
     });
 
     afterNavigate(async ({ to, type }) => {
         if (!to || !initialised || destroyed) return;
         const target = targetFromUrl(to.url, pane0);
-        if (target) await navigate({ target, mode: modeForNavigation(type) });
+        if (!target) return;
+        // The route announcer is not heard when its words stay the same: back
+        // to the passage it named last, after moves made inside the reader
+        routerNamed = routerSaidLast === titleFor(target) ? null : target;
+        await navigate({ target, mode: modeForNavigation(type) });
     });
 
     onMount(() => {
@@ -818,7 +907,7 @@
 </script>
 
 <svelte:head>
-    <title>{titlePassage ? `${bookDisplayName(titlePassage.book)} ${titlePassage.chapter} - Codex Scriptura` : 'Reader - Codex Scriptura'}</title>
+    <title>{titlePassage ? titleFor(titlePassage) : 'Reader - Codex Scriptura'}</title>
 </svelte:head>
 
 <svelte:window bind:innerWidth={windowWidth} />
@@ -1035,7 +1124,7 @@
     <!-- Navigation History Breadcrumb Strip -->
     {#if navHistory.entries.length > 1}
         <div class="nav-breadcrumb-strip">
-            <button class="breadcrumb-back-btn" onclick={() => navigate({ mode: 'return' })} title="Go back (Alt+←)" aria-label="Go back" disabled={!navHistory.canGoBack}>
+            <button class="breadcrumb-back-btn" onclick={() => navigate({ mode: 'return' })} title="Go back (Alt+←)" aria-label="Go back" aria-disabled={!navHistory.canGoBack}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M19 12H5M12 19l-7-7 7-7" />
                 </svg>
@@ -1043,12 +1132,18 @@
             <div class="breadcrumb-trail">
                 {#each navHistory.entries as entry, i}
                     {#if i > 0}<span class="breadcrumb-sep">&rarr;</span>{/if}
-                    {#if entry.book === pane0.book && entry.chapter === pane0.chapter}
-                        <span class="breadcrumb-current">{bookDisplayName(entry.book)} {entry.chapter}</span>
+                    {@const here = entry.book === pane0.book && entry.chapter === pane0.chapter}
+                    {@const name = `${bookDisplayName(entry.book)} ${entry.chapter}`}
+                    {#if here && pressedCrumb !== name}
+                        <span class="breadcrumb-current">{name}</span>
                     {:else}
-                        <button class="breadcrumb-item" onclick={() => jumpToHistoryEntry(entry)}>
-                            {bookDisplayName(entry.book)} {entry.chapter}
-                        </button>
+                        <button
+                            class="breadcrumb-item"
+                            class:breadcrumb-current={here}
+                            aria-current={here ? 'true' : undefined}
+                            onclick={() => { pressedCrumb = name; jumpToHistoryEntry(entry); }}
+                            onblur={() => { pressedCrumb = null; }}
+                        >{name}</button>
                     {/if}
                 {/each}
             </div>
@@ -1061,6 +1156,7 @@
         book={annotationPane.book}
         chapter={annotationPane.chapter}
         selectedVerses={annotationPane.selectedVerses}
+        passage={passageOf(annotationPane.verses, annotationPane.selectedVerses)}
         bookAnnotations={annotationPane.allBookAnnotations}
         swatches={highlightColors}
         translationId={annotationPane.translation}
@@ -1234,7 +1330,7 @@
         transition: all var(--transition-fast);
     }
     .breadcrumb-item:hover {
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         background: var(--color-accent-subtle);
     }
 
@@ -1243,10 +1339,14 @@
         opacity: 0.5;
     }
 
-    .breadcrumb-current {
+    .breadcrumb-current,
+    .breadcrumb-current:hover {
         color: var(--color-text-primary);
+        background: none;
         font-weight: 600;
         white-space: nowrap;
+        padding: 0;
+        cursor: default;
     }
 
     /* ─── Panes Row ─────────────────────────────────── */
