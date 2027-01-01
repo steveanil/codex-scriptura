@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Annotation } from '@codex-scriptura/core';
 import { db } from './database';
 import { deleteKv, getKv, setKv, saveSettings } from './preferences';
-import { deleteAnnotation, observeAnnotationsForBook, saveAnnotation } from './annotations';
+import { deleteAnnotation, deleteAnnotations, observeAnnotationsForBook, saveAnnotation, saveAnnotations } from './annotations';
 
 const note = (id: string): Annotation => ({ id, type: 'note', book: 'John', verseStart: 'John.3.16', verseEnd: 'John.3.16', data: 'mine', tags: [], created: 1, modified: 1, synced: false });
 
@@ -42,6 +42,8 @@ describe("the reader's own saves end together with their one write", () => {
     it.each([
         ['a highlight or note', () => saveAnnotation(note('a'))],
         ['its removal', () => deleteAnnotation('a')],
+        ['a new note', () => saveAnnotations([note('a')])],
+        ['a note deleted with Undo', () => deleteAnnotations(['a'])],
         ['the settings and the reading place', () => saveSettings({ id: 'default' } as never)],
         ['the scratch pad and the history', () => setKv('k', 1)],
         ['a removed key', () => deleteKv('k')],

@@ -42,6 +42,7 @@ export async function deleteAnnotation(id: string): Promise<void> {
 
 /** Save several annotations, or none of them. */
 export async function saveAnnotations(annotations: Annotation[]): Promise<void> {
+    if (annotations.length === 1) return saveAnnotation(annotations[0]);
     const modified = Date.now();
     for (const a of annotations) a.modified = modified;
     await db.transaction('rw', db.annotations, () => db.annotations.bulkPut(annotations));
@@ -49,6 +50,7 @@ export async function saveAnnotations(annotations: Annotation[]): Promise<void> 
 
 /** Delete several annotations, or none of them. */
 export async function deleteAnnotations(ids: string[]): Promise<void> {
+    if (ids.length === 1) return deleteAnnotation(ids[0]);
     await db.transaction('rw', db.annotations, () => db.annotations.bulkDelete(ids));
 }
 
