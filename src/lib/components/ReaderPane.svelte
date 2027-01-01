@@ -221,13 +221,15 @@
 
     // People, places and events stream in after the reader is live; when
     // they land, reload the chapter's enrichment so the marks appear.
-    let entitiesInstalledKey: string | undefined;
+    let entityCopies: (string | undefined)[] | undefined;
     $effect(() => {
-        const key = ENTITY_DATASETS.map((id) => datasetStatus.copyOf(id)).join();
-        if (entitiesInstalledKey !== undefined && key !== entitiesInstalledKey) {
-            untrack(() => { void readEntitiesAgain(true); });
-        }
-        entitiesInstalledKey = key;
+        const copies = ENTITY_DATASETS.map((id) => datasetStatus.copyOf(id));
+        const before = entityCopies;
+        entityCopies = copies;
+        if (!before || copies.every((copy, i) => copy === before[i])) return;
+        // One that was missing makes the count on show too low. An update of one that was there does not (issue #440)
+        const landed = copies.some((copy, i) => copy && !before[i]);
+        untrack(() => { void readEntitiesAgain(landed); });
     });
 
     // An update can replace the translation on screen while it is being read
