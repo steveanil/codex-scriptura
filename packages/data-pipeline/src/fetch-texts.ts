@@ -3,6 +3,7 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { dataDir } from './core/paths.js';
 import { verifyChecksum } from './core/checksums.js';
+import { fetchWhole, inWorkFolder, saveDownload } from './core/download.js';
 
 /**
  * Downloads Bible translation source XML files from public repositories.
@@ -93,29 +94,15 @@ const FILES: Array<{ url: string; local: string; note: string; checksumKey?: str
 
 const outDir = path.join(dataDir, 'texts');
 
-async function downloadFile(url: string, localPath: string): Promise<void> {
-    const res = await fetch(url);
-    if (!res.ok) {
-        throw new Error(`HTTP ${res.status} fetching ${url}`);
-    }
-    const buffer = Buffer.from(await res.arrayBuffer());
-    fs.writeFileSync(localPath, buffer);
-    return;
-}
-
-async function downloadAndExtractZip(url: string, localPath: string): Promise<void> {
-    const zipPath = localPath + '.zip';
-    await downloadFile(url, zipPath);
-
-    // Extract the USFX XML from the zip - look for the *_usfx.xml file
-    const tmpDir = localPath + '_tmp';
-    fs.mkdirSync(tmpDir, { recursive: true });
-
-    try {
-        execSync(`unzip -o "${zipPath}" -d "${tmpDir}"`, { stdio: 'pipe' });
+async function downloadAndExtractZip(url: string): Promise<Buffer> {
+    const zip = await fetchWhole(url);
+    return inWorkFolder(outDir, (dir) => {
+        const zipPath = path.join(dir, 'source.zip');
+        fs.writeFileSync(zipPath, zip);
+        execSync(`unzip -o "${zipPath}" -d "${dir}"`, { stdio: 'pipe' });
 
         // Find the usfx XML file inside the extracted contents
-        const files = fs.readdirSync(tmpDir, { recursive: true }) as string[];
+        const files = fs.readdirSync(dir, { recursive: true }) as string[];
         const usfxFile = files.find(
             (f) => typeof f === 'string' && f.endsWith('_usfx.xml')
         );
@@ -126,12 +113,8 @@ async function downloadAndExtractZip(url: string, localPath: string): Promise<vo
             );
         }
 
-        fs.copyFileSync(path.join(tmpDir, usfxFile), localPath);
-    } finally {
-        // Clean up temp files
-        fs.rmSync(tmpDir, { recursive: true, force: true });
-        fs.rmSync(zipPath, { force: true });
-    }
+        return fs.readFileSync(path.join(dir, usfxFile));
+    });
 }
 
 async function download(
@@ -150,14 +133,8 @@ async function download(
 
     console.log(`[fetch] Downloading ${note} ...`);
 
-    const isZip = url.endsWith('.zip');
-    if (isZip) {
-        await downloadAndExtractZip(url, localPath);
-    } else {
-        await downloadFile(url, localPath);
-    }
-
-    if (checksumKey) verifyChecksum(checksumKey, localPath);
+    const text = url.endsWith('.zip') ? await downloadAndExtractZip(url) : await fetchWhole(url);
+    saveDownload(localPath, text, checksumKey ? (file) => verifyChecksum(checksumKey, file) : undefined);
 
     const kb = (fs.statSync(localPath).size / 1024).toFixed(1);
     console.log(`[fetch] Saved: ${path.basename(localPath)} (${kb} KB)`);

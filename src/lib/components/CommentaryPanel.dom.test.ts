@@ -203,6 +203,17 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         expect(container.querySelector('.provenance-note')!.textContent).toContain('unless it is marked as checked against the page');
     });
 
+    it('says under "About this text" what the resource says of itself, and nothing of its own about how the text was made', async () => {
+        const said = 'Read from scans by OCR. The Greek words of the edition are not reproduced.';
+        manifest = asManifest([[DATASET, RESOURCE, 'Catena Aurea']]);
+        manifest.resources[0].description = said;
+        await receipt(DATASET);
+        const { container } = mount();
+        await vi.waitFor(() => expect(refs(container)).toHaveLength(1));
+        await openOutline(container);
+        expect([...container.querySelectorAll('.about .note')].map((p) => p.textContent!.trim())).toEqual([said, "A margin citation is the OCR's reading unless it is marked as checked against the page; each excerpt links to the page it was read from."]);
+    });
+
     it('steps with previous and next, which stay focusable and do nothing at either end', async () => {
         await receipt(DATASET);
         const { container } = mount();

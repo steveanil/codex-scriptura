@@ -9,7 +9,6 @@
     import StudyRail from '$lib/components/StudyRail.svelte';
     import CommentaryPanel from '$lib/components/CommentaryPanel.svelte';
     import type { CommentaryPlace } from '$lib/commentary-reading';
-    import DatasetGate from '$lib/components/DatasetGate.svelte';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import { RAIL_DEFAULT_WIDTH, clampRailWidth, type RailTab } from '$lib/stores/studyRail.svelte';
     import { preferences } from '$lib/stores/preferences.svelte';
@@ -20,14 +19,18 @@
     import { lookupDictionary, getCrossReferencesForChapter, getRelationshipsForPerson } from '@codex-scriptura/db';
     import { verseHover } from '$lib/actions/verseHover';
     import { formatVerseBlock, verseToScratchBlock } from '$lib/utils/scratchPad';
+    import { worstState } from '$lib/utils/datasetState';
     import { scrollFraction, fractionToScrollTop } from '$lib/utils/splitLayout';
     import { ui } from '$lib/stores/ui.svelte';
     import type { PaneState } from '$lib/stores/splitPanes.svelte';
+    import { chapterEntities, ENTITY_DATASETS } from '$lib/reader/chapterEntities';
     import type { PassageTarget } from '$lib/reader/navigation';
     import { openWordLookup, tokenAround } from '$lib/reader/wordLookup';
     import { anchorAtTop, scrollTopForAnchor, type ScrollAnchor } from '$lib/reader/scrollAnchor';
     import ReaderEmptyState from '$lib/components/ReaderEmptyState.svelte';
     import SelectionToolbar from '$lib/components/SelectionToolbar.svelte';
+    import { announce } from '$lib/stores/announcer.svelte';
+    import { extendTo, passageOf, selectionMessage, verseByKey, verseControls, verseName, verseOf, withRange, type Extension } from '$lib/reader/textKeys';
 
     type SelectedEntity =
         | { type: 'person'; data: Person }
@@ -121,6 +124,8 @@
     let suppressScrollEvent = false;
 
     function handleContentScroll() {
+        clearTimeout(stopTimer);
+        stopTimer = setTimeout(keepStopInView, 150);
         if (suppressScrollEvent) {
             suppressScrollEvent = false;
             return;
@@ -193,7 +198,13 @@
     /** Entity marks show with the Entities layer on, or while a Who's here or entity tab is in front. */
     const showEntities = $derived(showEntitiesLayer || activeTab?.kind === 'entities' || activeTab?.kind === 'entity');
     const lineageActiveId = $derived(activeTab?.kind === 'lineage' ? (activeTab.payload as LineagePayload).rootId : null);
-    const entityCount = $derived(enrichment ? enrichment.persons.length + enrichment.places.length + enrichment.events.length : 0);
+    const entities = $derived(chapterEntities({
+        datasets: worstState(ENTITY_DATASETS.map((id) => datasetStatus.state(id))),
+        read: pane.enrichmentRead,
+        found: enrichment ? enrichment.persons.length + enrichment.places.length + enrichment.events.length : 0,
+        loading,
+        verses: verses.length,
+    }));
 
     // Width is a preference (320 to 520); the drag writes it live and the
     // store's debounced save persists it.
@@ -202,14 +213,19 @@
         preferences.update({ studyRailWidth: w });
     }
 
+    function readEntitiesAgain(landed = false): Promise<void> {
+        return pane.refreshEnrichment({ landed }).catch((err) => {
+            console.warn('[reader] Could not load the chapter\'s people, places and events:', err);
+        });
+    }
+
     // People, places and events stream in after the reader is live; when
     // they land, reload the chapter's enrichment so the marks appear.
-    const ENTITY_DATASETS = ['persons', 'places', 'events'] as const;
     let entitiesInstalledKey: string | undefined;
     $effect(() => {
         const key = ENTITY_DATASETS.map((id) => datasetStatus.copyOf(id)).join();
         if (entitiesInstalledKey !== undefined && key !== entitiesInstalledKey) {
-            untrack(() => { void pane.refreshEnrichment(); });
+            untrack(() => { void readEntitiesAgain(true); });
         }
         entitiesInstalledKey = key;
     });
@@ -267,7 +283,7 @@
     });
 
     function openEntitiesTab() {
-        rail.show({ id: 'entities', kind: 'entities', title: "Who's here", qualifier: `${bookName} ${chapter}`, badge: entityCount });
+        rail.show({ id: 'entities', kind: 'entities', title: "Who's here", qualifier: `${bookName} ${chapter}`, badge: entities.count ?? undefined });
     }
 
     function openCommentaryTab() {
@@ -319,7 +335,7 @@
     // a tracked read would re-run the effect on its own write.
     $effect(() => {
         const qualifier = `${bookName} ${chapter}`;
-        const badge = entityCount;
+        const badge = entities.count ?? undefined;
         untrack(() => {
             if (rail.has('entities')) rail.update('entities', { qualifier, badge });
         });
@@ -392,6 +408,8 @@
             fullyExpandedXrefs = new Set();
             quotationPopoverVerse = null;
             openFootnote = null;
+            usedVerse = null;
+            extension = null;
         }
     });
 
@@ -429,11 +447,30 @@
         const row = rowVerseFor(verses, Number(verseNum)) ?? verseNum;
         const el = (scrollEl ?? document).querySelector(`.verse[data-verse="${row}"]`) as HTMLElement | null;
         if (!el) return;
+        // Whoever is reading with the keyboard goes along; for anyone else Tab reaches the text here
+        const reading = !pointerLast && !!scrollEl?.contains(document.activeElement);
+        usedVerse = Number(row);
+        if (reading) verseControls(el)[0]?.focus({ preventScroll: true });
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         el.classList.remove('verse-flash');
         void el.offsetWidth;
         el.classList.add('verse-flash');
         el.addEventListener('animationend', () => el.classList.remove('verse-flash'), { once: true });
+    }
+
+    /** For the trail: the verse a keyboard reader is on. Not one that has been scrolled away since, where the scroll place says more. */
+    export function readingVerse(): number | undefined {
+        if (keyPlace?.chapter !== `${bookId}.${chapter}`) return undefined;
+        const verse = verseElement(keyPlace.verse);
+        return verse && inView(verse) ? keyPlace.verse : undefined;
+    }
+
+    /** Back in a chapter, at its old scroll place: the keyboard goes on at the verse it left, or else at the first on screen. */
+    export function resumeAt(verse: number | undefined) {
+        const at = verseElement(verse) ?? firstInView();
+        if (!at) return;
+        usedVerse = Number(at.dataset.verse);
+        if (!pointerLast && scrollEl?.contains(document.activeElement)) focusControl(verseControls(at)[0]);
     }
 
     // ─── Verse highlighting derivations (shared logic in verse-render) ─
@@ -462,22 +499,322 @@
     // Counts the second clicks of double-clicks, each of which puts the selection back as it was
     // before the first click; the commentary undoes that pair rather than following it
     let selectionReverts = $state(0);
-    function toggleVerseSelection(v: number, event?: MouseEvent) {
+    function toggleVerseSelection(v: number, event?: MouseEvent | KeyboardEvent) {
+        emptiedByHand = true;
+        extension = null;
+        usedVerse = v;
         if (event?.shiftKey && lastSelectedVerse !== null) {
-            const min = Math.min(lastSelectedVerse, v);
-            const max = Math.max(lastSelectedVerse, v);
-            const range: number[] = [];
-            for (let i = min; i <= max; i++) range.push(i);
-            const merged = new Set([...pane.selectedVerses, ...range]);
-            pane.selectedVerses = Array.from(merged).sort((a, b) => a - b);
+            pane.selectedVerses = withRange(verses, pane.selectedVerses, lastSelectedVerse, v);
         } else {
             // Counted before the selection changes, so the panel sees both in one update
             if (event && event.detail >= 2 && event.detail % 2 === 0) selectionReverts++;
-            if (pane.selectedVerses.includes(v)) pane.selectedVerses = pane.selectedVerses.filter(num => num !== v);
-            else pane.selectedVerses = [...pane.selectedVerses, v].sort((a, b) => a - b);
+            const numbers = withRange(verses, [], v, v);
+            if (pane.selectedVerses.includes(v)) pane.selectedVerses = pane.selectedVerses.filter(num => !numbers.includes(num));
+            else pane.selectedVerses = withRange(verses, pane.selectedVerses, v, v);
         }
         lastSelectedVerse = v;
     }
+
+    // Said once it has settled: a held Shift+Down is one message, and the two
+    // clicks of a double-click, which leave the selection as it was, are none.
+    // Nor is a selection that went with a highlight, a tag or a note: that says so itself.
+    let said = '';
+    let emptiedByHand = false;
+    function clearSelection() {
+        emptiedByHand = true;
+        pane.selectedVerses = [];
+    }
+    let keyHeld = $state(false);
+    $effect(() => {
+        const now = pane.selectedVerses.join();
+        // Another chapter starts with nothing selected, and that is not news
+        if (loading || (!now && !emptiedByHand)) said = '';
+        if (now) emptiedByHand = false;
+        if (loading || keyHeld || now === said) return;
+        const timer = setTimeout(() => {
+            said = now;
+            announce(selectionMessage(pane.selectedVerses, passageOf(verses, pane.selectedVerses)));
+        }, 400);
+        return () => clearTimeout(timer);
+    });
+
+    // ─── The text from the keyboard (issue #515) ──────────────
+    // The whole text is one Tab stop: the number of the verse last used, or
+    // whichever control of a verse has the focus. The arrows do the rest.
+    let usedVerse = $state<number | null>(null);
+    const stopVerse = $derived(verses.some((v) => v.verse === usedVerse) ? usedVerse : verses[0]?.verse);
+    let focusInsideVerse = $state(false);
+    /** Which of its verse's controls had the focus, to find it again after a redraw. */
+    let usedControl = { index: 0, kind: '' };
+    let extension: Extension | null = null;
+    /** What was used last. A pointer never moves the focus into the text, and never makes the arrows stop scrolling. */
+    let pointerLast = false;
+    let pointerFocus = false;
+    /** The verse last reached with the keys and nothing pressed since, which is where a keyboard reader comes back to. */
+    let keyPlace: { chapter: string; verse: number } | null = null;
+
+    const controlKind = (el: Element) => (el.closest('.verse') ? el.classList[0] : 'row');
+    // Set on the one number, so that a long chapter does not work it out for
+    // every verse, when it is drawn and again on every arrow press.
+    $effect(() => {
+        void verses;
+        if (loading || focusInsideVerse) return;
+        const number = verseElement(stopVerse)?.querySelector<HTMLElement>('.verse-num');
+        if (!number) return;
+        number.tabIndex = 0;
+        return () => { number.tabIndex = -1; };
+    });
+
+    const verseElement = (n: number | null | undefined) => scrollEl?.querySelector<HTMLElement>(`.verse[data-verse="${n}"]`) ?? null;
+
+    function handleTextFocusIn(e: FocusEvent) {
+        const control = e.target as HTMLElement;
+        const verse = verseOf(control);
+        if (!verse) return;
+        pointerFocus = pointerLast;
+        usedVerse = Number(verse.dataset.verse);
+        keyPlace = pointerLast ? null : { chapter: `${bookId}.${chapter}`, verse: usedVerse };
+        usedControl = { index: verseControls(verse).indexOf(control), kind: controlKind(control) };
+        focusInsideVerse = !control.matches('.verse-num');
+        if (!focusInsideVerse) verse.classList.add('in-use');
+        // It is the Tab stop while it has the focus. With none at all in here,
+        // Chrome makes the scroller itself one.
+        if (focusInsideVerse) control.tabIndex = 0;
+    }
+    // Clicking a number or a name has never taken the focus, so neither can take
+    // it while the button goes down. Taking the focus away again afterwards
+    // would also end the drag, or the text selection, that starts there.
+    function handleTextMouseDown(e: MouseEvent) {
+        const control = (e.target as Element).closest('.verse-num, mark');
+        if (!control?.hasAttribute('tabindex')) return;
+        control.removeAttribute('tabindex');
+        setTimeout(() => {
+            // The click may have come first: it can have given it a new one, or made a name no control at all
+            if (control.hasAttribute('tabindex') || !control.hasAttribute('role')) return;
+            // What is true by now, not what it was: a second press can have followed
+            const isStop = !focusInsideVerse && control === verseElement(stopVerse)?.querySelector('.verse-num');
+            control.setAttribute('tabindex', isStop ? '0' : '-1');
+        });
+    }
+    function handleTextFocusOut(e: FocusEvent) {
+        const control = e.target as HTMLElement;
+        if (control.matches('.verse-num')) return verseOf(control)?.classList.remove('in-use');
+        control.tabIndex = -1;
+        focusInsideVerse = false;
+    }
+
+    function handleTextKeys(e: KeyboardEvent) {
+        if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || pointerFocus || !scrollEl) return;
+        const control = e.target as HTMLElement;
+        const from = verseOf(control);
+        if (!from) return;
+        const step = e.key === 'ArrowUp' || e.key === 'ArrowDown';
+        // Scrolled away from the verse that has the focus: carry on from what is on screen
+        const to = step && !e.shiftKey && !inView(from) ? firstInView() : verseByKey(scrollEl, from, e.key);
+        if (to) {
+            e.preventDefault();
+            if (e.shiftKey) {
+                const v = Number(to.dataset.verse);
+                keyHeld = true;
+                extension = extendTo(verses, v, Number(from.dataset.verse), lastSelectedVerse, pane.selectedVerses, extension);
+                pane.selectedVerses = extension.selected;
+                lastSelectedVerse = v;
+            }
+            focusControl(verseControls(to)[0]);
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            const controls = verseControls(from);
+            const next = controls[controls.indexOf(control) + (e.key === 'ArrowRight' ? 1 : -1)];
+            if (!next) return;
+            e.preventDefault();
+            focusControl(next);
+        } else if ((e.key === 'Enter' || e.key === ' ') && control.matches('.verse-num, mark')) {
+            // The badges and the footnote letters answer these themselves
+            e.preventDefault();
+            if (e.repeat) return;
+            if (control.matches('mark')) return control.click();
+            toggleVerseSelection(Number(from.dataset.verse), e);
+            focusControl(control);
+        }
+    }
+
+    async function focusControl(control: HTMLElement | undefined) {
+        control?.focus({ preventScroll: true });
+        // The first selected verse brings up the toolbar, which covers the foot of the text
+        await tick();
+        if (control && document.activeElement === control) scrollToControl(control);
+    }
+
+    /** Added under the chapter's last verse, which the toolbar would otherwise lie over with no way to scroll it clear. */
+    let endRoom = $state(0);
+    $effect(() => { if (pane.selectedVerses.length === 0) endRoom = 0; });
+
+    /** Bring a control into view, the whole verse for a number: clear of the toolbar, and no further than needed. */
+    async function scrollToControl(control: HTMLElement) {
+        if (!scrollEl) return;
+        const box = scrollEl.getBoundingClientRect();
+        const dock = scrollEl.parentElement?.querySelector('.selection-dock')?.getBoundingClientRect();
+        const at = (control.matches('.verse-num') ? control.closest('.verse')! : control).getBoundingClientRect();
+        const room = 8;
+        const top = box.top + room;
+        const bottom = (dock ? Math.min(dock.top, box.bottom) : box.bottom) - room;
+        const by = at.top < top || at.height > bottom - top ? at.top - top : Math.max(0, at.bottom - bottom);
+        const left = scrollEl.scrollHeight - scrollEl.clientHeight - scrollEl.scrollTop;
+        if (dock && by > left) {
+            endRoom += Math.ceil(by - left);
+            await tick();
+        }
+        scrollEl.scrollTop += by;
+    }
+
+    function inView(verse: Element): boolean {
+        if (!scrollEl) return false;
+        const box = scrollEl.getBoundingClientRect();
+        const at = verse.getBoundingClientRect();
+        return at.bottom >= box.top && at.top <= box.bottom;
+    }
+    /** The first verse that starts on screen, or the one that fills it. */
+    function firstInView(): HTMLElement | null {
+        const seen = [...(scrollEl?.querySelectorAll<HTMLElement>('.verse[data-verse]') ?? [])].filter(inView);
+        const top = scrollEl?.getBoundingClientRect().top ?? 0;
+        return seen.find((v) => v.getBoundingClientRect().top >= top) ?? seen[0] ?? null;
+    }
+
+    // Tab into the text lands on a verse that is on screen, not back where the
+    // focus last was. A selected verse keeps it: that is where the work is.
+    let stopTimer: ReturnType<typeof setTimeout> | undefined;
+    function keepStopInView() {
+        const stop = verseElement(stopVerse);
+        if (!stop || inView(stop) || scrollEl?.contains(document.activeElement) || pane.selectedVerses.includes(stopVerse!)) return;
+        const first = firstInView();
+        if (first) usedVerse = Number(first.dataset.verse);
+    }
+    $effect(() => () => clearTimeout(stopTimer));
+
+    // Escape: an open row under the verse in use first, then the selection.
+    // Every menu, dialog and picker closes itself on Escape, some of them from
+    // a window listener of their own that has run by the time ours does, so
+    // whether one is open is looked up before any of them.
+    let escapeTaken = false;
+    function handleWindowKeysFirst(e: KeyboardEvent) {
+        pointerLast = false;
+        if (e.key === 'Escape') escapeTaken = ui.annotationSidebarOpen || !!document.querySelector('[role="dialog"], [role="menu"]');
+    }
+    function handleWindowKeys(e: KeyboardEvent) {
+        if (e.key !== 'Escape' || e.defaultPrevented || escapeTaken) return;
+        const column = scrollEl?.parentElement;
+        const at = document.activeElement;
+        const onPage = !at || at === document.body;
+        if (!column || !(onPage || column.contains(at)) || getComputedStyle(column).visibility === 'hidden') return;
+        const verse = !onPage && verseOf(at);
+        if (verse && closeRows(verse, at)) return;
+        if (pane.selectedVerses.length > 0) clearSelection();
+    }
+    function closeRows(verse: HTMLElement, at: Element): boolean {
+        const v = Number(verse.dataset.verse);
+        if (!expandedXrefVerses.has(v) && quotationPopoverVerse !== v) return false;
+        if (!at.closest('.verse')) verse.querySelector<HTMLElement>(at.closest('.quotation-row') ? '.quotation-badge' : '.xref-indicator')?.focus();
+        if (expandedXrefVerses.has(v)) toggleXrefExpansion(v);
+        if (quotationPopoverVerse === v) quotationPopoverVerse = null;
+        return true;
+    }
+
+    // What has the focus can be taken off the page under the reader: the
+    // toolbar after Clear or a highlight, the rail when it closes, a name when
+    // its verse is drawn again, the whole text when a link moves the pane. The
+    // browser then drops the focus to the page; put it back in the text, where
+    // it was. Watched only while something in this pane has the focus.
+    let held: { el: HTMLElement; inRail: boolean; tab: string | undefined } | null = null;
+    let watcher: MutationObserver | undefined;
+    const paneBody = () => scrollEl?.closest<HTMLElement>('.reader-body') ?? null;
+
+    function followFocus(e: FocusEvent) {
+        const body = paneBody();
+        const el = e.target as HTMLElement;
+        watcher?.disconnect();
+        held = null;
+        // A button that got it from a click gives it back to the page, not to the text
+        if (pointerLast || !body?.contains(el) || document.activeElement !== el) return;
+        held = { el, inRail: !!el.closest('.study-rail'), tab: activeTab?.id };
+        watcher ??= new MutationObserver(restoreFocus);
+        watcher.observe(body, { childList: true, subtree: true });
+    }
+    function restoreFocus() {
+        // A chapter on its way: wait for its text
+        if (!held || held.el.isConnected || loading) return;
+        const { inRail, tab } = held;
+        held = null;
+        watcher?.disconnect();
+        // Not every browser sends a focusout for an element it removes
+        focusInsideVerse = false;
+        const railBody = inRail && paneBody()?.querySelector<HTMLElement>(':scope > .study-rail .rail-body');
+        if (!railBody) return returnToText();
+        // A panel that redraws itself looks after its own focus, and so does the
+        // commentary once it is there. Any other panel that took its place gets it.
+        const lost = !document.activeElement || document.activeElement === document.body;
+        if (tab !== activeTab?.id && !commentaryFocusWanted && !pointerLast && lost) focusRailContent(railBody);
+    }
+    $effect(() => () => watcher?.disconnect());
+
+    /** Give the focus back to the control that last had it in the text, if nothing else has taken it. */
+    export function returnToText() {
+        if (pointerLast || (notesFromKeys && ui.annotationSidebarOpen)) return;
+        if (document.activeElement && document.activeElement !== document.body) return;
+        const column = scrollEl?.parentElement;
+        if (!column) return;
+        if (getComputedStyle(column).visibility === 'hidden') {
+            const body = paneBody()?.querySelector<HTMLElement>(':scope > .study-rail .rail-body');
+            if (body) focusRailContent(body);
+            return;
+        }
+        const verse = verseElement(stopVerse);
+        if (!verse) return;
+        const controls = verseControls(verse);
+        const same = controls[usedControl.index];
+        focusControl(same && controlKind(same) === usedControl.kind ? same : controls[0]);
+    }
+
+    // The notes drawer is not part of the pane. Opened from this pane's toolbar
+    // with the keyboard it gets the focus, and its closing gives it back.
+    let notesFromKeys = $state(false);
+    function openNotes() {
+        notesFromKeys = !pointerLast;
+        onOpenAnnotationSidebar();
+    }
+    $effect(() => {
+        if (!notesFromKeys) return;
+        const open = ui.annotationSidebarOpen;
+        // Saving a note clears the selection, and the editor that had the focus goes with it
+        void pane.selectedVerses;
+        tick().then(() => {
+            if (!open) {
+                notesFromKeys = false;
+                returnToText();
+                return;
+            }
+            const drawer = document.querySelector<HTMLElement>('.annotation-sidebar');
+            if (!drawer || drawer.contains(document.activeElement)) return;
+            (drawer.querySelector<HTMLElement>('.note-editor textarea') ?? drawer.querySelector<HTMLElement>('.close-btn'))?.focus();
+        });
+    });
+
+    // A name is a control only while pressing it opens something. The verse's
+    // HTML carries that as it stands when it is drawn, and turning the layer on
+    // or off changes the names on the page: drawing the text again would drop
+    // the word a double-click has selected.
+    $effect(() => {
+        const open = showEntities;
+        for (const name of scrollEl?.querySelectorAll<HTMLElement>('mark.entity:not(.lineage)') ?? []) {
+            if (open) {
+                name.setAttribute('role', 'button');
+                name.tabIndex = -1;
+            } else {
+                // Pressing it closed the tab that made it a control: its verse takes the focus on
+                if (name === document.activeElement) verseControls(verseOf(name)!)[0]?.focus({ preventScroll: true });
+                name.removeAttribute('role');
+                name.removeAttribute('tabindex');
+            }
+        }
+    });
 
     // ─── Entity tabs ──────────────────────────────────────────
     function chapterVerseNumsFor(entity: SelectedEntity): number[] {
@@ -554,6 +891,7 @@
                 footnotes: showFootnotes ? parseVerseNotes(verse.notes) : undefined,
                 footnoteVerse: verse.verse,
                 openFootnote: openNote,
+                openNames: untrack(() => showEntities),
             },
             divergence?.get(verse.osisId)?.spans[translationId]
         );
@@ -662,6 +1000,14 @@
     }
 </script>
 
+<svelte:window
+    onkeydowncapture={handleWindowKeysFirst}
+    onkeydown={handleWindowKeys}
+    onkeyup={() => { keyHeld = false; }}
+    onblur={() => { keyHeld = false; }}
+/>
+<svelte:document onpointerdowncapture={() => { pointerLast = true; keyPlace = null; }} onfocusin={followFocus} />
+
 <!-- Main Body: verse text + entity panel -->
 <div class="reader-body">
     <!-- The text column: .reader-content scrolls, this box does not, so the selection toolbar can sit on it -->
@@ -678,7 +1024,10 @@
         {:else}
             <article class="scripture-text" class:show-entities={showEntities}>
                 <h1 class="chapter-heading">{bookName} {chapter}</h1>
-                <div class="verse-flow" class:verse-per-line={!paragraphMode} class:hide-verse-numbers={!showVerseNumbers} class:dv-off={!showDivergence}>
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <div class="verse-flow" class:verse-per-line={!paragraphMode} class:hide-verse-numbers={!showVerseNumbers} class:dv-off={!showDivergence}
+                    style:padding-bottom={endRoom ? `${endRoom}px` : undefined}
+                    onkeydown={handleTextKeys} onmousedown={handleTextMouseDown} onfocusin={handleTextFocusIn} onfocusout={handleTextFocusOut}>
                     {#each verses as verse}
                         {@const verseRefs = chapterXrefs.get(verse.osisId)}
                         {@const refCount = verseRefs?.length ?? 0}
@@ -718,15 +1067,20 @@
                                 if (mark && mark.classList.contains('lineage')) {
                                     railNameClick = true;
                                     openLineage(mark.getAttribute('data-entity-id') ?? '', verse.verse);
+                                    announce(`Lineage of ${mark.textContent} opened in the study rail`);
                                     return;
                                 }
                                 if (mark && showEntities) {
                                     railNameClick = true;
+                                    const front = activeTab;
                                     handleEntityMarkClick(
                                         mark.getAttribute('data-entity-id') ?? '',
                                         mark.getAttribute('data-entity-type') as 'person' | 'place' | 'event',
                                         mark.getAttribute('data-entity-name') ?? ''
                                     );
+                                    // Pressing the name whose tab is in front closes the tab
+                                    if (front && !rail.has(front.id)) announce(`${front.title} closed`);
+                                    else if (activeTab && activeTab !== front) announce(`${activeTab.title} opened in the study rail`);
                                     return;
                                 }
                                 // A shaded divergent word opens the comparison popover
@@ -748,9 +1102,19 @@
                                 toggleVerseSelection(verse.verse, e);
                             }}
                         >
+                            <!-- The verse's control for the keyboard and for a screen reader. The
+                                 text beside it has no role: one would hide its words or nest
+                                 the controls in it. A <sup> with the role, like the badges
+                                 below: Firefox drags a <button> by part of it only (Mozilla
+                                 bug 568313), and this is a drag handle. -->
+                            <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
                             <sup
                                 class="verse-num"
                                 class:has-note={verseHasNote(verse.verse)}
+                                role="button"
+                                tabindex="-1"
+                                aria-pressed={pane.selectedVerses.includes(verse.verse)}
+                                aria-label={verseName(verse, { highlighted: !!verseStyles[verse.verse], note: verseHasNote(verse.verse) })}
                                 draggable="true"
                                 ondragstart={(e) => handleVerseDragStart(e, verse.verse)}
                             >{verse.verseEnd ? `${verse.verse}–${verse.verseEnd}` : verse.verse}</sup>
@@ -766,7 +1130,7 @@
                                     class="xref-indicator"
                                     class:xref-active={isExpanded}
                                     role="button"
-                                    tabindex="0"
+                                    tabindex="-1"
                                     aria-expanded={isExpanded}
                                     aria-label="{refCount} cross-reference{refCount === 1 ? '' : 's'} for verse {verse.verse}"
                                     title="{refCount} cross-reference{refCount === 1 ? '' : 's'}"
@@ -776,7 +1140,7 @@
                                     class="quotation-badge"
                                     class:quotation-active={isQuotationOpen}
                                     role="button"
-                                    tabindex="0"
+                                    tabindex="-1"
                                     aria-expanded={isQuotationOpen}
                                     aria-label="Verse {verse.verse} quotes earlier scripture ({quotationRefs.length} source{quotationRefs.length === 1 ? '' : 's'})"
                                     title="Quotes earlier scripture ({quotationRefs.length} source{quotationRefs.length === 1 ? '' : 's'})"
@@ -794,17 +1158,18 @@
                                         {@const other = otherEnd(ref, verse.osisId)}
                                         <button
                                             class="xref-pill"
+                                            tabindex="-1"
                                             use:verseHover={{ osisId: other, translationId }}
                                             onclick={() => handleXrefClick(other)}
                                         >{formatOsisLabel(other)}</button>
                                     {/each}
                                     {#if refCount > XREF_DISPLAY_LIMIT && !showAll}
-                                        <button class="xref-more-btn" onclick={() => { const s = new Set(fullyExpandedXrefs); s.add(verse.verse); fullyExpandedXrefs = s; }}>+{refCount - XREF_DISPLAY_LIMIT} more</button>
+                                        <button class="xref-more-btn" tabindex="-1" onclick={() => { const s = new Set(fullyExpandedXrefs); s.add(verse.verse); fullyExpandedXrefs = s; }}>+{refCount - XREF_DISPLAY_LIMIT} more</button>
                                     {:else if refCount > XREF_DISPLAY_LIMIT && showAll}
-                                        <button class="xref-more-btn" onclick={() => { const s = new Set(fullyExpandedXrefs); s.delete(verse.verse); fullyExpandedXrefs = s; }}>show fewer</button>
+                                        <button class="xref-more-btn" tabindex="-1" onclick={() => { const s = new Set(fullyExpandedXrefs); s.delete(verse.verse); fullyExpandedXrefs = s; }}>show fewer</button>
                                     {/if}
                                 </div>
-                                <a class="xref-graph-link" href="/graph?verse={verse.osisId}" title="View in graph" aria-label="View verse {verse.verse} in the graph">
+                                <a class="xref-graph-link" tabindex="-1" href="/graph?verse={verse.osisId}" title="View in graph" aria-label="View verse {verse.verse} in the graph">
                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                                         <circle cx="6" cy="6" r="3" /><circle cx="18" cy="18" r="3" /><circle cx="18" cy="6" r="3" />
                                         <path d="M8.5 8.5l7 7" /><path d="M8.5 6h7" />
@@ -820,12 +1185,14 @@
                                         <span class="quotation-entry">
                                             <button
                                                 class="quotation-pill"
+                                                tabindex="-1"
                                                 use:verseHover={{ osisId: ref.targetVerse, translationId }}
                                                 onclick={() => { handleXrefClick(ref.targetVerse); quotationPopoverVerse = null; }}
                                             >{formatOsisLabel(ref.targetVerse)}</button>
                                             {#if onNavigate}
                                                 <button
                                                     class="quotation-split-btn"
+                                                    tabindex="-1"
                                                     title="Open in split pane"
                                                     aria-label="Open in split pane"
                                                     onclick={(e) => {
@@ -866,7 +1233,8 @@
         {paneAnnotations}
         {onSaveAnnotation}
         {onDeleteAnnotations}
-        {onOpenAnnotationSidebar}
+        onOpenAnnotationSidebar={openNotes}
+        onClear={clearSelection}
         {onSendToScratchPad}
     />
     </div>
@@ -877,21 +1245,21 @@
             {rail}
             width={railWidth}
             onResize={setRailWidth}
-            {entityCount}
+            {entities}
             onOpenEntities={openEntitiesTab}
             onOpenAnnotations={onOpenAnnotationSidebar}
-            onOpenCommentary={openCommentaryTab}
+            onOpenCommentary={() => (pointerLast ? openCommentaryTab() : openCommentaryAndFocus())}
         >
             {#snippet content(tab: RailTab)}
                 {#if tab.kind === 'entities'}
-                    <DatasetGate datasets={['persons', 'places', 'events']} label="people, places and events" skeleton="row" lines={4}>
-                        <EntityListPanel
-                            persons={enrichment?.persons ?? []}
-                            places={enrichment?.places ?? []}
-                            events={enrichment?.events ?? []}
-                            onEntitySelected={handleEntityListSelected}
-                        />
-                    </DatasetGate>
+                    <EntityListPanel
+                        persons={enrichment?.persons ?? []}
+                        places={enrichment?.places ?? []}
+                        events={enrichment?.events ?? []}
+                        {entities}
+                        onRetry={readEntitiesAgain}
+                        onEntitySelected={handleEntityListSelected}
+                    />
                 {:else if tab.kind === 'entity'}
                     {@const p = tab.payload as EntityPayload}
                     {@const inChapter = chapterVerseNumsFor(p.entity)}
@@ -1020,20 +1388,56 @@
         border-radius: var(--radius-xs);
         padding: 1px 2px;
         cursor: pointer;
+        /* What the verse's own marks are written in when they stand out: the
+           accent, but not on a tint of itself */
+        --mark-ink: var(--color-accent);
     }
     .verse:hover {
         background: var(--color-accent-subtle);
+        --mark-ink: var(--color-text-primary);
     }
     /* Cross-pane hover link: the sibling pane's hovered verse, echoed
        here so the eye can match verses across differently-wrapped panes */
     .verse.linked-hover {
         background: var(--color-accent-subtle);
+        --mark-ink: var(--color-text-primary);
     }
     .verse.selected {
         background: var(--color-accent-subtle) !important;
+        --mark-ink: var(--color-text-primary);
         outline: 2px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
         outline-offset: 1px;
         border-radius: var(--radius-xs);
+    }
+
+    /* The verse in use from the keyboard. The focus is on its number, the ring
+       goes round the whole verse: an outline, which follows a verse over its
+       lines and is still drawn in forced colours. Full accent and wider than a
+       selected verse's, so a verse that is both shows both. */
+    .verse:global(.in-use) {
+        outline: 3px solid var(--color-accent);
+        outline-offset: 2px;
+    }
+    .verse-num:focus-visible {
+        box-shadow: none;
+    }
+    /* A name can carry a shadow of its own, and the ring is one */
+    .verse-flow :global(mark.entity:focus-visible) {
+        box-shadow: var(--focus-ring);
+    }
+    @media (forced-colors: active) {
+        .verse:global(.in-use) {
+            outline-color: Highlight;
+        }
+        /* A <mark> gets a forced text colour of its own, meant for the
+           background we take off it: black on black in a dark theme */
+        .verse-flow :global(mark) {
+            color: CanvasText;
+        }
+        /* Shadows are not drawn here */
+        .verse-flow :global([tabindex]:focus-visible:not(.verse-num)) {
+            outline: 2px solid Highlight;
+        }
     }
 
     .verse-flow.verse-per-line .verse {
@@ -1048,15 +1452,21 @@
 
     /* ─── Red Letter (Words of Jesus) ──────────────── */
     .verse-flow :global(.wj) {
-        color: var(--color-red-letter, #dc2626);
+        color: var(--color-red-letter);
     }
 
     :global([data-theme="dark"]) .verse-flow :global(.wj) {
-        color: var(--color-red-letter-dark, #ef4444);
+        color: var(--color-red-letter-dark);
     }
 
+    /* Out of sight, but still how the keyboard and a screen reader reach the verse */
     .hide-verse-numbers .verse-num {
-        display: none;
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
     }
 
     .verse-num {
@@ -1088,11 +1498,11 @@
         margin-left: 0.25em;
     }
     .verse-flow :global(.fn-call:hover) {
-        color: var(--color-accent);
+        color: var(--mark-ink);
     }
 
     .verse-num.has-note {
-        color: var(--color-accent);
+        color: var(--mark-ink);
         text-decoration: underline;
         text-decoration-thickness: 2px;
         text-underline-offset: 2px;
@@ -1156,7 +1566,8 @@
         transition: color var(--transition-fast), background var(--transition-fast);
     }
     .xref-more-btn:hover {
-        color: var(--color-accent);
+        color: var(--color-text-primary);
+        text-decoration: underline;
         background: var(--color-accent-subtle);
     }
     .xref-graph-link {
@@ -1198,7 +1609,7 @@
     .xref-indicator:hover,
     .xref-indicator.xref-active {
         opacity: 1;
-        color: var(--color-accent);
+        color: var(--mark-ink);
     }
     .xref-indicator:focus-visible,
     .quotation-badge:focus-visible {
@@ -1386,7 +1797,7 @@
         display: inline-flex;
         align-items: center;
         gap: var(--space-1);
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         font-size: var(--font-size-sm);
         font-weight: 500;
         text-decoration: none;

@@ -68,6 +68,9 @@
         saving = true;
         try {
             error = (await onSubmit()) ?? null;
+        } catch (err) {
+            console.error('[annotations] Could not save the note:', err);
+            error = 'The note could not be saved.';
         } finally {
             saving = false;
         }

@@ -25,6 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir } from './core/paths.js';
+import { fetchWholeText, saveDownload } from './core/download.js';
 
 // Pinned 2026-07-03 for reproducible fetches.
 // Bump: gh api repos/balinjdl/OT-NT-Reference-Map/commits --jq '.[0].sha'
@@ -52,16 +53,8 @@ async function download(url: string, dest: string, label: string): Promise<void>
     }
 
     console.log(`[fetch-typed] Downloading ${label} ...`);
-    const res = await fetch(url);
-    if (!res.ok) {
-        throw new Error(
-            `HTTP ${res.status} fetching ${url}\n` +
-            `Download manually and place in data/texts/typed-crossrefs/`,
-        );
-    }
-
-    const text = await res.text();
-    fs.writeFileSync(dest, text, 'utf-8');
+    const text = await fetchWholeText(url);
+    saveDownload(dest, text);
     const size = (Buffer.byteLength(text) / 1024).toFixed(1);
     console.log(`[fetch-typed] Saved: ${label} (${size} KB)`);
 }

@@ -49,7 +49,7 @@
 
     .chapter-badge {
         background: var(--color-accent-subtle);
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         padding: 0 var(--space-2);
         border-radius: var(--radius-sm);
         font-size: var(--font-size-xs);

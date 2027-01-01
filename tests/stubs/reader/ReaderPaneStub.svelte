@@ -1,5 +1,5 @@
 <!-- Stands in for ReaderPane in workspace tests: shows the pane's location,
-     offers one passage link of each kind, and logs flashes. -->
+     offers one passage link of each kind, and logs flashes and returns. -->
 <script lang="ts">
     import type { PaneState } from '$lib/stores/splitPanes.svelte';
     import type { PassageTarget } from '$lib/reader/navigation';
@@ -21,6 +21,11 @@
     }
     export function getScrollAnchor() { return null; }
     export function setScrollAnchor(_anchor: unknown) { return false; }
+    export function readingVerse() { return stubLog.reading; }
+    export function resumeAt(verse: number | undefined) {
+        stubLog.resumes.push(`${pane.translation}:${pane.book}.${pane.chapter}:${verse ?? 'scroll place'}`);
+    }
+    export function returnToText() {}
 </script>
 
 <div class="reader-content" data-testid="pane" data-loc="{pane.translation}:{pane.book}.{pane.chapter}" data-loading={pane.loading}>

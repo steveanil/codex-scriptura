@@ -1,6 +1,6 @@
 <script lang="ts">
     import type { Translation, LexiconEntry } from '@codex-scriptura/core';
-    import { parseAlignment, getLexiconEntry } from '@codex-scriptura/db';
+    import { renderingSpans, getLexiconEntry } from '@codex-scriptura/db';
     import type { PaneState } from '$lib/stores/splitPanes.svelte';
     import { formatOsisLabel } from '$lib/utils/verse-render';
     import { translationColor } from '$lib/utils/translation-colors';
@@ -32,12 +32,15 @@
 
     // Lemma headers: only when the lead is offered as word-aligned (a stale
     // record may still carry withdrawn alignment, #562), its alignment covers
-    // the first divergent span AND the lexicon has the entry - never a placeholder.
+    // the first divergent span with a word that may be credited (#576) AND the
+    // lexicon has the entry - never a placeholder.
     let cardLex = $state<Record<string, { lemma: string; translit: string; strongs: string }>>({});
-    let leadAligned = $derived(translations.find((t) => t.id === lead?.translation)?.aligned === true);
+    let leadTranslation = $derived(translations.find((t) => t.id === lead?.translation));
+    let leadAligned = $derived(leadTranslation?.aligned === true);
     $effect(() => {
         const wanted = leadAligned ? cards.map((c) => c.osisId) : [];
         const dv = divergence;
+        const tagging = leadTranslation?.strongsTagging;
         let active = true;
         (async () => {
             const found: Record<string, { lemma: string; translit: string; strongs: string }> = {};
@@ -46,7 +49,7 @@
                 const leadVerse = rows.find((r) => r.osisId === osisId)?.cells[0]?.verse;
                 const span = lead ? d?.spans[lead.translation]?.[0] : undefined;
                 if (!leadVerse?.align || !span) continue;
-                const aligned = parseAlignment(leadVerse.align).find((a) => a.start < span[1] && a.end > span[0]);
+                const aligned = renderingSpans(leadVerse, tagging).find((a) => a.start < span[1] && a.end > span[0]);
                 const strongs = aligned?.strongs[0];
                 if (!strongs) continue;
                 const entry: LexiconEntry | undefined = await getLexiconEntry(strongs);

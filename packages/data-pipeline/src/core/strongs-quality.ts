@@ -93,7 +93,42 @@ export function wrongLanguage(verses: TaggedVerse[]): string[] {
         .map((v) => v.osisId);
 }
 
-/** Verse lemmas by reference, for `lemmaRecall`. */
+/**
+ * Of the English words tagged more than once in a verse, how many carry the
+ * same numbers every time. A tagging per word type (issue #576) does so
+ * without exception, because the number belongs to the word and the verse.
+ */
+export function uniformRepeats(verses: TaggedVerse[]): { repeated: number; uniform: number; share: number } {
+    let repeated = 0;
+    let uniform = 0;
+    for (const v of verses) {
+        const byWord = new Map<string, string[]>();
+        for (const [start, end, ids] of v.align ? (JSON.parse(v.align) as [number, number, string][]) : []) {
+            const word = v.text.slice(start, end).toLowerCase();
+            byWord.set(word, [...(byWord.get(word) ?? []), ids]);
+        }
+        for (const carried of byWord.values()) {
+            if (carried.length < 2) continue;
+            repeated++;
+            if (new Set(carried).size === 1) uniform++;
+        }
+    }
+    return { repeated, uniform, share: repeated === 0 ? 0 : uniform / repeated };
+}
+
+/**
+ * Verses of whose numbers the reference verse has fewer than half. A tagging that follows another verse numbering gives a
+ * verse the numbers of one beside it (issue #601). Verses the reference has no numbers for are passed over.
+ */
+export function mostlyForeign(verses: TaggedVerse[], reference: Map<string, ReadonlySet<string>>): string[] {
+    return verses.flatMap((v) => {
+        const own = reference.get(v.osisId);
+        const numbers = tokens(v.lemmas);
+        return own?.size && numbers.length > 0 && numbers.filter((id) => own.has(id)).length / numbers.length < 0.5 ? [v.osisId] : [];
+    });
+}
+
+/** Verse lemmas by reference, for `lemmaRecall` and `mostlyForeign`. */
 export function lemmaSets(verses: TaggedVerse[]): Map<string, ReadonlySet<string>> {
     return new Map(verses.map((v) => [v.osisId, new Set(tokens(v.lemmas))]));
 }

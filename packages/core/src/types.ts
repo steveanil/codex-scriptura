@@ -1,4 +1,5 @@
 import type { RESOURCE_TYPES } from './datasets.js';
+import type { StrongsTagging } from './strongs-tagging.js';
 
 // ─── Source & Provenance ──────────────────────────────────
 //
@@ -157,6 +158,12 @@ export type Translation = {
      * which lemma - only aligned translations can feed it.
      */
     aligned?: boolean;
+    /**
+     * How the numbers were assigned, which decides what may be counted and
+     * marked (issue #576; see strongs-tagging.ts). Absent on records
+     * written before it existed, and then supplied by the app's policy.
+     */
+    strongsTagging?: StrongsTagging;
     /**
      * True when this translation's source carries Strong's numbers that we
      * found unreliable and do not ship (issue #562), so `strongs` and
@@ -428,7 +435,12 @@ export type VerseDegree = { osisId: string; degree: number };
 export type AggregateRecord = { id: string; records: unknown[] };
 
 /** Every verse of one translation whose lemmas carry a Strong's id, as the pipeline ships it (issue #166). */
-export type StrongsPosting = { strongsId: string; osisIds: string[] };
+export type StrongsPosting = {
+    strongsId: string;
+    osisIds: string[];
+    /** Verses the original texts have the number in, given only where the translation's tagging falls far short of it (issue #599). */
+    inOriginal?: number;
+};
 
 /** A posting as stored, keyed by translation and Strong's id. */
 export type StrongsPostingRecord = StrongsPosting & { translationId: string };
@@ -641,8 +653,8 @@ export type ConcordanceSearchResult = {
     verse: VerseRecord;
     /** Distinct surface forms of the query term found in this verse. */
     matches: LexicalMatch[];
-    /** Total occurrences of all matched forms combined. */
-    hitCount: number;
+    /** Total occurrences of all matched forms combined, or null where the tagging cannot count them (issue #576). */
+    hitCount: number | null;
 };
 
 /** A parsed word-alignment span: characters [start, end) of VerseRecord.text belong to `strongs`. */

@@ -26,6 +26,8 @@
  * require word-level tagging inside the translation itself.
  */
 
+import { bhsToCanonical, stripMarker, type VerseMapData } from '../core/bhs-versification.js';
+
 /** OSIS book IDs of the 39 OT books, matching morphhb's wlc/ file names. */
 export const MORPHHB_BOOKS = [
     'Gen', 'Exod', 'Lev', 'Num', 'Deut', 'Josh', 'Judg', 'Ruth',
@@ -85,11 +87,6 @@ export function lemmaToStrongs(lemma: string): string[] {
     return tokens;
 }
 
-/** Strip a sub-verse marker: "Ps.13.6!a" -> "Ps.13.6". */
-function stripMarker(ref: string): string {
-    return ref.replace(/!\w+$/, '');
-}
-
 function dedupe(tokens: string[]): string[] {
     return [...new Set(tokens)];
 }
@@ -105,6 +102,11 @@ export type WlcVerse = {
     /** Tokens after each KJV boundary note, keyed by the marker-stripped note ref. */
     segments: Array<{ kjv: string; tokens: string[] }>;
 };
+
+/** Whether verse 1 of a Psalm holds the title before its text: morphhb marks where the English verse of the same number begins. */
+export function opensWithTitle(v: WlcVerse): boolean {
+    return v.preNote.length > 0 && /^Ps\.\d+\.1$/.test(v.osisId) && v.segments[0]?.kjv === v.osisId;
+}
 
 /**
  * Parse one morphhb book file into per-verse token segments.
@@ -140,66 +142,6 @@ export function parseMorphhbBook(xml: string): WlcVerse[] {
     return verses;
 }
 
-export type VerseMapData = {
-    /** Marker-stripped WLC ref -> ordered unique KJV target refs. */
-    wholeVerse: Map<string, string[]>;
-    /**
-     * WLC refs whose FIRST part belongs to the previous English verse
-     * (VerseMap entries with a "!a" marker on the WLC side, e.g.
-     * "1Kgs.18.34!a" -> "1Kgs.18.33!b") mapped to that target. A WLC-side
-     * "!b" entry means the opposite - the first part stays at its own
-     * number - so identity is the default for pre-note tokens.
-     */
-    preNoteHome: Map<string, string>;
-    /** Every KJV ref claimed as a target by an explicit mapping. */
-    claimed: Set<string>;
-    /**
-     * WLC refs that are Psalm title verses DESPITE having an explicit
-     * VerseMap entry (issue #176). For two-verse Hebrew superscriptions
-     * (Ps 51/52/54/60), morphhb maps the second title verse onto English
-     * verse 1 ("Ps.51.2" -> "Ps.51.1") because that is where KJV
-     * versification files the title - but English bibles keep the title
-     * outside the verse text, so its words must be dropped, not mapped.
-     * Detected structurally: a Ps.N.1/N.2 ref whose KJV target is also
-     * claimed by a later WLC verse (the actual content verse).
-     */
-    titleVerses: Set<string>;
-};
-
-/** Parse morphhb's VerseMap.xml (the WLC <-> KJV versification catalog). */
-export function parseVerseMap(xml: string): VerseMapData {
-    const wholeVerse = new Map<string, string[]>();
-    const preNoteHome = new Map<string, string>();
-    const claimed = new Set<string>();
-    const claimants = new Map<string, string[]>();
-
-    for (const m of xml.matchAll(/<verse wlc="([^"]+)" kjv="([^"]+)"/g)) {
-        const wlc = stripMarker(m[1]);
-        const kjv = stripMarker(m[2]);
-        const targets = wholeVerse.get(wlc) ?? [];
-        if (!targets.includes(kjv)) targets.push(kjv);
-        wholeVerse.set(wlc, targets);
-        claimed.add(kjv);
-        if (m[1].endsWith('!a')) preNoteHome.set(wlc, kjv);
-        const sharers = claimants.get(kjv) ?? [];
-        if (!sharers.includes(wlc)) sharers.push(wlc);
-        claimants.set(kjv, sharers);
-    }
-
-    const titleVerses = new Set<string>();
-    const verseNum = (ref: string) => Number(ref.slice(ref.lastIndexOf('.') + 1));
-    for (const sharers of claimants.values()) {
-        if (sharers.length < 2) continue;
-        const content = Math.max(...sharers.map(verseNum));
-        for (const wlc of sharers) {
-            if (verseNum(wlc) < content && /^Ps\.\d+\.[12]$/.test(wlc)) {
-                titleVerses.add(wlc);
-            }
-        }
-    }
-    return { wholeVerse, preNoteHome, claimed, titleVerses };
-}
-
 export type MapResult = {
     /** English(KJV)-versification osisId -> ordered unique Strong's tokens. */
     verses: Map<string, string[]>;
@@ -217,16 +159,9 @@ export type MapResult = {
  *   first note is its own ref: everything before that note is the
  *   superscription ("A Psalm of David"), which English bibles keep outside
  *   the verse text, so those tokens are dropped.
- * - A verse WITHOUT notes: title verses flagged by the VerseMap structure
- *   (see VerseMapData.titleVerses) are dropped BEFORE the explicit lookup -
- *   the second verse of a two-verse title is explicitly mapped onto English
- *   verse 1, and following that mapping is exactly the issue #176 leak
- *   (Nathan and Bathsheba tagged onto "Have mercy on me, God"). Then
- *   explicit VerseMap targets when listed; otherwise identity - EXCEPT
- *   unlisted Ps.N.1/Ps.N.2 refs whose identity target is claimed by an
- *   explicit mapping. Those are the separately numbered Hebrew title verses
- *   (Ps.3.1; the first verse of two-verse titles) and are dropped for the
- *   same reason.
+ * - A verse WITHOUT notes: the English verse bhsToCanonical gives. It gives
+ *   none for a Psalm title numbered as a verse of its own, whose tokens are
+ *   dropped for the same reason.
  */
 export function mapWlcToEnglish(wlcVerses: WlcVerse[], verseMap: VerseMapData): MapResult {
     const out = new Map<string, string[]>();
@@ -246,9 +181,7 @@ export function mapWlcToEnglish(wlcVerses: WlcVerse[], verseMap: VerseMapData): 
     for (const v of wlcVerses) {
         if (v.segments.length > 0) {
             if (v.preNote.length > 0) {
-                const isPsalmTitle =
-                    /^Ps\.\d+\.1$/.test(v.osisId) && v.segments[0].kjv === v.osisId;
-                if (isPsalmTitle) {
+                if (opensWithTitle(v)) {
                     droppedTitles.push(v.osisId);
                 } else {
                     add(verseMap.preNoteHome.get(v.osisId) ?? v.osisId, v.preNote);
@@ -258,16 +191,9 @@ export function mapWlcToEnglish(wlcVerses: WlcVerse[], verseMap: VerseMapData): 
             continue;
         }
 
-        const explicit = verseMap.wholeVerse.get(v.osisId);
-        if (verseMap.titleVerses.has(v.osisId)) {
-            droppedTitles.push(v.osisId);
-        } else if (explicit) {
-            for (const target of explicit) add(target, v.preNote);
-        } else if (verseMap.claimed.has(v.osisId) && /^Ps\.\d+\.[12]$/.test(v.osisId)) {
-            droppedTitles.push(v.osisId);
-        } else {
-            add(v.osisId, v.preNote);
-        }
+        const english = bhsToCanonical(v.osisId, verseMap);
+        if (english.length === 0) droppedTitles.push(v.osisId);
+        for (const target of english) add(target, v.preNote);
     }
 
     return { verses: out, droppedTitles };

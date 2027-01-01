@@ -281,8 +281,10 @@ export const RING_VIEW: ViewBox = { x: 0, y: 0, w: probeView.w, h: probeView.h }
 export const RING_CENTER = { x: CX, y: CY } as const;
 
 /**
- * Phone view: nodes and the moved-in section labels only. Book labels are
- * not drawn there, so the canvas can crop to the ring.
+ * Phone view: nodes and section labels. Book labels are not drawn there, and
+ * the section labels take their place at nearly twice the size, so the view
+ * is only 2 to 4% smaller than the full one: what a phone gains is section
+ * labels it can read, not a larger ring.
  */
 export const RING_VIEW_COMPACT: ViewBox = (() => {
     const v = fit([...probe.nodes.flatMap(circleBox), ...probe.sections.flatMap((s) => sectionLabelBox(s, true))]);
@@ -373,6 +375,24 @@ export function adjacencyFromMatrix(matrix: Map<string, Map<string, number>>): A
         }
     }
     return adjacency;
+}
+
+// ─── One book's links ───────────────────────────────────────
+
+/** How many of a book's links the panel lists and the ring draws at full strength, ties with the last aside. */
+export const STRONGEST_LINKS = 7;
+
+/** A book's links to other books, most cross-references first. */
+export function rankLinks(adjacency: Adjacency, id: string): [string, number][] {
+    return [...(adjacency.get(id) ?? [])].sort((a, b) => b[1] - a[1]);
+}
+
+/**
+ * The fewest cross-references that still make a link one of the strongest.
+ * A count, not a list of books: links tied at the cut are treated alike.
+ */
+export function strongestLinkFloor(ranked: [string, number][]): number {
+    return ranked[Math.min(STRONGEST_LINKS, ranked.length) - 1]?.[1] ?? Infinity;
 }
 
 // ─── Per-book totals ────────────────────────────────────────
