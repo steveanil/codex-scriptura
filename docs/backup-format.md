@@ -62,6 +62,7 @@ The rule: user-authored and irreplaceable goes in; caches, view state and device
 | Search indexes | `searchIndexes` | no, a cache, rebuilt |
 | What's New seen | `kv` `whatsNewSeen` | no, device state |
 | Last export time | `kv` `lastBackupExport` | no, device state |
+| The id of this database, for the automatic copy | `kv` `readerCopy` | no, device state |
 
 ## Import
 
@@ -81,3 +82,14 @@ Local records the backup does not have are kept. Settings stay as they are. The 
 Both modes read local records, plan and write inside one read-write transaction, so nothing changes between the decision and the write, and a failure part way leaves the database as it was. The preview shown before importing runs the same plan on a separate read.
 
 **Deletions do not travel.** There are no deletion records (tombstones) yet: a record deleted here comes back if a backup that still holds it is merged. Tombstones are part of sync (#59, #62).
+
+## The automatic copy
+
+The app keeps this document a second time by itself, outside the database (`src/lib/reader-copy.ts`, issue #633). Chrome can throw the whole database away when it is stopped by force in the middle of two writes, and the app then opens like new. The copy is for that case and is no backup: whatever clears the site's data, by hand or because the browser needs the room, removes both, and it never leaves the device.
+
+- **Where:** the origin private file system, folder `reader-copy`. Cache Storage would not do: the service worker of every version up to v0.4.3 deletes each cache it does not know, so a rollback would delete the copy. A browser without this file system, or a private window that refuses it, has no copy.
+- **Whose:** every database has an id (`kv` `readerCopy`), and a file is named `<id>.<number>.json`. A database writes and removes only files of its own id, so a new and empty one cannot write over the copy of a lost one.
+- **When:** once in every start, before the installs write, then three seconds after a change of anything in the document, and at once when the page is hidden. The older file goes when the new one is closed. Every copy is the whole state, so a deletion is in it after those three seconds. Tabs take turns under a Web Lock.
+- **Back:** files of another id are what a lost database left. A start merges the newest whole one by the rules above, takes its settings if there are none, and notes the id as taken over, all in one transaction. The text of a lost scratch pad goes below the one that is here. The files go when this database has a copy of its own. Then the reader is told, with the time of the copy.
+- **Not back:** a file that is cut short is passed over for the one before it. When the database refuses the merge, or the file is of a later version, nothing is written, the file stays, the reader is told, and the next start tries again; what is written meanwhile is copied beside it.
+- **Records are not validated** as they are for an import, only the document: they came out of this app's database, and one odd record must not keep the others from coming back.

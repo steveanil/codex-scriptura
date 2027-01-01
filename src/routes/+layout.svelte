@@ -4,6 +4,7 @@
     import { seedCritical, seedEnhancements, resumeEnhancements, CriticalSeedError } from '$lib/seed';
     import { db, deleteKv, getKv, setKv } from '@codex-scriptura/db';
     import { readerOpened } from '$lib/reader/opening';
+    import { keepReaderCopy, restoreLostReader } from '$lib/reader-copy';
     import { preferences } from '$lib/stores/preferences.svelte';
     import { seedStatus } from '$lib/stores/seedStatus.svelte';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
@@ -71,6 +72,8 @@
             // Preferences first: the active translation decides what is
             // boot-critical. Then only the reader's own data blocks boot
             // (issue #244); everything else streams in behind the live app.
+            // Before them, what a lost database has left of the reader's (issue #633).
+            await restoreLostReader();
             await preferences.load();
             await seedCritical();
 
@@ -87,8 +90,9 @@
             }
 
             ready = true;
-            // The tick mounts the page. A reader on it gets its first chapter before the installs start writing
-            tick().then(readerOpened).then(() => installRest(seedEnhancements));
+            // The tick mounts the page. A reader on it gets its first chapter before the installs start writing,
+            // and the reader's own data is copied before them too
+            tick().then(readerOpened).then(keepReaderCopy).then(() => installRest(seedEnhancements));
         } catch (err) {
             // The app cannot function (DB won't open, preferences unreadable) -
             // show the error instead of spinning forever.

@@ -197,6 +197,8 @@ async function resetProfile(page, settings) {
         kv.getAllKeys().onsuccess = (e) => { for (const key of e.target.result) if (key !== 'wantedTranslations') kv.delete(key); };
         localStorage.clear();
     }), settings);
+    // To the app this is a database that was lost, and it would bring back what the last suite wrote (issue #633)
+    await page.evaluate(() => navigator.storage.getDirectory().then((root) => root.removeEntry('reader-copy', { recursive: true })).catch(() => { /* no copy yet */ }));
 }
 
 /**

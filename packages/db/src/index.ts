@@ -25,3 +25,4 @@ export * from './datasets.js';
 export * from './aggregates.js';
 export * from './resources.js';
 export * from './commentary.js';
+export * from './reader-data.js';

@@ -140,12 +140,21 @@ const RECORD_LISTS = [
     { key: 'savedSearches', label: 'Saved search', check: searchProblem },
 ] as const;
 
+/** Written by a later version of the app than this one. Nothing is wrong with it. */
+export class NewerBackupError extends Error {
+    constructor(version: unknown) {
+        super(`This backup was written by a newer version (format ${version}); update the app first.`);
+        this.name = 'NewerBackupError';
+    }
+}
+
 /**
- * Parse and validate every record before anything is written; throws a
- * readable message for the user. Unknown fields are kept as they are, so
- * a file from a newer build that only added fields still imports.
+ * Parse the document and check that it is whole and of a version this app
+ * reads, but not the records in it. Enough only for the app's own copy: the
+ * records came out of this app's database, and one that an import would
+ * refuse must not keep all the others from coming back.
  */
-export function parseBackup(text: string): Backup {
+export function parseBackupEnvelope(text: string): Backup {
     let raw: unknown;
     try {
         raw = JSON.parse(text);
@@ -154,14 +163,22 @@ export function parseBackup(text: string): Backup {
     }
     if (!isObj(raw)) throw new Error('That file is not a backup.');
     if (raw.format !== BACKUP_FORMAT) throw new Error('That file is not a Codex Scriptura backup.');
-    if (!isNum(raw.version) || raw.version > BACKUP_VERSION) {
-        throw new Error(`This backup was written by a newer version (format ${raw.version}); update the app first.`);
-    }
+    if (!isNum(raw.version) || raw.version > BACKUP_VERSION) throw new NewerBackupError(raw.version);
     for (const { key } of RECORD_LISTS) {
         if (!Array.isArray(raw[key])) throw new Error(`The backup is missing its ${key}.`);
     }
     if (!isObj(raw.settings)) throw new Error('The backup is missing its settings.');
+    return raw as Backup;
+}
 
+/**
+ * Parse and validate every record before anything is written; throws a
+ * readable message for the user. Unknown fields are kept as they are, so
+ * a file from a newer build that only added fields still imports.
+ */
+export function parseBackup(text: string): Backup {
+    const backup = parseBackupEnvelope(text);
+    const raw: Rec = backup;
     const problems: string[] = [];
     for (const { key, label, check } of RECORD_LISTS) {
         const seen = new Set<string>();
@@ -175,14 +192,14 @@ export function parseBackup(text: string): Backup {
             if (why) problems.push(`${where} (${rec.id}): ${why}.`);
         });
     }
-    const settingsWhy = settingsProblem(raw.settings);
+    const settingsWhy = settingsProblem(backup.settings as unknown as Rec);
     if (settingsWhy) problems.push(`Settings: ${settingsWhy}.`);
     if (raw.scratchPad !== undefined) {
         const padWhy = isObj(raw.scratchPad) ? scratchPadProblem(raw.scratchPad) : 'not a record';
         if (padWhy) problems.push(`Scratch pad: ${padWhy}.`);
     }
     if (problems.length > 0) throw new BackupValidationError(problems);
-    return raw as Backup;
+    return backup;
 }
 
 export function summarize(b: Backup): BackupSummary {

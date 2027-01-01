@@ -197,6 +197,21 @@ describe('a list that does not match the device', () => {
     });
 });
 
+describe('settings on a device without a text (a lost database, issue #633)', () => {
+    it('the translation they name is the one that downloads and opens', async () => {
+        await db.table('settings').put({ id: 'default', activeTranslation: 'WEB' });
+        await start(deployOf('one'));
+        expect(await getInstalledTranslationIds()).toEqual(['WEB']);
+        expect(await list()).toEqual(['WEB']);
+    });
+
+    it('the KJV does when they name one the deploy does not have', async () => {
+        await db.table('settings').put({ id: 'default', activeTranslation: 'GONE' });
+        await start(deployOf('one'));
+        expect(await getInstalledTranslationIds()).toEqual(['KJV']);
+    });
+});
+
 describe('a removal', () => {
     it('is not undone by the next start', async () => {
         await deviceWith(['KJV', 'WEB'], 'KJV');
