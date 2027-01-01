@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeAll } from 'vitest';
 import { db } from './database';
-import { parseStrongsQuery, strongsSearch, parseAlignment, lemmaGroupSearch, getStrongsForVerse } from './strongs';
+import { UNMARKED_NUMBERS, WORD_PATTERN } from '@codex-scriptura/core';
+import { RIDER_RENDERINGS, parseStrongsQuery, strongsSearch, parseAlignment, renderingSpans, lemmaGroupSearch, getStrongsForVerse } from './strongs';
 
 /** Postings and their receipt for a fixture translation, built from the lemmas its verses carry, as the pipeline does. */
 async function installPostings(translationId: string) {
@@ -91,6 +92,100 @@ describe('parseAlignment', () => {
     it('returns empty for absent or malformed alignment', () => {
         expect(parseAlignment(undefined)).toEqual([]);
         expect(parseAlignment('not json')).toEqual([]);
+    });
+});
+
+describe('a translation tagged per word type (issue #576)', () => {
+    // As eBible's DBY has it: every "and" of a verse carries one number, here a neighbour's
+    const text = 'And God said, Let there be light on the earth. And God made the earth and the heavens.';
+    const numbers: Record<string, string> = { and: 'H430', god: 'H430', said: 'H559', let: 'H1961', there: 'H1961', be: 'H1961', light: 'H216', on: 'H430', the: 'H776', earth: 'H776', made: 'H6213', heavens: 'H8064' };
+    const align = JSON.stringify([...text.matchAll(/\w+/g)].map((m) => [m.index, m.index + m[0].length, numbers[m[0].toLowerCase()]]));
+    const ID = 'TYPED.Gen.1.3';
+    beforeAll(async () => {
+        await db.verses.bulkPut([
+            { id: ID, translationId: 'TYPED', book: 'Gen', chapter: 1, verse: 3, osisId: 'Gen.1.3', text, lemmas: [...new Set(Object.values(numbers))].join(' '), align },
+            // H853 is not translated, so no word renders it
+            // "will" renders its number once and is an auxiliary under a neighbour's elsewhere; "good" is not "to be"
+            { id: 'TYPED.Matt.6.10', translationId: 'TYPED', book: 'Matt', chapter: 6, verse: 10, osisId: 'Matt.6.10', text: 'let thy will be done', lemmas: 'G1096 G2307', align: '[[0,3,"G1096"],[8,12,"G2307"],[13,15,"G1096"],[16,20,"G1096"]]' },
+            { id: 'TYPED.Matt.9.2', translationId: 'TYPED', book: 'Matt', chapter: 9, verse: 2, osisId: 'Matt.9.2', text: 'Be of good courage; I will come', lemmas: 'G1510 G2064', align: '[[0,2,"G1510"],[6,10,"G1510"],[22,26,"G2064"],[27,31,"G2064"]]' },
+            // "up" carries the number of "to" beside it, which is a small word itself
+            { id: 'TYPED.Acts.8.3', translationId: 'TYPED', book: 'Acts', chapter: 8, verse: 3, osisId: 'Acts.8.3', text: 'delivered them up to prison', lemmas: 'G3860 G1519 G5438', align: '[[0,9,"G3860"],[10,14,"G3860"],[15,17,"G1519"],[18,20,"G1519"],[21,27,"G5438"]]' },
+            // Several numbers on one word: each is judged on its own
+            { id: 'TYPED.Matt.7.21', translationId: 'TYPED', book: 'Matt', chapter: 7, verse: 21, osisId: 'Matt.7.21', text: 'doeth the will of my Father into heaven', lemmas: 'G4160 G3588 G2307 G3962 G1519 G3772', align: '[[0,5,"G4160"],[10,14,"G3588 G2307 G4160"],[21,27,"G3588 G3962"],[33,39,"G1519 G3772"]]' },
+            { id: 'TYPED.Gen.1.4', translationId: 'TYPED', book: 'Gen', chapter: 1, verse: 4, osisId: 'Gen.1.4', text: 'took up the staff', lemmas: 'H853 H4294', align: '[[0,4,"H853"],[5,7,"H853"],[8,11,"H853"],[12,17,"H4294"]]' },
+        ]);
+        await installPostings('TYPED');
+    });
+
+    it("a Strong's number finds the verse, without a count, and marks only the main words", async () => {
+        const [god] = await strongsSearch('TYPED', 'H430', 'all', 'word-type');
+        expect([god.verse.osisId, god.hitCount, god.matches.map((m) => m.surface)]).toEqual(['Gen.1.3', null, ['god']]);
+        const [earth] = await strongsSearch('TYPED', 'H776', 'all', 'word-type');
+        expect(earth.matches.map((m) => m.surface)).toEqual(['earth']);
+        // Its numbers sit on small words alone: the verse is still found, with nothing marked
+        const [be] = await strongsSearch('TYPED', 'H1961', 'all', 'word-type');
+        expect([be.verse.osisId, be.hitCount, be.matches]).toEqual(['Gen.1.3', null, []]);
+        expect((await strongsSearch('TYPED', 'H853', 'all', 'word-type')).map((r) => [r.verse.osisId, r.matches])).toEqual([['Gen.1.4', []]]);
+    });
+
+    it('a small word stays marked for the number it renders, and only for that one', async () => {
+        const marks = async (id: string) => (await strongsSearch('TYPED', id, 'all', 'word-type')).map((r) => [r.verse.osisId, r.matches.map((m) => m.surface)]);
+        expect(await marks('G2307')).toEqual([['Matt.6.10', ['will']], ['Matt.7.21', ['will']]]);
+        expect(await marks('G2064')).toEqual([['Matt.9.2', ['come']]]);
+    });
+
+    it('a number that is a small word itself marks nothing, rather than its neighbours', async () => {
+        expect((await strongsSearch('TYPED', 'G1510', 'all', 'word-type')).map((r) => [r.verse.osisId, r.matches, r.hitCount])).toEqual([['Matt.9.2', [], null]]);
+    });
+
+    it('no other view credits a word to such a number either', async () => {
+        const marks = async (id: string) => (await strongsSearch('TYPED', id, 'all', 'word-type')).map((r) => [r.verse.osisId, r.matches.map((m) => m.surface)]);
+        expect(await marks('G1519')).toEqual([['Acts.8.3', []], ['Matt.7.21', []]]);
+        const { groups } = await lemmaGroupSearch(['TYPED.Acts.8.3'], /\bup\b/gi, 'word-type');
+        expect(groups.map((g) => [g.strongsId, g.hitCount])).toEqual([[null, 1]]);
+        const [verse] = await db.verses.bulkGet(['TYPED.Acts.8.3']);
+        expect(renderingSpans(verse!, 'word-type')).toEqual([{ start: 0, end: 9, strongs: ['G3860'] }, { start: 21, end: 27, strongs: ['G5438'] }]);
+        // Every rider is such a number, so none of them is credited in this tagging
+        expect([...RIDER_RENDERINGS.keys()].filter((id) => !UNMARKED_NUMBERS.has(id))).toEqual([]);
+    });
+
+    it('a word with several numbers keeps the sound ones when another is dropped', async () => {
+        const [verse] = await db.verses.bulkGet(['TYPED.Matt.7.21']);
+        expect(renderingSpans(verse!, 'word-type').map((s) => [verse!.text.slice(s.start, s.end), s.strongs])).toEqual([
+            ['doeth', ['G4160']], ['will', ['G2307']], ['Father', ['G3962']], ['heaven', ['G3772']],
+        ]);
+        expect(renderingSpans(verse!, 'word')).toEqual(parseAlignment(verse!.align));
+    });
+
+    it('a number is marked on a word exactly where a study of the words finds it', async () => {
+        const ids = (await db.verses.where('translationId').equals('TYPED').primaryKeys()).sort();
+        const { groups } = await lemmaGroupSearch(ids, WORD_PATTERN, 'word-type');
+        const studied = groups.flatMap((g) => (g.strongsId ? g.results.flatMap((r) => r.matches.map((m) => `${r.verse.osisId} ${m.surface} ${g.strongsId}`)) : []));
+        const numbers = (await db.strongsPostings.where('translationId').equals('TYPED').toArray()).map((p) => p.strongsId);
+        const marked = (await Promise.all(numbers.map(async (id) => (await strongsSearch('TYPED', id, 'all', 'word-type'))
+            .flatMap((r) => r.matches.map((m) => `${r.verse.osisId} ${m.surface} ${id}`))))).flat();
+        expect(studied.sort()).toEqual(marked.sort());
+    });
+
+    it('a translation tagged by verse is not counted either', async () => {
+        expect((await strongsSearch('TYPED', 'H430', 'all', 'verse')).map((r) => r.hitCount)).toEqual([null]);
+    });
+
+    it('a phrase is credited to its main word, not to the number on its article', async () => {
+        const groups = async (re: RegExp) => (await lemmaGroupSearch([ID], re, 'word-type')).groups.map((g) => [g.strongsId, g.hitCount]);
+        expect(await groups(/\band God\b/gi)).toEqual([['H430', 2]]);
+        expect(await groups(/\bthe heavens\b/gi)).toEqual([['H8064', 1]]);
+        expect(await groups(/\bearth\b/gi)).toEqual([['H776', 2]]);
+        expect(await groups(/\band\b/gi)).toEqual([[null, 3]]);
+        // A phrase gains the group of a small word that does render its number
+        const will = await lemmaGroupSearch(['TYPED.Matt.6.10', 'TYPED.Matt.9.2'], /\b(?:thy|I) will\b/gi, 'word-type');
+        expect(will.groups.map((g) => [g.strongsId, g.results.map((r) => r.verse.osisId)])).toEqual([['G2307', ['Matt.6.10']], [null, ['Matt.9.2']]]);
+    });
+
+    it('without a declared tagging, spans are returned as the verse has them', () => {
+        expect(renderingSpans({ text, align }, undefined)).toEqual(parseAlignment(align));
+        expect(renderingSpans({ text, align }, 'word')).toEqual(parseAlignment(align));
+        expect(renderingSpans({ text, align: undefined }, 'word-type')).toEqual([]);
     });
 });
 

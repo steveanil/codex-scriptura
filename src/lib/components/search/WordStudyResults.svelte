@@ -1,14 +1,14 @@
 <script lang="ts">
     import { untrack } from 'svelte';
     import { strongsSearch, parseStrongsQuery, getLexiconEntry, searchLexicon } from '@codex-scriptura/db';
-    import { compareCanonical, strongsIndexDatasetId } from '@codex-scriptura/core';
+    import { compareCanonical, countsOccurrences, strongsIndexDatasetId } from '@codex-scriptura/core';
     import type { Translation, ConcordanceSearchResult, LexicalMatch, LexiconEntry, LemmaGroup, LemmaSearchResult } from '@codex-scriptura/core';
     import type { Testament } from '$lib/search/fulltext';
     import { searchWord, searchWordByLemma } from '$lib/search/concordance';
     import { highlightSurfaces } from '$lib/search/highlight';
     import { buildWordPattern } from '$lib/search/config';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
-    import { strongsSearchNote, wordStudyNote } from '$lib/search/capabilityNotes';
+    import { groupCountLabel, groupsByOriginal, sortGroups, strongsCountLine, strongsLimitNote, strongsSearchNote, untaggedGroupText, wordStudyNote, type Capabilities } from '$lib/search/capabilityNotes';
     import { readCatalog } from '$lib/translation-capabilities';
     import SearchStatus from './SearchStatus.svelte';
     import VerseResultCard from './VerseResultCard.svelte';
@@ -44,7 +44,6 @@
     let results = $state<ConcordanceSearchResult[]>([]);
     let searching = $state(false);
     let totalVerses = $derived(results.length);
-    let totalHits = $derived(results.reduce((s, r) => s + r.hitCount, 0));
     // Result lists are paged (issue #165): "lord" or H3068 is thousands of
     // cards, and mounting them in one flush froze the page for seconds.
     const PAGE_SIZE = 50;
@@ -63,6 +62,15 @@
     let strongsEntry = $state<LexiconEntry | null>(null);
     let strongsNote = $state<string | null>(null);
     let targets = $state<string[]>([]);
+    // How the numbers of the translations that answered were assigned
+    // (issue #576): some can say which verses match but not how often.
+    let answering = $state.raw<Capabilities[]>([]);
+    let allCounted = $derived(answering.every((t) => countsOccurrences(t.strongsTagging)));
+    let flatCount = $derived(strongsCountLine(results, answering));
+    function countIn(result: ConcordanceSearchResult): number {
+        const t = answering.find((a) => a.id === result.verse.translationId);
+        return countsOccurrences(t?.strongsTagging) ? result.hitCount ?? 0 : 0;
+    }
 
     // Lemma grouping (issue #27): groupedMode distinguishes "grouped search
     // ran" from the flat fallback for untagged translations. expandedGroups
@@ -99,6 +107,7 @@
         groupVisible = {};
         strongsEntry = null;
         strongsNote = null;
+        answering = [];
         groupedMode = false;
         lemmaGroups = [];
         groupedTotals = null;
@@ -131,9 +140,11 @@
         // Lemma GROUPING needs word-alignment spans, not just verse-level
         // lemmas: the WEB is tagged (derived, issue #134) but not aligned,
         // so it answers Strong's-number queries yet can't attribute an
-        // English word to a lemma.
-        const aligned = available.filter((t) => t.aligned).map((t) => t.id);
+        // English word to a lemma. Nor can one tagged per word type when the
+        // word is a small one like "the" (issue #576).
+        const aligned = available.filter((t) => groupsByOriginal(t, q)).map((t) => t.id);
         const selected = available.filter((t) => translations.includes(t.id));
+        const byId = (ids: string[]) => ids.flatMap((id) => available.find((t) => t.id === id) ?? []);
 
         let merged: ConcordanceSearchResult[];
         if (strongsId) {
@@ -152,13 +163,15 @@
             if (gen !== generation) return;
             strongsNote = strongsSearchNote(selected, chosen, fellBack, downloadable);
             targets = chosen;
+            answering = byId(chosen);
+            strongsNote = [strongsNote, strongsLimitNote(answering)].filter(Boolean).join(' ') || null;
             // Postings arrive after their translation's verses; until then that translation cannot answer
             const waiting = chosen.filter((tid) => !datasetStatus.isInstalled(strongsIndexDatasetId(tid)));
             if (waiting.length > 0) {
                 strongsNote = [strongsNote, `The Strong's index for ${waiting.join(', ')} is still installing - search again in a moment.`].filter(Boolean).join(' ');
             }
             const entry = (await getLexiconEntry(strongsId)) ?? null;
-            const perTranslation = await Promise.all(chosen.map((tid) => strongsSearch(tid, strongsId, testament)));
+            const perTranslation = await Promise.all(answering.map((t) => strongsSearch(t.id, strongsId, testament, t.strongsTagging)));
             if (gen !== generation) return;
             strongsEntry = entry;
             merged = perTranslation.flat();
@@ -170,13 +183,14 @@
                 // with the lexicon entry as the group header.
                 groupedMode = true;
                 targets = groupTargets;
-                strongsNote = wordStudyNote(selected, groupTargets, aligned);
+                answering = byId(groupTargets);
+                strongsNote = wordStudyNote(selected, groupTargets, aligned, q);
                 const perTranslation = await Promise.all(
-                    groupTargets.map((tid) => searchWordByLemma(tid, q, includeVariants, testament)),
+                    answering.map((t) => searchWordByLemma(t.id, q, includeVariants, testament, t.strongsTagging)),
                 );
                 if (gen !== generation) return;
                 const combined = mergeLemmaResults(perTranslation);
-                lemmaGroups = combined.groups;
+                lemmaGroups = sortGroups(combined.groups, answering);
                 groupedTotals = { hits: combined.totalHits, verses: combined.totalVerses, shared: combined.sharedHits };
                 if (combined.groups.length === 1) {
                     expandedGroups = new Set([groupKey(combined.groups[0])]);
@@ -191,8 +205,9 @@
                 lexiconExtras = lexResults.filter((e) => !covered.has(e.strongsNumber)).slice(0, 8);
                 return;
             }
-            // No aligned translation selected: flat scan of the English text.
-            strongsNote = wordStudyNote(selected, [], aligned);
+            // No selected translation can group the word: flat scan of the
+            // English text, whose counts depend on no tagging.
+            strongsNote = wordStudyNote(selected, [], aligned, q);
             targets = [...translations];
             const perTranslation = await Promise.all(translations.map((tid) => searchWord(tid, q, includeVariants, testament)));
             if (gen !== generation) return;
@@ -217,9 +232,9 @@
         expandedGroups = next;
     }
 
-    /** "loved 45×, love 12×, loveth 3×" - top surface forms of a group. */
+    /** "loved 45×, love 12×, loveth 3×" - top surface forms of a group, without counts where not every translation has them. */
     function formatSurfaces(surfaces: LexicalMatch[]): string {
-        const shown = surfaces.slice(0, 4).map((s) => `${s.surface} ${s.count}×`).join(', ');
+        const shown = surfaces.slice(0, 4).map((s) => (allCounted ? `${s.surface} ${s.count}×` : s.surface)).join(', ');
         return surfaces.length > 4 ? `${shown}, …` : shown;
     }
 
@@ -300,7 +315,7 @@
         {:else if groupedTotals !== null}
             {groupedTotals.hits} occurrence{groupedTotals.hits !== 1 ? 's' : ''} in {groupedTotals.verses} verse{groupedTotals.verses !== 1 ? 's' : ''}{#if taggedGroupCount > 0}&nbsp;· {taggedGroupCount} original word{taggedGroupCount !== 1 ? 's' : ''}{/if}
         {:else}
-            {totalHits} occurrence{totalHits !== 1 ? 's' : ''} in {totalVerses} verse{totalVerses !== 1 ? 's' : ''}
+            {flatCount}
         {/if}
     </p>
     {#if !searching && groupedTotals && groupedTotals.shared > 0}
@@ -314,7 +329,7 @@
     </SearchStatus>
 {:else if !query}
     <SearchStatus>
-        <p class="search-hint">Type a word to see every occurrence grouped by the original Hebrew or Greek word - or a Strong's number (H7225, G26) for its full concordance</p>
+        <p class="search-hint">Type a word to see every occurrence grouped by the original Hebrew or Greek word - or a Strong's number (H7225, G26) for the verses that carry it</p>
         <p class="search-hint-sub">8,674 Hebrew and 5,523 Greek lexicon entries back the groups</p>
     </SearchStatus>
 {:else}
@@ -348,24 +363,24 @@
                                     <span class="lex-translit">{group.entry.transliteration}</span>
                                 {/if}
                             {:else}
-                                <span class="untagged-label">No Strong's tag</span>
+                                <span class="untagged-label">{untaggedGroupText(answering).heading}</span>
                             {/if}
-                            <span class="hit-badge group-hits">{group.hitCount}×</span>
+                            <span class="hit-badge group-hits">{groupCountLabel(group, answering)}</span>
                         </div>
                         {#if group.entry}
                             <p class="lex-gloss">{group.entry.gloss}</p>
                         {:else if group.strongsId === null}
-                            <p class="lex-gloss">Occurrences the source leaves untagged - often words supplied by the translators.</p>
+                            <p class="lex-gloss">{untaggedGroupText(answering).text}</p>
                         {/if}
-                        <p class="group-surfaces">{formatSurfaces(group.surfaces)} · {group.results.length} verse{group.results.length === 1 ? '' : 's'}</p>
+                        <p class="group-surfaces">{formatSurfaces(group.surfaces)}{#if allCounted} · {group.results.length} verse{group.results.length === 1 ? '' : 's'}{/if}</p>
                     </button>
                     {#if expandedGroups.has(key)}
                         <div class="group-results">
                             {#if group.strongsId !== null}
-                                {@render occurrencesButton(group.strongsId, `Every ${group.strongsId} occurrence, all renderings`)}
+                                {@render occurrencesButton(group.strongsId, allCounted ? `Every ${group.strongsId} occurrence, all renderings` : `Verses with ${group.strongsId}`)}
                             {/if}
                             {#each group.results.slice(0, visibleIn(key)) as result (result.verse.id)}
-                                <VerseResultCard verse={result.verse} html={resultHtml(result)} hitCount={result.hitCount} showTranslation={targets.length > 1} />
+                                <VerseResultCard verse={result.verse} html={resultHtml(result)} hitCount={countIn(result)} showTranslation={targets.length > 1} />
                             {/each}
                             {@render showMore(group.results.length - visibleIn(key), () => showMoreInGroup(key))}
                         </div>
@@ -390,7 +405,7 @@
                                 {#if entry.description}
                                     <p class="lex-description">{entry.description}</p>
                                 {/if}
-                                {@render occurrencesButton(entry.strongsNumber, 'See every occurrence')}
+                                {@render occurrencesButton(entry.strongsNumber, allCounted ? 'See every occurrence' : 'See its verses')}
                             </div>
                         {/if}
                     </div>
@@ -403,7 +418,7 @@
         </SearchStatus>
     {:else}
         {#each results.slice(0, flatVisible) as result (result.verse.id)}
-            <VerseResultCard verse={result.verse} html={resultHtml(result)} hitCount={result.hitCount} showTranslation={targets.length > 1} />
+            <VerseResultCard verse={result.verse} html={resultHtml(result)} hitCount={countIn(result)} showTranslation={targets.length > 1} />
         {/each}
         {@render showMore(results.length - flatVisible, () => flatVisible += PAGE_SIZE)}
     {/if}

@@ -4,6 +4,7 @@
  * the roadmap and show as empty categories that say when they arrive, so
  * the section's shape is set before the milestones fill them.
  */
+import { countsOccurrences } from '@codex-scriptura/core';
 import type { ResourceDescriptor, Translation } from '@codex-scriptura/core';
 import { MILESTONES } from './roadmap';
 
@@ -39,6 +40,8 @@ export type LibraryItem = {
 export type LibraryFilter = 'all' | CorpusKind | 'installed';
 
 function taggingNote(t: Translation): string {
+    if (t.aligned && t.strongsTagging === 'word-type') return "Strong's by verse, word-aligned for main words only";
+    if (t.strongs && !countsOccurrences(t.strongsTagging)) return "Strong's by verse";
     if (t.aligned) return "Strong's, word-aligned";
     if (t.strongs) return "Strong's";
     if (t.strongsWithdrawn) return "Strong's numbers withdrawn as unreliable";

@@ -18,7 +18,7 @@ import { strongsIndexDatasetId, type DatasetManifest } from '@codex-scriptura/co
 import { dataDir, staticDataDir } from './core/paths.js';
 import { DATASETS } from './core/dataset-registry.js';
 import { GOLDEN_DATA_REQUIRED } from './core/golden.js';
-import { anchorShare, lemmaRecall, lemmaSets, shareBelow1000, wrongLanguage, type Anchor, type TaggedVerse } from './core/strongs-quality.js';
+import { anchorShare, lemmaRecall, lemmaSets, shareBelow1000, uniformRepeats, wrongLanguage, type Anchor, type TaggedVerse } from './core/strongs-quality.js';
 
 const processed = path.join(dataDir, 'processed');
 const translations = DATASETS.flatMap((d) => (d.translation ? [{ meta: d.translation, file: path.join(processed, d.file) }] : []));
@@ -71,6 +71,13 @@ const ANCHORS: Anchor[] = [
 const MIN_ANCHOR_SHARE = 0.8;
 const MIN_ANCHOR_SPANS = 50;
 
+/**
+ * Share of the words tagged more than once in a verse that carry the same
+ * numbers every time (issue #576). Measured 2026-12-22: DBY 100% of 100,622,
+ * KJV 83.6% of 12,906. Above the line the tagging is per word type.
+ */
+const PER_WORD_TYPE_UNIFORMITY = 0.95;
+
 for (const { meta, file } of translations) {
     const available = fs.existsSync(file);
     it.runIf(GOLDEN_DATA_REQUIRED)(`${path.basename(file)} was written by the pipeline`, () => expect(available, file).toBe(true));
@@ -118,6 +125,13 @@ for (const { meta, file } of translations) {
                 .map((r) => `"${r.word}" (${r.testament}): ${r.carrying} of ${r.spans} spans carry an expected number`);
             expect(bad).toEqual([]);
         });
+
+        // What may be counted and marked follows from it; how often a number is shown is in packages/db/src/strongs.golden.test.ts
+        if (meta.aligned) it('was tagged the way the registry says', () => {
+            const { repeated, share } = uniformRepeats(verses);
+            expect(repeated).toBeGreaterThan(1000);
+            expect({ share, tagging: share > PER_WORD_TYPE_UNIFORMITY ? 'word-type' : 'word' }).toEqual({ share, tagging: meta.strongsTagging });
+        });
     });
 }
 
@@ -130,7 +144,7 @@ describe.runIf(manifestAvailable || GOLDEN_DATA_REQUIRED)('the deploy manifest o
         const shipped = manifest.datasets.flatMap((d) => (d.translation ? [d.translation] : []));
         const indexes = manifest.datasets.filter((d) => d.id.startsWith('strongs-index:')).map((d) => d.id).sort();
         expect(indexes).toEqual(shipped.filter((t) => t.strongs).map((t) => strongsIndexDatasetId(t.id)).sort());
-        const flags = (t: { id: string; strongs?: boolean; aligned?: boolean; strongsWithdrawn?: boolean }) => ({ id: t.id, strongs: !!t.strongs, aligned: !!t.aligned, withdrawn: !!t.strongsWithdrawn });
+        const flags = (t: { id: string; strongs?: boolean; aligned?: boolean; strongsTagging?: string; strongsWithdrawn?: boolean }) => ({ id: t.id, strongs: !!t.strongs, aligned: !!t.aligned, tagging: t.strongsTagging ?? null, withdrawn: !!t.strongsWithdrawn });
         const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
         expect(shipped.map(flags).sort(byId)).toEqual(translations.map((t) => flags(t.meta)).sort(byId));
     });
