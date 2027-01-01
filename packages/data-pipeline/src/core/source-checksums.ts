@@ -19,8 +19,8 @@ export type AcceptedChecksum = {
 /** Keyed by path relative to data/texts/. */
 export const SOURCE_CHECKSUMS: Record<string, AcceptedChecksum> = {
     'eng-web.usfx.xml': { sha256: '5ffa2626f170a109a4a96afc90775c06f0821cb4ba81ed34e63663e085708d68', accepted: '2026-07-22' },
-    'eng-asv.usfx.xml': { sha256: '9ef16c59bdb0cb384fde04082e2e465176a54dbf47aa4758e4323d5d24aae37c', accepted: '2026-12-12' },
-    'eng-bsb.usfx.xml': { sha256: 'b8cdaf3e3a523e9aaa35ff7d70849f8e2116829cdc545dd10b57e1b968c52e5e', accepted: '2026-12-12' },
+    'eng-asv.usfx.xml': { sha256: '19682f70ac7749d3515322e796f9a2a92af38640b2b0b74b2f94188890b321e5', accepted: '2027-01-01' },
+    'eng-bsb.usfx.xml': { sha256: 'c5d88698f2b9d403c7e1bfbed71768c8734f95bb722b494d8da33a592edab09d', accepted: '2027-01-01' },
     'eng-ylt.usfx.xml': { sha256: '27a56597ee47d17dd76b1797dd257de8840a0d39eb9143d2ca07f97b5e281db1', accepted: '2026-07-22' },
     'eng-dby.usfx.xml': { sha256: '9993edecce9b6a9d624235e2ae35510c1c5642b6a69035b75085986ba190a2f1', accepted: '2026-07-22' },
     'openbible/cross_references.txt': { sha256: 'fdaae096aa1b1b4662031b035f4b616d2f9d71390407379f1a01322b4cbae5f7', accepted: '2026-12-22' },
