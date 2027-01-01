@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { loadRecords, notAWord, pageReadingProblems, recordProblems, refuseRecords, type Fields } from './catena-records.js';
 
 /**
  * One change the reader made or proposes. `span` names where on the page the changed characters were read
@@ -130,12 +131,25 @@ export const READER_FORMS_FILE = path.join(CORRECTIONS, 'catena-aurea.reader-for
 export const VERIFIED_TRANSFORMS_FILE = path.join(CORRECTIONS, 'catena-aurea.transforms-verified.json');
 
 export function loadReaderForms(file: string = READER_FORMS_FILE): ReaderForms {
-    const { italic, cuts, joins, lostHyphen } = JSON.parse(fs.readFileSync(file, 'utf-8')) as ReaderForms;
+    const tables = JSON.parse(fs.readFileSync(file, 'utf-8')) as ReaderForms & { _note?: string };
+    const known = Object.keys(NO_FORMS) as (keyof ReaderForms)[];
+    refuseRecords(file, [
+        ...Object.keys(tables).filter((name) => name !== '_note' && !Object.hasOwn(NO_FORMS, name)).map((name) => `table "${name}" is not one the reader has (${known.join(', ')})`),
+        ...known.filter((name) => !tables[name] || typeof tables[name] !== 'object').map((name) => `no table "${name}"`),
+    ]);
+    const { italic, cuts, joins, lostHyphen } = tables;
     return { italic, cuts, joins, lostHyphen };
 }
 
+const VERIFIED_FIELDS: Fields<VerifiedTransform> = { id: true, rule: true, item: true, leaf: true, span: true, from: true, to: true, verdict: true, reviewed: true, note: true };
+
+/** Recorded fields of each verified transform that are missing or of the wrong type, one line per record. The rule, the place and the change bind it to one occurrence, which the import checks (readerLog). */
+export function verifiedTransformProblems(verified: VerifiedTransform[], items?: string[]): string[] {
+    return recordProblems(verified, 'verified transform', VERIFIED_FIELDS, (v) => `${v.id}, ${v.rule} on leaf ${v.leaf}`, (v) => [...notAWord('verdict', v.verdict, ['apply', 'keep']), ...pageReadingProblems(v, { note: v.note }, items)]);
+}
+
 export function loadVerifiedTransforms(file: string = VERIFIED_TRANSFORMS_FILE): VerifiedTransform[] {
-    return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf-8')) as VerifiedTransform[]) : [];
+    return loadRecords(file, verifiedTransformProblems);
 }
 
 /** A form in the tables that the English lexicon knows: the tables may hold only forms that are no words. */

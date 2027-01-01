@@ -1,8 +1,8 @@
 {
-  "accepted": "2026-12-22",
+  "accepted": "2026-12-23",
   "corpus": {
-    "sha256": "398cc425d412152713e8814bdf7014dc0bc033c7c3e191efe340843510c030c0",
-    "bytes": 6867402,
+    "sha256": "b6f1825e4420d4b7a805e9ef0a222f4aa646e012babcb494b62930b51c8bc6d1",
+    "bytes": 6867403,
     "entries": 821
   },
   "ocrArchive": {
@@ -17,10 +17,10 @@
     "omissionsDeferred": [
       "catena-matt-15-32-38#2"
     ],
-    "lexicalFindings": 4697,
+    "lexicalFindings": 4696,
     "lexicalReviewed": 57,
     "differencesByShape": {
-      "word": 3979,
+      "word": 3978,
       "words-only-in-ours": 947,
       "spacing": 912,
       "reference": 758,

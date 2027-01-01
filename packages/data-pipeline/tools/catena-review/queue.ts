@@ -21,7 +21,8 @@ import { loadReaderForms, type Transform } from '../../src/importers/transform-l
 import { pageLines, scanMetrics } from '../../src/importers/djvu-xml.js';
 import { loadLineCorrections } from '../../src/importers/catena-corrections.js';
 import type { RapidOcrDocument } from '../../src/importers/rapidocr-json.js';
-import { lineStates, suggestionCounts, pageStatus, rankPages, unreadableProgress, checkPageReviews, reviewScope, marginRead, everQueued, reviewCoverage, type QueuePage, type FootnoteLine, type PageReview } from '../../src/catena-review-queue.js';
+import { lineStates, suggestionCounts, pageStatus, rankPages, unreadableProgress, loadFootnoteLines, loadPageReviews, reviewScope, marginRead, everQueued, reviewCoverage, type QueuePage } from '../../src/catena-review-queue.js';
+import { loadQuestions } from '../../src/catena-provenance.js';
 
 // A reader that stops early (head) closes the pipe: that is not an error
 process.stdout.on('error', (e: NodeJS.ErrnoException) => { if (e.code === 'EPIPE') process.exit(0); else throw e; });
@@ -46,17 +47,12 @@ for (const t of log) {
 
 const corrections = loadLineCorrections();
 // Open questions recorded against a leaf keep its page in the queue; the questions file is the only record of them
-const questionsFile = path.resolve(import.meta.dirname, '..', '..', 'corrections', 'catena-aurea.questions.json');
 const openQuestions = new Map<string, number>();
-for (const q of (fs.existsSync(questionsFile) ? JSON.parse(fs.readFileSync(questionsFile, 'utf-8')) : []) as { status: string; item: string; leaf: number }[]) {
+for (const q of loadQuestions()) {
     if (q.status === 'open') openQuestions.set(`${q.item}#${q.leaf}`, (openQuestions.get(`${q.item}#${q.leaf}`) ?? 0) + 1);
 }
-const record = <T>(name: string): T[] => {
-    const file = path.resolve(import.meta.dirname, '..', '..', 'corrections', name);
-    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf-8')) as T[] : [];
-};
-const footnoteLines = record<FootnoteLine>('catena-aurea.footnote-lines.json');
-const reviews = checkPageReviews(record<PageReview>('catena-aurea.page-reviews.json'));
+const footnoteLines = loadFootnoteLines();
+const reviews = loadPageReviews();
 for (const r of reviews) if (heldOut.has(`${r.item}#${r.leaf}`)) throw new Error(`[queue] a page review is recorded for a held-out benchmark page: ${r.item} ${r.leaf}`);
 const vocab = editionVocabulary(textsDir), forms = loadReaderForms();
 const pages: QueuePage[] = [];
