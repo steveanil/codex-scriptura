@@ -20,7 +20,7 @@ const DATASET = 'commentary:catena-aurea';
 const RESOURCE = 'catena-aurea';
 
 const server = await ensureServer();
-const { check, notMeasured, finish, abort } = makeChecker({ plan: 36 });
+const { check, notMeasured, finish, abort } = makeChecker({ plan: 37 });
 const ctx = await launch();
 const page = await ctx.newPage();
 const pageErrors = [];
