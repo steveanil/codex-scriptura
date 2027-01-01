@@ -381,9 +381,10 @@ export class PaneState {
         if (!silent) this.onAfterNavigate?.();
     }
 
-    /** The reader has been taken to a verse of the chapter on screen. `asked` as in WentTo. */
+    /** The reader has been taken to a verse of the chapter on screen. `asked` as in WentTo. An address made by hand may name none (#verse-abc). */
     goneTo(verse: number | string, asked = true): void {
-        this.wentTo = { verse: Number(verse), asked, nth: ++this.#goings };
+        const n = Number(verse);
+        if (Number.isInteger(n) && n > 0) this.wentTo = { verse: n, asked, nth: ++this.#goings };
     }
 
     // Asking for the passage already named is a no-op only with nothing in

@@ -379,6 +379,48 @@ describe('CommentaryPanel (issues #366, #537)', () => {
             await fireEvent.keyDown(document.body, { key: 'Escape' });
             expect(c.querySelector('.passage-outline')).not.toBeNull();
         });
+
+        it.each(['dialog', 'menu'])('one Escape closes the %s over it, and the next one closes the outline', async (role) => {
+            const c = await openAt(9);
+            const row = document.activeElement as HTMLElement;
+            const layer = document.createElement('div');
+            layer.setAttribute('role', role);
+            document.body.append(layer);
+            // Closed by a window listener of its own, with the focus left in the outline
+            window.addEventListener('keydown', () => layer.remove(), { once: true });
+            await fireEvent.keyDown(row, { key: 'Escape' });
+            expect([layer.isConnected, !!c.querySelector('.passage-outline')]).toEqual([false, true]);
+            await fireEvent.keyDown(row, { key: 'Escape' });
+            await vi.waitFor(() => expect(c.querySelector('.passage-outline')).toBeNull());
+        });
+
+        it('Escape in a field elsewhere that hands the focus back to it leaves it open', async () => {
+            const c = await openAt(9);
+            const row = document.activeElement as HTMLElement;
+            const field = document.createElement('input');
+            field.addEventListener('keydown', () => { field.remove(); row.focus(); });
+            document.body.append(field);
+            field.focus();
+            await fireEvent.keyDown(field, { key: 'Escape' });
+            expect([!!c.querySelector('.passage-outline'), document.activeElement === row]).toEqual([true, true]);
+        });
+
+        it('another commentary chosen in it leaves it at the top, where its selector is, with one Tab stop among the other rows', async () => {
+            manifest = asManifest([[DATASET, RESOURCE, 'Catena Aurea'], ['commentary:haydock', 'haydock', 'Haydock']]);
+            await receipt('commentary:haydock');
+            for (let v = 1; v <= 12; v++) await db.commentaryEntries.put(toCommentaryEntry({ id: `haydock-${v}`, startRef: `Mark.1.${v}`, endRef: `Mark.1.${v}`, content: `> Verse ${v}.\n\nA note.` }, 'haydock'));
+            const c = await openAt(9);
+            await fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' });
+            q(c, '.passage-scroll').scrollTop = 0;
+            const select = c.querySelector('select')!;
+            select.focus();
+            select.value = 'haydock';
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+            await vi.waitFor(() => expect(rows(c)[8]).toBe('haydock-9'));
+            await new Promise((r) => setTimeout(r, 20));
+            expect(q(c, '.passage-scroll').scrollTop).toBe(0);
+            expect([...c.querySelectorAll<HTMLElement>('.outline-row')].filter((r) => r.tabIndex === 0).map((r) => r.dataset.entry)).toEqual(['haydock-9']);
+        });
     });
 
     describe('the notice for a verse no passage covers lasts until the reader\'s next change', () => {
@@ -668,6 +710,58 @@ describe('CommentaryPanel (issues #366, #537)', () => {
             const { container, rerender } = await open(16, [2]);
             await rerender({ chapter: 15, selectedVerses: [] });
             await settled(container, 15, BEFORE, 0);
+        });
+    });
+
+    describe('the same line when the paragraphs have another height on the return (issue #635)', () => {
+        // jsdom lays nothing out: paragraphs as tall as the test says, under a lemma of 100px, in a view that starts at 0
+        let tall = 100;
+        beforeEach(async () => {
+            tall = 100;
+            vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+                const view = this.closest('.passage-scroll');
+                const i = view ? [...view.querySelectorAll('.entry .commentary > p')].indexOf(this) : -1;
+                const top = i < 0 ? 0 : 100 + i * tall - view!.scrollTop;
+                return { top, bottom: top + tall, height: tall } as DOMRect;
+            });
+            await addEntry('catena-john-1-1', 'John.1.1', 'John.1.2', `> In the beginning.\n\n${Array.from({ length: 12 }, (_, i) => `**Fixture Father.** Paragraph ${i}.`).join('\n\n')}`);
+            await receipt(DATASET);
+        });
+        afterEach(() => vi.restoreAllMocks());
+
+        /** Scroll to `y`, go to another chapter, have every paragraph two and a half times as tall, and come back. */
+        async function overAndBack(y: number) {
+            const { container, rerender } = mount();
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            q(container, '.passage-scroll').scrollTop = y;
+            await fireEvent.scroll(q(container, '.passage-scroll'));
+            await rerender({ chapter: 2 });
+            await vi.waitFor(() => expect(container.textContent).toContain('This commentary has nothing on John 2.'));
+            tall = 250;
+            await rerender({ chapter: 1 });
+            await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+            await new Promise((r) => setTimeout(r, 20));
+            return q(container, '.passage-scroll').scrollTop;
+        }
+
+        it('another chapter and back: as far into the paragraph, not as many pixels', async () => {
+            expect(await overAndBack(100 + 8 * 100 + 60)).toBe(100 + 8 * 250 + 150);
+        });
+
+        it('the gap above a paragraph is no part of it and stays what it was', async () => {
+            expect(await overAndBack(60)).toBe(60);
+        });
+
+        it('hidden and shown: the same', async () => {
+            const onSave = vi.fn<(p: CommentaryPlace) => void>();
+            const first = mount({ onSave });
+            await vi.waitFor(() => expect(refs(first.container)).toEqual(['catena-john-1-1']));
+            q(first.container, '.passage-scroll').scrollTop = 960;
+            await fireEvent.scroll(q(first.container, '.passage-scroll'));
+            first.unmount();
+            tall = 250;
+            const { container } = mount({ saved: onSave.mock.lastCall![0] });
+            await vi.waitFor(() => expect(q(container, '.passage-scroll')?.scrollTop).toBe(100 + 8 * 250 + 150));
         });
     });
 
@@ -1070,7 +1164,8 @@ describe('CommentaryPanel (issues #366, #537)', () => {
                 const tall = (p: Element) => (p.textContent!.includes('longer') ? 300 : 100);
                 const i = all.indexOf(this);
                 const top = i < 0 ? 0 : 100 + all.slice(0, i).reduce((sum, p) => sum + tall(p), 0) - view!.scrollTop;
-                return { top, bottom: top + (i < 0 ? 100 : tall(this)) } as DOMRect;
+                const height = i < 0 ? 100 : tall(this);
+                return { top, bottom: top + height, height } as DOMRect;
             });
         });
         afterEach(() => vi.restoreAllMocks());
@@ -1081,6 +1176,7 @@ describe('CommentaryPanel (issues #366, #537)', () => {
             ['adds a paragraph above', paragraphs.toSpliced(2, 0, ADDED), 920],
             ['takes a paragraph above away', paragraphs.toSpliced(2, 1), 720],
             ['corrects the paragraph itself', paragraphs.with(7, '**Fixture Father.** Paragraph 7, corrected.'), 820],
+            ['adds to the paragraph itself', paragraphs.with(7, '**Fixture Father.** Paragraph 7, now longer.'), 820],
         ])('%s', async (_what, next, at) => {
             await addEntry('catena-john-1-4', 'John.1.4', 'John.1.4', text(paragraphs));
             await receipt(DATASET);

@@ -21,7 +21,7 @@ import { atRest, BASE, ensureServer, launch, letTimersRun, makeChecker, openOutl
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const server = await ensureServer();
-const { check, finish } = makeChecker({ plan: 99 });
+const { check, finish } = makeChecker({ plan: 102 });
 const ctx = await launch();
 await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
 const page = await ctx.newPage();
@@ -907,6 +907,60 @@ await waitPassage('catena-john-1-1');
 await settle();
 now635 = await held635();
 check('the next chapter and back: the same', now635.ok, now635.told);
+// The text breaks into other lines on the return, so the line is known by its letters: the one under a point near the top of the view
+const letterAtTop = () => page.locator(SCROLL).evaluate((el) => {
+    const view = el.getBoundingClientRect(), paragraphs = [...el.querySelectorAll('.entry .commentary > p')];
+    const at = document.caretRangeFromPoint(view.left + view.width / 2, view.top + 12);
+    const n = paragraphs.findIndex((p) => p.contains(at.startContainer));
+    at.setStart(paragraphs[n], 0);
+    return { n, letters: at.toString().length };
+});
+/** How many lines below the top of the view that letter is now. */
+const linesDown = ({ n, letters }) => page.locator(SCROLL).evaluate((el, [n, letters]) => {
+    const p = el.querySelectorAll('.entry .commentary > p')[n], walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+    for (let t, left = letters; (t = walker.nextNode()); left -= t.length) {
+        if (left >= t.length) continue;
+        const range = document.createRange();
+        range.setStart(t, left);
+        range.setEnd(t, left + 1);
+        return (range.getBoundingClientRect().top - el.getBoundingClientRect().top) / parseFloat(getComputedStyle(p).lineHeight);
+    }
+    return NaN;
+}, [n, letters]);
+/** Most of the way down the longest paragraph, where a place kept in pixels is furthest off. */
+async function deepInTheLongest() {
+    const dy = await page.locator(SCROLL).evaluate((el) => {
+        const p = [...el.querySelectorAll('.entry .commentary > p')].reduce((a, b) => (b.textContent.length > a.textContent.length ? b : a)).getBoundingClientRect();
+        return p.top + p.height * 0.8 - el.getBoundingClientRect().top;
+    });
+    await wheelPassage(dy);
+    return letterAtTop();
+}
+async function dragRail(dx) {
+    const handle = await page.locator('.rail-resize-handle').boundingBox();
+    await page.mouse.move(handle.x + 2, 400);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + 2 + dx, 400, { steps: 5 });
+    await page.mouse.up();
+    await settle();
+}
+const textSize = (size) => page.evaluate((size) => { document.documentElement.style.fontSize = size; }, size).then(settle);
+for (const [what, change, undo] of [['the rail 160 px wider', () => dragRail(-160), () => dragRail(160)], ['the text at 125%', () => textSize('125%'), () => textSize('')]]) {
+    const letter = await deepInTheLongest(), from = await linesDown(letter);
+    await page.click('#next-chapter');
+    await readerAt('John', 2);
+    await waitPassage('catena-john-2-1-4');
+    await change();
+    await page.click('#prev-chapter');
+    await readerAt('John', 1);
+    await waitPassage('catena-john-1-1');
+    await settle();
+    const now = await linesDown(letter);
+    check(`the next chapter and back, ${what} in between: within a line and a half of where it was`, Math.abs(now - from) <= 1.5, `${from.toFixed(1)} -> ${now.toFixed(1)} lines down the view`);
+    await undo();
+}
+await wheelPassage(-20000);
+await wheelPassage(900);
 await paletteTo('isa 7:14', 'Isa', 7);
 await page.goBack();
 await readerAt('John', 1);
@@ -954,6 +1008,17 @@ const currentRow = () => page.evaluate(() => {
     const r = row.getBoundingClientRect();
     return { id: row.dataset.entry, inView: r.top >= view.top - 1 && r.bottom <= view.bottom + 1, focus: document.activeElement === row, at: Math.round(r.top - view.top) };
 });
+await clickAt(`${PANEL} .passage-ref`);
+await page.waitForFunction(() => document.activeElement?.closest('.outline-row'));
+await page.keyboard.press('ArrowDown');
+await page.keyboard.press('Control+k');
+await page.waitForFunction(() => document.activeElement?.classList.contains('palette-input'), null, { timeout: 15000 });
+await page.keyboard.press('Escape');
+await settle();
+const underPalette = await rowInFocus();
+await page.keyboard.press('Escape');
+await settle();
+check('the palette opened over the outline: one Escape closes it and gives the focus back to the row, the next one closes the outline', underPalette === 'catena-luke-1-71' && await passageOnShow(page) === 'catena-luke-1-70' && await focusedRef(), `${underPalette}, then ${await passageOnShow(page)}`);
 const outlines = [];
 for (const [width, height] of [[1440, 900], [390, 844], [320, 568]]) {
     await page.setViewportSize({ width, height });

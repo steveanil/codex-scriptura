@@ -2,7 +2,8 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
-import type { DatasetManifest } from '@codex-scriptura/core';
+import { toCommentaryEntry, type DatasetManifest } from '@codex-scriptura/core';
+import { db } from '@codex-scriptura/db';
 
 // "Open commentary" from outside the rail (issue #570): the tab opens at once,
 // and focus goes into the panel when its list of commentaries has been read,
@@ -15,6 +16,7 @@ vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
 import ReaderPane from './ReaderPane.svelte';
 import { PaneState } from '$lib/stores/splitPanes.svelte';
+import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
 
 globalThis.ResizeObserver ??= class {
     observe() {}
@@ -71,6 +73,26 @@ function watchListeners() {
     vi.spyOn(window, 'removeEventListener').mockImplementation((...a: Parameters<typeof remove>) => { if (watched(a[0])) live.delete(a[0]); remove(...a); });
     return live;
 }
+
+describe('ReaderPane tells its commentary where the reader went (issue #635)', () => {
+    it('a commentary opened after going to John 3:16 begins at the passage on it', async () => {
+        vi.useRealTimers();
+        datasetStatus.watch();
+        const entry = (verse: number) => toCommentaryEntry({ id: `fx-${verse}`, startRef: `John.3.${verse}`, endRef: `John.3.${verse}`, content: `> Verse ${verse}.\n\nA note.` }, 'catena-aurea');
+        await db.commentaryEntries.bulkPut([entry(1), entry(16)]);
+        await db.datasets.put({ id: 'commentary:catena-aurea', version: 'v1', contentHash: 'a'.repeat(64), installedAt: 1, recordCount: 2, resourceId: 'catena-aurea' });
+        try {
+            const { pane, ask } = mount();
+            pane.goneTo(16);
+            ask();
+            answer.arrives(CATENA);
+            await vi.waitFor(() => expect(document.querySelector<HTMLElement>('.commentary-panel .entry')?.dataset.entry).toBe('fx-16'));
+        } finally {
+            await db.commentaryEntries.clear();
+            await db.datasets.clear();
+        }
+    });
+});
 
 describe('ReaderPane openCommentaryAndFocus (issue #570)', () => {
     it('focuses the passage reference when the list is read, however long that takes', async () => {

@@ -665,10 +665,22 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
             expect(wentTo(0)).toBeUndefined();
         });
 
-        it('is not noted for a chapter the pane fell back from', async () => {
+        it('is not noted for a chapter the pane fell back from, when the reader opens either', async () => {
             await boot(['KJV:Gen.1']);
             await router('?book=Ps&chapter=9#verse-7');
             expect(locations()).toEqual(['KJV:Ps.1']);
+            expect(wentTo()).toBeUndefined();
+            cleanup();
+            window.history.replaceState(null, '', '/read?book=Ps&chapter=9#verse-7');
+            await boot(['KJV:Ps.1']);
+            await settle();
+            expect(wentTo()).toBeUndefined();
+        });
+
+        it.each(['abc', '14-18', '', '0'])('an address made by hand with #verse-%s names none', async (made) => {
+            window.history.replaceState(null, '', `/read?book=Ps&chapter=3#verse-${made}`);
+            await boot(['KJV:Ps.3']);
+            await settle();
             expect(wentTo()).toBeUndefined();
         });
     });

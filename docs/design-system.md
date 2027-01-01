@@ -411,14 +411,17 @@ the column.
   being read its scroll position stays. **The place in each chapter is
   kept** (#635), passage and scroll position, while the panel is in others:
   a cross-reference and Back, or the next chapter and back, return to the
-  line. It lives in the tab, so it goes with the tab and with the page.
+  line, and to within about a line of it when the phone was turned, the
+  rail resized or the text enlarged while the panel was away. It lives in
+  the tab, so it goes with the tab and with the page.
   **Going to a verse** by the palette, the passage picker, a search result
   or a link selects nothing, but counts as selecting it does: a commentary
   opened there begins on that verse, and one on show follows. It comes
   after a selection and before a kept place. A reference followed to
   another chapter counts too; inside the chapter it does not, since the
   reader is looking something up, and neither does the browser's Back,
-  which is a return. Clearing or narrowing the selection,
+  which is a return. Turning Follow on goes to a selection only, not to a
+  verse gone to while it was off. Clearing or narrowing the selection,
   highlighting, copying and a verse inside the passage being read move
   nothing, scroll position included. A word lookup never moves the panel:
   the reader counts the second click of a double-click, which puts the
@@ -457,7 +460,8 @@ the column.
   in the middle of the view unless the first screen has it, with the focus
   on it. The rows are one Tab stop; the arrows, Home and End go through
   them. Escape, the reference and the current row all go back to the line
-  being read, the focus on the reference. Choosing another commentary
+  being read, the focus on the reference. A menu, picker or palette open
+  over it takes the Escape first. Choosing another commentary
   keeps the outline, and its selector, open.
 
   The panel names no commentary: it lists what the manifest carries

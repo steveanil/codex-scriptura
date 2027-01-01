@@ -560,6 +560,25 @@ describe('a verse the reader has gone to without selecting it (#635)', () => {
         expect(step(byHand, wentTo(12, true, 2), matt1).place.passageId).toBe('m1-12-15');
     });
 
+    it('is answered once: a verse selected and cleared since does not bring the panel back to it', () => {
+        const went = step(at('m1-1', { answered: reader(), top }), wentTo(12), matt1).place;
+        const byHand = { ...choosePassage(went, 'm1-9-11'), top };
+        const chosen = step(byHand, { ...wentTo(12), verses: [10] }, matt1).place;
+        expect(step(chosen, wentTo(12), matt1).place).toMatchObject({ passageId: 'm1-9-11', top });
+    });
+
+    it('with a verse selected as well while the panel was away, the selected one leads', () => {
+        const place = at('m1-1', { answered: reader(), top });
+        expect(step(place, { ...wentTo(3), verses: [12] }, matt1).place.passageId).toBe('m1-12-15');
+    });
+
+    it('of two passages on the verse, the one the chapter was left at, at its line', () => {
+        const two = [P('a', 'Matt.1.14'), P('b', 'Matt.1.14')];
+        const away = step(answerReader(at('b', { answered: reader(), top }), reader([], 'Luke', 3), two).place, reader([], 'Luke', 3), luke3).place;
+        const back = answerReader(away, wentTo(14), luke3).place;
+        expect(step(back, wentTo(14), two).place).toMatchObject({ passageId: 'b', top });
+    });
+
     it('a verse of the passage being read moves nothing, and one no passage covers is named', () => {
         const place = at('m1-12-15', { answered: reader(), top });
         expect(step(place, wentTo(13), matt1)).toMatchObject({ place: { passageId: 'm1-12-15', top }, uncovered: null });
@@ -604,6 +623,7 @@ describe('saving', () => {
         expect(samePlace(a, { ...a, answered: reader([2]), top: { block: 1, offset: 2 } })).toBe(true);
         expect(samePlace({ ...a, top: { block: 1, offset: 3 } }, a)).toBe(false);
         expect(samePlace({ ...a, top: null }, a)).toBe(false);
+        expect(samePlace({ ...a, top: { block: 1, offset: 2, height: 90 } }, a)).toBe(false);
         expect(samePlace({ ...a, passageId: 'm1-2' }, a)).toBe(false);
         expect(samePlace({ ...a, answered: reader([2, 3]) }, a)).toBe(false);
         expect(samePlace({ ...a, following: false }, a)).toBe(false);

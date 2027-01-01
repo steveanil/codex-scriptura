@@ -28,8 +28,8 @@ export type CommentaryPlace = {
     /** The reader's place last taken into account, so a change made while the panel was not mounted is still answered once. */
     answered: ReaderPlace | null;
     outline: boolean;
-    /** The block at the top of the view and how far it is scrolled past. */
-    top: { block: number; offset: number } | null;
+    /** The block at the top of the view, how far it is scrolled past, and how high it was: a turned phone or larger text makes it another height. */
+    top: { block: number; offset: number; height?: number } | null;
     /** Where each chapter of this commentary was being read when the panel went on to another chapter, by "John.1". */
     left?: Record<string, { passageId: string; top: CommentaryPlace['top'] }>;
 };
@@ -194,13 +194,15 @@ export function readerLine(place: CommentaryPlace, reader: ReaderPlace | null, p
     return target && target.id !== place.passageId ? { kind: 'selected', passageId: target.id } : null;
 }
 
+export const sameTop = (a: CommentaryPlace['top'], b: CommentaryPlace['top']) => a?.block === b?.block && a?.offset === b?.offset && a?.height === b?.height;
+
 /** Whether two places are the same in every field, so the panel saves only a real change. */
 export function samePlace(a: CommentaryPlace, b: CommentaryPlace | null): boolean {
     if (!b) return false;
     const answeredSame = a.answered === b.answered || (!!a.answered && !!b.answered && sameReader(a.answered, b.answered));
     return a.resourceId === b.resourceId && a.following === b.following && a.book === b.book && a.chapter === b.chapter
         && a.passageId === b.passageId && !!a.arriving === !!b.arriving && a.outline === b.outline && answeredSame
-        && a.top?.block === b.top?.block && a.top?.offset === b.top?.offset && a.left === b.left;
+        && sameTop(a.top, b.top) && a.left === b.left;
 }
 
 /**

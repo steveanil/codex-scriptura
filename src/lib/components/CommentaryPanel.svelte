@@ -6,7 +6,7 @@
     import { retryDataset } from '$lib/seed';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import {
-        answerReader, choosePassage, chooseResource, joinReader, lemmaPreview, newPlace, passageNames, rangeLabel, readerLine, resolvePassage, samePlace, sameReader, selectedPassages, takeBack,
+        answerReader, choosePassage, chooseResource, joinReader, lemmaPreview, newPlace, passageNames, rangeLabel, readerLine, resolvePassage, samePlace, sameReader, sameTop, selectedPassages, takeBack,
         type CommentaryPlace, type LastChange, type ReaderPlace, type WentTo,
     } from '$lib/commentary-reading';
     import DatasetGate from './DatasetGate.svelte';
@@ -176,7 +176,8 @@
                     if (view !== shown) return;
                     const blocks = blocksOf(el!);
                     const moved = blocks[top.block]?.textContent === words ? -1 : blocks.findIndex((b) => b.textContent === words);
-                    toBlock(el!, moved < 0 ? top : { ...top, block: moved });
+                    // No height: the width is as it was, and a paragraph that changed itself is another length for that reason
+                    toBlock(el!, { block: moved < 0 ? top.block : moved, offset: top.offset });
                 });
             },
             (err) => { if (newest) loaded = { key, error: String(err) }; },
@@ -353,8 +354,14 @@
         e.preventDefault();
         to?.querySelector<HTMLElement>('.outline-row')?.focus();
     }
+    // One Escape closes one thing. A menu or dialog closes itself, and may have by the time this listener runs, so
+    // whether one is open is looked up before any of them, as ReaderPane does.
+    let escapeTaken = false;
+    function beforeEscape(e: KeyboardEvent) {
+        if (e.key === 'Escape') escapeTaken = !!document.querySelector('[role="dialog"], [role="menu"]');
+    }
     function closeOutlineOnEscape(e: KeyboardEvent) {
-        if (e.key !== 'Escape' || e.defaultPrevented || !place.outline || !outlineShown || !panel?.contains(document.activeElement)) return;
+        if (e.key !== 'Escape' || escapeTaken || !place.outline || !outlineShown || !panel?.contains(e.target as Node)) return;
         e.preventDefault();
         toggleOutline();
         focusRef();
@@ -381,11 +388,14 @@
         const viewTop = el.getBoundingClientRect().top;
         const blocks = blocksOf(el);
         const i = blocks.findIndex((b) => b.getBoundingClientRect().bottom > viewTop);
-        return i < 0 ? null : { block: i, offset: Math.round(viewTop - blocks[i].getBoundingClientRect().top) };
+        if (i < 0) return null;
+        const box = blocks[i].getBoundingClientRect();
+        return { block: i, offset: Math.round(viewTop - box.top), height: box.height };
     }
-    function toBlock(el: HTMLElement, top: NonNullable<CommentaryPlace['top']>) {
-        const b = blocksOf(el)[top.block];
-        if (b) el.scrollTop += b.getBoundingClientRect().top - el.getBoundingClientRect().top + top.offset;
+    /** The same line: as far into the block as it was, whatever its height is now. A gap above the block is no part of it. */
+    function toBlock(el: HTMLElement, { block, offset, height }: NonNullable<CommentaryPlace['top']>) {
+        const box = blocksOf(el)[block]?.getBoundingClientRect();
+        if (box) el.scrollTop += box.top - el.getBoundingClientRect().top + (height && offset > 0 ? offset * box.height / height : offset);
     }
     /** The outline opens at the passage being read: its row in the middle of the view, unless the first screen has it. */
     function toRow(el: HTMLElement) {
@@ -439,7 +449,7 @@
         if (pendingTop === undefined) return;
         const top = pendingTop;
         pendingTop = undefined;
-        if (top?.block !== place.top?.block || top?.offset !== place.top?.offset) place = { ...place, top };
+        if (!sameTop(top, place.top)) place = { ...place, top };
     }
 
     // ─── Saving: a copy goes to the tab whenever a field really changes, and once more on the way out ───
@@ -463,7 +473,7 @@
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path {d} /></svg>
 {/snippet}
 
-<svelte:window onkeydown={closeOutlineOnEscape} />
+<svelte:window onkeydowncapture={beforeEscape} onkeydown={closeOutlineOnEscape} />
 
 <div class="commentary-panel" bind:this={panel}>
     {#if catalogFailed || catalog === null || !current}
