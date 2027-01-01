@@ -4,8 +4,9 @@
  */
 import { hexToRgb, relativeLuminance } from './color';
 
-/** Fallbacks for environments without a stylesheet (tests, SSR); the browser reads the real tokens. */
+/** The dark theme's page. A constant that a test holds to app.css: see themeBackground. */
 export const DARK_BG = '#0f1319';
+/** Fallbacks for environments without a stylesheet (tests, SSR); the browser reads the real tokens. */
 export const LIGHT_BG = '#faf9fc';
 export const LIGHT_HOVER_BG = '#eeedf4';
 export const AA_TEXT = 4.5;
@@ -13,26 +14,26 @@ export const AA_TEXT = 4.5;
 let probe: HTMLElement | null = null;
 
 /**
- * A colour token of a theme as app.css defines it right now. The
- * [data-theme] selector matches any element, so a detached probe carrying
- * the attribute resolves that theme's value without switching the page.
+ * A colour token of the light theme as app.css defines it right now. The
+ * [data-theme="light"] selector matches any element, so a hidden probe
+ * carrying the attribute resolves its value without switching the page.
  */
-function themeToken(theme: 'dark' | 'light', token: string, fallback: string): string {
+function lightToken(token: string, fallback: string): string {
     if (typeof document === 'undefined') return fallback;
     if (!probe) {
         probe = document.createElement('div');
         probe.hidden = true;
         probe.setAttribute('aria-hidden', 'true');
+        probe.dataset.theme = 'light';
         document.body.appendChild(probe);
     }
-    if (theme === 'light') probe.dataset.theme = 'light';
-    else delete probe.dataset.theme;
     const v = getComputedStyle(probe).getPropertyValue(token).trim();
     return isHex(v) ? v : fallback;
 }
 
+/** app.css gives the dark tokens to :root only, so in a light page no element has them and they cannot be read. */
 export function themeBackground(theme: 'dark' | 'light'): string {
-    return themeToken(theme, '--color-bg', theme === 'dark' ? DARK_BG : LIGHT_BG);
+    return theme === 'dark' ? DARK_BG : lightToken('--color-bg', LIGHT_BG);
 }
 
 /**
@@ -40,7 +41,7 @@ export function themeBackground(theme: 'dark' | 'light'): string {
  * row. An accent that holds AA here holds it on every lighter surface.
  */
 export function lightAccentSurface(): string {
-    return themeToken('light', '--color-bg-hover', LIGHT_HOVER_BG);
+    return lightToken('--color-bg-hover', LIGHT_HOVER_BG);
 }
 
 export function contrastRatio(fg: string, bg: string): number {

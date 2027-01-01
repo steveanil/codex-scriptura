@@ -112,7 +112,7 @@
         background: var(--color-bg-hover);
     }
     .toolbar-btn.active {
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         background: var(--color-accent-subtle);
         border-color: var(--color-accent);
         font-weight: 600;

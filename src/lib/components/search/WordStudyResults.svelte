@@ -514,7 +514,7 @@
     .hit-badge {
         font-size: var(--font-size-xs);
         font-weight: 700;
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         background: var(--color-accent-subtle);
         border-radius: var(--radius-pill);
         padding: 1px 6px;
@@ -577,15 +577,15 @@
     }
     .lex-hebrew {
         background: rgba(139, 92, 246, 0.12);
-        color: #7c3aed;
+        color: #6d28d9;
     }
     :global([data-theme="dark"]) .lex-hebrew {
         background: rgba(139, 92, 246, 0.2);
-        color: #a78bfa;
+        color: #ab90fa;
     }
     .lex-greek {
         background: rgba(14, 165, 233, 0.12);
-        color: #0284c7;
+        color: #0369a1;
     }
     :global([data-theme="dark"]) .lex-greek {
         background: rgba(14, 165, 233, 0.2);
@@ -652,7 +652,7 @@
         background: var(--color-accent-subtle);
         border: 1px solid transparent;
         border-radius: var(--radius-sm);
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         font-family: var(--font-ui);
         font-size: var(--font-size-xs);
         font-weight: 600;
@@ -661,7 +661,7 @@
     }
     .lex-occ-btn:hover {
         background: color-mix(in srgb, var(--color-accent) 24%, transparent);
-        color: var(--color-accent-hover);
+        color: var(--color-text-primary);
     }
 
     /* ── Lemma groups (issue #27) ── */
@@ -705,6 +705,7 @@
         border-radius: var(--radius-sm);
         margin-bottom: var(--space-1);
     }
+    .strongs-entry-card .lex-strongs { color: var(--color-text-primary); }
     .strongs-note {
         font-size: var(--font-size-xs);
         color: var(--color-text-muted);
