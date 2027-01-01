@@ -62,9 +62,12 @@
 
     // ── Indexes ───────────────────────────────────────────
     // Full Text reads them; the pills and the placeholder show their state.
+    // Loading one holds up the page, and a Strong's number is looked up
+    // without them, so an address with a number does not wait for it.
     const indexes = new SearchIndexSet();
+    let numberOnly = $derived(searchMode === 'concordance' && parseStrongsQuery(query) !== null);
     $effect(() => {
-        if (!translationsLoaded) return;
+        if (!translationsLoaded || numberOnly) return;
         const ids = [...selectedTranslations];
         untrack(() => indexes.sync(ids));
     });
