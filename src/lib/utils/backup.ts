@@ -28,10 +28,9 @@ export async function snapshotBackup(): Promise<Backup> {
     });
 }
 
-/** Writes the file through a download link and records the time. */
-export async function exportBackup(): Promise<BackupSummary> {
-    const backup = await snapshotBackup();
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+/** Hands the text to the browser as a backup file, through a download link. */
+export function saveBackupFile(text: string): void {
+    const blob = new Blob([text], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -40,6 +39,12 @@ export async function exportBackup(): Promise<BackupSummary> {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Writes the file and records the time. */
+export async function exportBackup(): Promise<BackupSummary> {
+    const backup = await snapshotBackup();
+    saveBackupFile(JSON.stringify(backup, null, 2));
     await setKv(LAST_EXPORT_KEY, backup.exportedAt);
     return summarize(backup);
 }

@@ -478,7 +478,8 @@ async function reconcileWanted(catalog: TranslationCatalogEntry[], active: strin
         if (installed.length > 0) {
             wanted = wanted.filter((id) => installed.includes(id) || id === active || !DEFAULT_WANTED.includes(id));
         } else if (!catalog.some((m) => wanted.includes(m.id))) {
-            wanted = [...DEFAULT_WANTED];
+            // Settings without a text: the database was lost and the settings came back from the copy (issue #633)
+            wanted = active && catalog.some((m) => m.id === active) ? [active] : [...DEFAULT_WANTED];
         }
         if (wanted.join() !== stored?.join()) await setKv(WANTED_KV, wanted);
         return { wanted, installed };

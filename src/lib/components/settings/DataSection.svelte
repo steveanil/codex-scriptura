@@ -104,7 +104,7 @@
 </script>
 
 <SettingsCard id="data" kicker="Data">
-    <p class="note">Annotations, highlights, themes and reading position live in this browser. A backup file is the only thing that survives a cleared profile or a new machine.</p>
+    <p class="note">Annotations, highlights, themes and reading position live in this browser. Where the browser allows it, the app keeps an automatic copy beside them, in case the browser loses its database; clearing the site's data removes both. A backup file is the only thing that survives a cleared profile or a new machine.</p>
 
     <SettingRow label="Export backup" hint={`Annotations, tags, saved searches, settings and the scratch pad as one file.${annotationCount !== null ? ` ${plural(annotationCount, 'annotation')} · last export ${formatDate(lastExport)}.` : ''}`}>
         <Button variant="primary" onclick={doExport} loading={exporting}>Export…</Button>

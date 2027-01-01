@@ -11,6 +11,8 @@ const seed = vi.hoisted(() => ({
     CriticalSeedError: class CriticalSeedError extends Error {},
 }));
 vi.mock('$lib/seed', () => seed);
+const copy = vi.hoisted(() => ({ restoreLostReader: vi.fn<() => Promise<void>>(), keepReaderCopy: vi.fn<() => Promise<void>>() }));
+vi.mock('$lib/reader-copy', () => copy);
 vi.mock('$lib/components/CommandPalette.svelte', async () => ({ default: (await import('../../tests/stubs/reader/EmptyStub.svelte')).default }));
 vi.mock('$lib/components/GenealogyTreeModal.svelte', async () => ({ default: (await import('../../tests/stubs/reader/EmptyStub.svelte')).default }));
 
@@ -39,6 +41,8 @@ beforeEach(() => {
     seed.seedCritical.mockResolvedValue();
     seed.seedEnhancements.mockResolvedValue();
     seed.resumeEnhancements.mockResolvedValue();
+    copy.restoreLostReader.mockResolvedValue();
+    copy.keepReaderCopy.mockResolvedValue();
 });
 afterEach(() => {
     cleanup();
@@ -67,6 +71,7 @@ describe('the app shell', () => {
         render(Layout, { children });
         await screen.findByText('the reader');
         await vi.waitFor(() => expect(listening.map(([type]) => type)).toContain('online'));
+        await vi.waitFor(() => expect(seed.seedEnhancements).toHaveBeenCalledTimes(1));
 
         visibility = 'hidden';
         window.dispatchEvent(new Event('online'));
@@ -80,6 +85,7 @@ describe('the app shell', () => {
         render(Layout, { children });
         await screen.findByText('the reader');
         await vi.waitFor(() => expect(listening.map(([type]) => type)).toContain('online'));
+        await vi.waitFor(() => expect(seed.seedEnhancements).toHaveBeenCalledTimes(1));
         const turn = (state: DocumentVisibilityState) => { visibility = state; document.dispatchEvent(new Event('visibilitychange')); };
 
         turn('hidden');
@@ -92,6 +98,29 @@ describe('the app shell', () => {
         expect(seed.resumeEnhancements).toHaveBeenCalledTimes(1);
         turn('hidden');
         turn('visible');
+        expect(seed.resumeEnhancements).toHaveBeenCalledTimes(1);
+    });
+
+    it('looks for a lost reader before anything is read or downloaded, and installs only after their data has been copied', async () => {
+        let found!: () => void;
+        let copied!: () => void;
+        copy.restoreLostReader.mockReturnValue(new Promise((r) => { found = r; }));
+        copy.keepReaderCopy.mockReturnValue(new Promise((r) => { copied = r; }));
+        render(Layout, { children });
+        await vi.waitFor(() => expect(copy.restoreLostReader).toHaveBeenCalledTimes(1));
+        await new Promise((r) => setTimeout(r, 50));
+        expect(seed.seedCritical).not.toHaveBeenCalled();
+        found();
+        await screen.findByText('the reader');
+        await vi.waitFor(() => expect(listening.map(([type]) => type)).toContain('online'));
+        // The connection coming back meanwhile does not get them in before it
+        window.dispatchEvent(new Event('online'));
+        await new Promise((r) => setTimeout(r, 50));
+        expect(seed.seedEnhancements).not.toHaveBeenCalled();
+        expect(seed.resumeEnhancements).not.toHaveBeenCalled();
+        copied();
+        await vi.waitFor(() => expect(seed.seedEnhancements).toHaveBeenCalledTimes(1));
+        window.dispatchEvent(new Event('online'));
         expect(seed.resumeEnhancements).toHaveBeenCalledTimes(1);
     });
 

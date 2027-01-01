@@ -4,6 +4,7 @@
     import { seedCritical, seedEnhancements, resumeEnhancements, CriticalSeedError } from '$lib/seed';
     import { db, deleteKv, getKv, setKv } from '@codex-scriptura/db';
     import { readerOpened } from '$lib/reader/opening';
+    import { keepReaderCopy, restoreLostReader } from '$lib/reader-copy';
     import { preferences } from '$lib/stores/preferences.svelte';
     import { seedStatus } from '$lib/stores/seedStatus.svelte';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
@@ -30,6 +31,8 @@
     // place of the eternal spinner (known-issues #16).
     let bootError = $state<string | null>(null);
     let retry = $state(() => location.reload());
+    /** The reader is open and their own data has been copied: from now on the installs may write. */
+    let mayInstall = false;
     // Another tab holds an older DB connection and blocks our upgrade.
     let upgradeBlocked = $state(false);
 
@@ -58,7 +61,8 @@
 
         // What a start without a connection left undone. Only in the tab in use: every open one hears this,
         // and a hidden one sees to it when it is shown
-        const resume = () => { if (ready) installRest(resumeEnhancements); };
+        // Before the installs have begun there is nothing to resume: they come right after the copy
+        const resume = () => { if (mayInstall) installRest(resumeEnhancements); };
         window.addEventListener('online', () => {
             if (document.visibilityState === 'visible') resume();
             else document.addEventListener('visibilitychange', resume, { once: true });
@@ -71,6 +75,8 @@
             // Preferences first: the active translation decides what is
             // boot-critical. Then only the reader's own data blocks boot
             // (issue #244); everything else streams in behind the live app.
+            // Before them, what a lost database has left of the reader's (issue #633).
+            await restoreLostReader();
             await preferences.load();
             await seedCritical();
 
@@ -87,8 +93,12 @@
             }
 
             ready = true;
-            // The tick mounts the page. A reader on it gets its first chapter before the installs start writing
-            tick().then(readerOpened).then(() => installRest(seedEnhancements));
+            // The tick mounts the page. A reader on it gets its first chapter before the installs start writing,
+            // and the reader's own data is copied before them too
+            tick().then(readerOpened).then(keepReaderCopy).then(() => {
+                mayInstall = true;
+                return installRest(seedEnhancements);
+            });
         } catch (err) {
             // The app cannot function (DB won't open, preferences unreadable) -
             // show the error instead of spinning forever.
