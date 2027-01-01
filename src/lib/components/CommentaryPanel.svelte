@@ -6,8 +6,8 @@
     import { retryDataset } from '$lib/seed';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import {
-        answerReader, choosePassage, chooseResource, joinReader, lemmaPreview, newPlace, passageNames, rangeLabel, readerLine, resolvePassage, samePlace, selectedPassages, takeBack,
-        type CommentaryPlace, type LastChange, type ReaderPlace,
+        answerReader, choosePassage, chooseResource, joinReader, lemmaPreview, newPlace, passageNames, rangeLabel, readerLine, resolvePassage, samePlace, sameReader, selectedPassages, takeBack,
+        type CommentaryPlace, type LastChange, type ReaderPlace, type WentTo,
     } from '$lib/commentary-reading';
     import DatasetGate from './DatasetGate.svelte';
     import CommentaryContent from './CommentaryContent.svelte';
@@ -29,6 +29,7 @@
         bookId,
         chapter,
         selectedVerses = [],
+        wentTo = null,
         selectionReverts = 0,
         readerSettled = true,
         saved,
@@ -40,6 +41,8 @@
         bookId: string;
         chapter: number;
         selectedVerses?: number[];
+        /** The verse the reader last went to in this chapter. */
+        wentTo?: WentTo | null;
         /** How many double-clicks' second clicks the reader has seen; when it changes with the selection, the selection was just put back as it was before the first click. */
         selectionReverts?: number;
         /** False while the reader's move is in flight: its book and chapter may still roll back. */
@@ -56,7 +59,7 @@
     } = $props();
     const uid = $props.id();
 
-    const readerNow = (): ReaderPlace => ({ book: bookId, chapter, verses: [...selectedVerses] });
+    const readerNow = (): ReaderPlace => ({ book: bookId, chapter, verses: [...selectedVerses], wentTo });
     // The reader as last settled; a move in flight is ignored until it lands or rolls back
     let reader = $state.raw<ReaderPlace | null>(untrack(() => (readerSettled ? readerNow() : null)));
     // The revert count as it was when `reader` was taken, so the two always arrive together
@@ -188,7 +191,6 @@
     // The reader and revert count this effect last saw: a run for the entries alone is no reader change
     let seenReader: ReaderPlace | null = null;
     let seenReverts = readerReverts;
-    const sameSelection = (a: ReaderPlace, b: ReaderPlace) => a.book === b.book && a.chapter === b.chapter && a.verses.length === b.verses.length && a.verses.every((v, i) => v === b.verses[i]);
 
     // Answer the reader, and place the passage once the chapter's entries are in
     $effect(() => {
@@ -198,8 +200,8 @@
             let next = rows ? resolvePassage(place, r, rows) : place;
             let notice: number | null = null;
             const changed = r !== seenReader;
-            // A new reader object with the same verses is no change of selection
-            const newSelection = changed && !!r && !(seenReader && sameSelection(seenReader, r));
+            // A new reader object can say nothing new
+            const moved = changed && !!r && !sameReader(seenReader, r);
             const reverted = changed && readerReverts !== seenReverts;
             const prior = changed ? last : null;
             if (changed) {
@@ -220,7 +222,7 @@
             if (next !== place || notice !== null) set(next, notice);
             // The notice belongs to the reader's latest change: a new one that sets none takes it away,
             // while a run for the entries alone may set it but never takes it away
-            if (notice === null && newSelection) uncovered = null;
+            if (notice === null && moved) uncovered = null;
         });
     });
 
@@ -339,6 +341,23 @@
         // The view changes at once, and a scroll that has not rested yet would be dropped with it
         commitTop();
         set({ ...place, outline: !place.outline });
+        if (place.outline) tick().then(() => currentRow()?.focus({ preventScroll: true }));
+    }
+    // The outline is one Tab stop: the row of the passage being read, or the one the arrows have gone to
+    let rowStop = $state<string | null>(null);
+    const currentRow = () => scroller?.querySelector<HTMLElement>('.outline-row.current');
+    function onRowKey(e: KeyboardEvent) {
+        const row = (e.currentTarget as HTMLElement).parentElement!;
+        const to = { ArrowDown: row.nextElementSibling, ArrowUp: row.previousElementSibling, Home: row.parentElement!.firstElementChild, End: row.parentElement!.lastElementChild }[e.key];
+        if (to === undefined) return;
+        e.preventDefault();
+        to?.querySelector<HTMLElement>('.outline-row')?.focus();
+    }
+    function closeOutlineOnEscape(e: KeyboardEvent) {
+        if (e.key !== 'Escape' || e.defaultPrevented || !place.outline || !outlineShown || !panel?.contains(document.activeElement)) return;
+        e.preventDefault();
+        toggleOutline();
+        focusRef();
     }
     function toggleFollow() {
         last = null;
@@ -353,6 +372,7 @@
     }
 
     // ─── Scroll: a move starts at the top, a return restores the block that was at the top ───
+    let panel = $state<HTMLDivElement>();
     let scroller = $state<HTMLDivElement>();
     const blocksOf = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('.entry .commentary > p, .entry .commentary > blockquote, .entry .commentary > h4')];
     /** The block at the top of the view and how far it is scrolled past; null at the very top. */
@@ -367,19 +387,33 @@
         const b = blocksOf(el)[top.block];
         if (b) el.scrollTop += b.getBoundingClientRect().top - el.getBoundingClientRect().top + top.offset;
     }
+    /** The outline opens at the passage being read: its row in the middle of the view, unless the first screen has it. */
+    function toRow(el: HTMLElement) {
+        const row = currentRow()?.getBoundingClientRect(), box = el.getBoundingClientRect();
+        if (row && row.bottom > box.bottom) el.scrollTop += row.top - box.top - Math.max(0, (box.height - row.height) / 2);
+    }
     const view = $derived(`${want}|${entry?.id ?? ''}|${outlineShown}`);
+    let outlineWasShown = false;
     $effect(() => {
         void view;
         const el = scroller;
         if (!el) return;
         untrack(() => {
+            const outlineOpened = outlineShown && !outlineWasShown;
+            outlineWasShown = outlineShown;
+            rowStop = null;
             lemmaOpen = false;
             // A scroll read before the view changed belongs to the old view
             clearTimeout(topTimer);
             topTimer = undefined;
             pendingTop = undefined;
             const top = place.top;
-            if (!top || outlineShown || !entry) { restoring = false; el.scrollTop = 0; return; }
+            if (!top || outlineShown || !entry) {
+                restoring = false;
+                el.scrollTop = 0;
+                if (outlineOpened) tick().then(() => toRow(el));
+                return;
+            }
             // Until the block is back in place, a scroll event is the old view's
             restoring = true;
             tick().then(() => {
@@ -429,7 +463,9 @@
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path {d} /></svg>
 {/snippet}
 
-<div class="commentary-panel">
+<svelte:window onkeydown={closeOutlineOnEscape} />
+
+<div class="commentary-panel" bind:this={panel}>
     {#if catalogFailed || catalog === null || !current}
         <div class="panel-state">
             {#if catalogFailed}
@@ -511,7 +547,7 @@
                                 {#each outlineRows as row (row.e.id)}
                                     {@const isSelected = selected.includes(row.e.id)}
                                     <li>
-                                        <button class="outline-row" class:current={row.e.id === passageId} data-entry={row.e.id} aria-current={row.e.id === passageId ? 'true' : undefined} onclick={() => go(row.e.id, true)}>
+                                        <button class="outline-row" class:current={row.e.id === passageId} data-entry={row.e.id} aria-current={row.e.id === passageId ? 'true' : undefined} tabindex={row.e.id === (rowStop ?? passageId) ? 0 : -1} onfocus={() => (rowStop = row.e.id)} onkeydown={onRowKey} onclick={() => go(row.e.id, true)}>
                                             <span class="row-head">
                                                 <span class="row-ref">{nameOf(row.e)}</span>
                                                 {#if isSelected}<span class="row-mark" aria-hidden="true" title="Covers a verse selected in the Bible text">selected</span><span class="visually-hidden">, selected in the Bible</span>{/if}

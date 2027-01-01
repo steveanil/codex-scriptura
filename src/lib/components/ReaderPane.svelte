@@ -1299,6 +1299,7 @@
                         {bookId}
                         {chapter}
                         selectedVerses={pane.selectedVerses}
+                        wentTo={pane.wentTo}
                         {selectionReverts}
                         readerSettled={!pane.loading}
                         saved={tab.payload as CommentaryPlace | undefined}

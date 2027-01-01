@@ -289,8 +289,96 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         await vi.waitFor(() => expect(container.textContent).toContain('This commentary has nothing on John 2.'));
         expect(refs(container)).toEqual([]);
         expect(container.querySelector('.reader-line')).toBeNull();
+        // Back in the chapter: to the passage it was left at (issue #635)
         await rerender({ chapter: 1 });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+    });
+
+    it('opened after the reader went to a verse, begins at the passage on it; on show, goes to one asked for and stays for one followed in passing', async () => {
+        await receipt(DATASET);
+        const { container, rerender } = mount({ wentTo: { verse: 4, asked: true, nth: 1 } });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-4']));
+        expect(container.querySelector('.row-mark')).toBeNull();
+        await rerender({ wentTo: { verse: 1, asked: false, nth: 2 } });
+        await new Promise((r) => setTimeout(r, 20));
+        expect(refs(container)).toEqual(['catena-john-1-4']);
+        await rerender({ wentTo: { verse: 1, asked: true, nth: 3 } });
         await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        // A verse no passage covers is named, and the notice goes with the next verse gone to
+        await rerender({ wentTo: { verse: 3, asked: true, nth: 4 } });
+        await vi.waitFor(() => expect(q(container, '.reader-line').textContent).toBe('Nothing in this commentary covers verse 3.'));
+        await rerender({ wentTo: { verse: 2, asked: true, nth: 5 } });
+        await vi.waitFor(() => expect(container.querySelector('.reader-line')).toBeNull());
+        expect(refs(container)).toEqual(['catena-john-1-1']);
+    });
+
+    describe('the outline, from the keyboard (issue #635)', () => {
+        const ids = Array.from({ length: 12 }, (_, i) => `fx-mark-1-${i + 1}`);
+        // jsdom lays nothing out: rows and paragraphs are 100px tall, in a view 250px high that starts at 0
+        beforeEach(async () => {
+            vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+                const view = this.closest('.passage-scroll');
+                if (this === view) return { top: 0, bottom: 250, height: 250 } as DOMRect;
+                const i = view ? [...view.querySelectorAll('.outline-row, .entry .commentary > p')].indexOf(this) : -1;
+                const at = i < 0 ? 0 : i * 100 - view!.scrollTop;
+                return { top: at, bottom: at + 100, height: 100 } as DOMRect;
+            });
+            await db.commentaryEntries.clear();
+            for (const [i, id] of ids.entries()) await addEntry(id, `Mark.1.${i + 1}`, `Mark.1.${i + 1}`, `> Verse ${i + 1}.\n\n${Array.from({ length: 8 }, (_, n) => `**Fixture Father.** Paragraph ${n}.`).join('\n\n')}`);
+            await receipt(DATASET);
+        });
+        afterEach(() => vi.restoreAllMocks());
+        const focused = () => document.activeElement?.getAttribute('data-entry') ?? document.activeElement?.className;
+        const openAt = async (verse: number) => {
+            const view = mount({ bookId: 'Mark', selectedVerses: [verse] });
+            await vi.waitFor(() => expect(refs(view.container)).toEqual([ids[verse - 1]]));
+            q(view.container, '.passage-ref').focus();
+            await openOutline(view.container);
+            await vi.waitFor(() => expect(focused()).toBe(ids[verse - 1]));
+            return view.container;
+        };
+
+        it('opens with the row of the passage being read in the middle of the view and focused, and from the top when it is there already', async () => {
+            let c = await openAt(9);
+            expect(q(c, '.passage-scroll').scrollTop).toBe(725);
+            cleanup();
+            c = await openAt(2);
+            expect(q(c, '.passage-scroll').scrollTop).toBe(0);
+        });
+
+        it('is one Tab stop, and the arrows, Home and End go through its rows', async () => {
+            const c = await openAt(9);
+            const stops = () => [...c.querySelectorAll<HTMLElement>('.outline-row')].filter((r) => r.tabIndex === 0).map((r) => r.dataset.entry);
+            expect(stops()).toEqual([ids[8]]);
+            for (const [key, to] of [['ArrowDown', 9], ['ArrowUp', 8], ['ArrowUp', 7], ['End', 11], ['ArrowDown', 11], ['Home', 0], ['ArrowUp', 0]] as const) {
+                await fireEvent.keyDown(document.activeElement!, { key });
+                expect(focused()).toBe(ids[to]);
+                expect(stops()).toEqual([ids[to]]);
+            }
+        });
+
+        it('Escape, and the row of the passage being read, go back to where it was being read, with the focus on the reference', async () => {
+            for (const leave of [() => fireEvent.keyDown(document.activeElement!, { key: 'Escape' }), () => fireEvent.click(document.activeElement!)]) {
+                const { container } = mount({ bookId: 'Mark', selectedVerses: [9] });
+                await vi.waitFor(() => expect(refs(container)).toEqual([ids[8]]));
+                q(container, '.passage-scroll').scrollTop = 330;
+                await fireEvent.scroll(q(container, '.passage-scroll'));
+                await openOutline(container);
+                await vi.waitFor(() => expect(focused()).toBe(ids[8]));
+                await leave();
+                await vi.waitFor(() => expect(refs(container)).toEqual([ids[8]]));
+                await vi.waitFor(() => expect(document.activeElement).toBe(q(container, '.passage-ref')));
+                expect(q(container, '.passage-scroll').scrollTop).toBe(330);
+                cleanup();
+            }
+        });
+
+        it('Escape elsewhere on the page leaves it open', async () => {
+            const c = await openAt(9);
+            (document.activeElement as HTMLElement).blur();
+            await fireEvent.keyDown(document.body, { key: 'Escape' });
+            expect(c.querySelector('.passage-outline')).not.toBeNull();
+        });
     });
 
     describe('the notice for a verse no passage covers lasts until the reader\'s next change', () => {
@@ -502,6 +590,20 @@ describe('CommentaryPanel (issues #366, #537)', () => {
             await rerender({ chapter: 16, selectedVerses: [] });
             await settled(container, 16, OVER, DOWN + 130);
             await vi.waitFor(() => expect(onSave.mock.lastCall?.[0]).toMatchObject({ chapter: 16, passageId: OVER, arriving: false, top: { block: 9, offset: 50 } }));
+        });
+
+        it('another chapter and back comes back to the passage and its paragraph, also when the panel was away in between (issue #635)', async () => {
+            const { container, rerender, onSave, unmount } = await open(15, []);
+            await scrollTo(container, DOWN + 130);
+            await rerender({ chapter: 20 });
+            await vi.waitFor(() => expect(container.textContent).toContain('This commentary has nothing on Matthew 20.'));
+            await rerender({ chapter: 15 });
+            await settled(container, 15, OVER, DOWN + 130);
+            await rerender({ chapter: 20 });
+            await vi.waitFor(() => expect(container.textContent).toContain('This commentary has nothing on Matthew 20.'));
+            unmount();
+            const again = mount({ bookId: 'Matt', chapter: 15, saved: onSave.mock.lastCall![0] });
+            await settled(again.container, 15, OVER, DOWN + 130);
         });
 
         it('turning Follow on and Go there keep it too, from either chapter, a scroll made just before included', async () => {

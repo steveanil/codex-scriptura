@@ -353,7 +353,9 @@ the column.
   340px wide and narrower the kind icon is dropped so the title and
   qualifier stay whole.
 - **Residency**: up to four tabs stay resident; showing a fifth evicts the
-  least recently used. Re-showing an id updates it in place. Tabs survive
+  least recently used of the others, but never the commentary, which holds
+  the reader's place in a long text. There is one commentary tab to a pane,
+  so another can always go. Re-showing an id updates it in place. Tabs survive
   chapter changes (the Who's here tab follows the chapter). The strip with
   count badges appears at two tabs; arrow keys move between them.
 - **Per pane**: every pane has its own rail, so a split remembers which
@@ -390,8 +392,8 @@ the column.
     links at the passage's foot change it.
   - **Selected**: the passages that cover the reader's verse selection.
     Derived, never stored; marked in the outline and named at the foot.
-  - **Following**: whether a new selection moves Reading. A toggle on the
-    bar, on by default.
+  - **Following**: whether a new selection, or a verse the reader asks
+    for, moves Reading. A toggle on the bar, on by default.
 
   **The selection does not own the panel.** Selecting verses is also how a
   reader highlights, notes, tags and copies them, so only a newly
@@ -406,7 +408,17 @@ the column.
   listed in both chapters, so a change of chapter does not drop the place:
   the new chapter's entries settle it, by the same rule, or with nothing
   selected on the chapter's first passage, and if that is the passage
-  being read its scroll position stays. Clearing or narrowing the selection,
+  being read its scroll position stays. **The place in each chapter is
+  kept** (#635), passage and scroll position, while the panel is in others:
+  a cross-reference and Back, or the next chapter and back, return to the
+  line. It lives in the tab, so it goes with the tab and with the page.
+  **Going to a verse** by the palette, the passage picker, a search result
+  or a link selects nothing, but counts as selecting it does: a commentary
+  opened there begins on that verse, and one on show follows. It comes
+  after a selection and before a kept place. A reference followed to
+  another chapter counts too; inside the chapter it does not, since the
+  reader is looking something up, and neither does the browser's Back,
+  which is a return. Clearing or narrowing the selection,
   highlighting, copying and a verse inside the passage being read move
   nothing, scroll position included. A word lookup never moves the panel:
   the reader counts the second click of a double-click, which puts the
@@ -441,7 +453,11 @@ the column.
   description with what this copy lacks, how citations are marked),
   then one row per passage (reference, the start of its lemma, its number
   of excerpts), the current row marked with `aria-current` and a row that
-  covers a selected verse tagged "selected". Choosing another commentary
+  covers a selected verse tagged "selected". It opens at the current row,
+  in the middle of the view unless the first screen has it, with the focus
+  on it. The rows are one Tab stop; the arrows, Home and End go through
+  them. Escape, the reference and the current row all go back to the line
+  being read, the focus on the reference. Choosing another commentary
   keeps the outline, and its selector, open.
 
   The panel names no commentary: it lists what the manifest carries

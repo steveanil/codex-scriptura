@@ -10,15 +10,18 @@
  * sheet, a word lookup by double-click, the edges (a passage over a
  * chapter end, no passages, a long lemma and its toggle, excerpt counts), phones, large
  * text, the keyboard, every entry of three chapters shown once, in
- * order, with the text the parser reads from it, and Follow staying on a
- * passage being read that overlaps another (John 1:14, Matthew 2:9, #572).
+ * order, with the text the parser reads from it, Follow staying on a
+ * passage being read that overlaps another (John 1:14, Matthew 2:9, #572),
+ * and the place in a chapter kept over a cross-reference and back, a
+ * commentary that opens on the verse just gone to, and an outline that
+ * opens at the passage being read (#635).
  */
 import { fileURLToPath } from 'node:url';
 import { atRest, BASE, ensureServer, launch, letTimersRun, makeChecker, openOutline, openReader, passageOnShow, textNow, wheelOver } from './harness.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const server = await ensureServer();
-const { check, finish } = makeChecker({ plan: 89 });
+const { check, finish } = makeChecker({ plan: 99 });
 const ctx = await launch();
 await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
 const page = await ctx.newPage();
@@ -268,7 +271,7 @@ check('rejoining goes to Luke 3, named on the bar, with the header still naming 
 
 // ── A verse in two passages ──
 await moveReader('Matt 1', 'Matthew 1');
-await waitPassage('catena-matt-1-1');
+check('following back to Matthew 1, the panel is on the passage it was left at there, not the first', await waitPassage('catena-matt-1-12-15'), await passageOnShow(page));
 await page.locator('.verse[data-verse="6"]').click();
 const toBoundary = await waitPassage('catena-matt-1-3-6');
 const foot = (await page.locator(`${PANEL} .passage-foot`).innerText()).replace(/\s+/g, ' ');
@@ -739,11 +742,12 @@ check('Enter and Space work on the bar', enterNext && spacePrev && spaceFollow &
 await page.locator(`${PANEL} .passage-ref`).focus();
 await page.keyboard.press('Enter');
 await page.waitForSelector(`${PANEL} .passage-outline`);
-let onRow = null;
-for (let i = 0; i < 12 && !onRow; i++) {
-    await page.keyboard.press('Tab');
-    onRow = await page.evaluate(() => document.activeElement?.closest('.outline-row')?.dataset.entry ?? null);
-}
+const rowInFocus = () => page.evaluate(() => document.activeElement?.closest('.outline-row')?.dataset.entry ?? null);
+await page.waitForFunction(() => document.activeElement?.closest('.outline-row'), null, { timeout: 5000 }).catch(() => {});
+const firstRow = await rowInFocus();
+await page.keyboard.press('ArrowDown');
+const onRow = await rowInFocus();
+check('the outline opened from the keyboard has the focus on the passage being read, and Down goes to the next row', firstRow === await page.locator(`${PANEL} .outline-row.current`).getAttribute('data-entry') && !!onRow && onRow !== firstRow, `${firstRow}, then ${onRow}`);
 await page.keyboard.press('Enter');
 const chosen = onRow && await waitPassage(onRow);
 const focusOnRef = await page.evaluate(() => document.activeElement?.classList.contains('passage-ref'));
@@ -854,6 +858,119 @@ await clickAt(`${PANEL} .reader-line .go-there`);
 check('not following on 2:9: with 8 and 9 selected no line; with 8 alone the line names Matthew 2:7-9 and Go there opens it', bothLine === '' && eightLine === 'Selected: Matthew 2:7-9. Go there' && await waitPassage('catena-matt-2-7-9') && !await following(), `8 and 9: "${bothLine}"; 8: "${eightLine}"; now ${await passageOnShow(page)}`);
 await clearSelection();
 await setFollow(true);
+
+// ── The place in a chapter is kept, and a commentary opens on the verse just gone to (#635) ──
+const readerAt = (book, chapter) => page.waitForFunction((at) => document.querySelector('.reader-content .verse[data-verse]')?.dataset.osis?.startsWith(at), `${book}.${chapter}.`, { timeout: 30000 });
+/** Go to a reference by the command palette, which is a link the app follows. */
+async function paletteTo(reference, book, chapter) {
+    await page.keyboard.press('Control+k');
+    await page.waitForFunction(() => document.activeElement?.classList.contains('palette-input'), null, { timeout: 15000 });
+    await page.keyboard.type(reference);
+    await page.waitForSelector('.result-item:has-text("Jump to reference")', { timeout: 15000 });
+    await page.keyboard.press('Enter');
+    await readerAt(book, chapter);
+    await settle();
+}
+/** Open verse 1's cross-references and press the one to `label`. */
+async function followReference(label, book, chapter) {
+    const pill = page.locator('.xref-pill', { hasText: label }).first();
+    if (await page.locator('.xref-row').count() === 0) await page.locator('.reader-content .verse[data-verse="1"] .xref-indicator').click();
+    await page.waitForSelector('.xref-pill');
+    while (await pill.count() === 0) await page.locator('.xref-more-btn', { hasText: 'more' }).first().click();
+    await pill.click();
+    await readerAt(book, chapter);
+    await settle();
+}
+await goto('John', 1);
+await page.waitForSelector(`${PANEL} .entry[data-entry="catena-john-1-1"]`, { timeout: 20000 });
+await page.click('.layers-btn');
+await page.locator('.layer-row', { hasText: 'Cross-references' }).click();
+await page.keyboard.press('Escape');
+await page.waitForSelector('.reader-content .verse[data-verse="1"] .xref-indicator');
+await wheelPassage(900);
+const reading635 = await place();
+const held635 = async () => { const now = await place(); return { ok: same(reading635, now) && reading635.top.block > 0, told: `${JSON.stringify(reading635)} -> ${JSON.stringify(now)}` }; };
+await followReference('Gen 1:1', 'Gen', 1);
+const nothing = await textNow(page, `${PANEL} .passage-outline`);
+await page.keyboard.press('Alt+ArrowLeft');
+await readerAt('John', 1);
+await waitPassage('catena-john-1-1');
+await settle();
+let now635 = await held635();
+check('following, a cross-reference to Genesis 1:1 and Back: John 1:1 at the line it was left at', /nothing on Genesis 1\./.test(nothing) && now635.ok, now635.told);
+await page.click('#next-chapter');
+await readerAt('John', 2);
+await waitPassage('catena-john-2-1-4');
+await page.click('#prev-chapter');
+await readerAt('John', 1);
+await waitPassage('catena-john-1-1');
+await settle();
+now635 = await held635();
+check('the next chapter and back: the same', now635.ok, now635.told);
+await paletteTo('isa 7:14', 'Isa', 7);
+await page.goBack();
+await readerAt('John', 1);
+await waitPassage('catena-john-1-1');
+await settle();
+now635 = await held635();
+check("the palette to Isaiah 7:14 and the browser's Back: the same", now635.ok, now635.told);
+await followReference('John 1:14', 'John', 1);
+now635 = await held635();
+check('a cross-reference inside the chapter, to John 1:14: the same', now635.ok, now635.told);
+for (const [verse, word] of [[1, 'beginning'], [3, 'things'], [5, 'darkness'], [9, 'light'], [12, 'power']]) {
+    const at = await page.evaluate(([n, word]) => {
+        const verse = document.querySelector(`.verse[data-verse="${n}"]`);
+        verse.scrollIntoView({ block: 'center', behavior: 'instant' });
+        const walker = document.createTreeWalker(verse, NodeFilter.SHOW_TEXT);
+        for (let t; (t = walker.nextNode());) {
+            const i = t.textContent.toLowerCase().indexOf(word);
+            if (i < 0) continue;
+            const range = document.createRange();
+            range.setStart(t, i);
+            range.setEnd(t, i + word.length);
+            const r = range.getClientRects()[0];
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }
+    }, [verse, word]);
+    await page.mouse.dblclick(at.x, at.y);
+    await page.waitForFunction((w) => document.querySelector('.study-rail .rail-tab[aria-selected="true"]')?.textContent.toLowerCase().includes(w), word, { timeout: 10000 });
+}
+const lookups = await page.locator('.study-rail .rail-tab').allInnerTexts();
+await page.locator('.study-rail .rail-tab', { hasText: 'Commentary' }).click({ timeout: 5000 }).catch(() => {});
+await settle();
+now635 = lookups.includes('Commentary') ? await held635() : { ok: false, told: 'the commentary has no tab any more' };
+check('five words looked up: four tabs, the commentary still one of them, at the same line', lookups.length === 4 && now635.ok, `${lookups.join(' | ')}; ${now635.told}`);
+await paletteTo('john 1:14', 'John', 1);
+check('the palette to John 1:14, the commentary on show: it goes there', await waitPassage('catena-john-1-14'), await passageOnShow(page));
+
+await page.goto(`${BASE}/read?book=Gen&chapter=1`);
+await readerAt('Gen', 1);
+await moveReader('Luke 1:70', 'Luke 1');
+await openCommentary();
+check('the passage picker to Luke 1:70 and then the commentary: it opens on that verse', await waitPassage('catena-luke-1-70'), await passageOnShow(page));
+/** Whether the outline's row for the passage being read lies wholly in the panel's view, and has the focus. */
+const currentRow = () => page.evaluate(() => {
+    const row = document.querySelector('.commentary-panel .outline-row.current'), view = document.querySelector('.commentary-panel .passage-scroll').getBoundingClientRect();
+    const r = row.getBoundingClientRect();
+    return { id: row.dataset.entry, inView: r.top >= view.top - 1 && r.bottom <= view.bottom + 1, focus: document.activeElement === row, at: Math.round(r.top - view.top) };
+});
+const outlines = [];
+for (const [width, height] of [[1440, 900], [390, 844], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    await settle();
+    await wheelPassage(60);
+    const from = await place();
+    await clickAt(`${PANEL} .passage-ref`);
+    await page.waitForSelector(`${PANEL} .passage-outline`);
+    await settle();
+    const row = await currentRow();
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(`${PANEL} .entry`);
+    await settle();
+    outlines.push({ width, row, back: same(from, await place()) && await focusedRef() });
+}
+check('at 1440, 390 and 320 the outline opens with Luke 1:70, its 29th row, in view and focused, and Escape goes back to the line being read, focus on the reference', outlines.every((o) => o.row.id === 'catena-luke-1-70' && o.row.inView && o.row.focus && o.back), JSON.stringify(outlines));
+await page.setViewportSize({ width: 1440, height: 900 });
 
 check('no page errors', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
 console.log(`\nPhones, complete lines of excerpt text at the peek stop: ${phoneNumbers.join('; ')}`);

@@ -162,6 +162,11 @@ describe('R5: moving by hand', () => {
         expect(choosePassage(place, 'm1-9-11')).toMatchObject({ passageId: 'm1-9-11', outline: false, top: null, following: true });
         expect(choosePassage({ ...place, following: false }, 'm1-2').following).toBe(false);
     });
+
+    it('the outline row of the passage being read goes back to its place', () => {
+        const place = at('m1-1', { outline: true, top: { block: 2, offset: 4 } });
+        expect(choosePassage(place, 'm1-1')).toEqual({ ...place, outline: false });
+    });
 });
 
 describe('R6: Follow on, and Go there', () => {
@@ -362,8 +367,8 @@ describe('a passage over a chapter end, read across the change of chapter', () =
         const following = name !== 'Go there';
 
         it(`${name}: a selection it covers keeps it and its scroll place, in both directions`, () => {
-            expect(arrive(over.id, r15(39), r16(1), way)).toEqual(reading(over.id, r16(1), { following }));
-            expect(arrive(over.id, r16(4), r15(39), way)).toEqual(reading(over.id, r15(39), { following }));
+            expect(arrive(over.id, r15(39), r16(1), way)).toEqual(reading(over.id, r16(1), { following, left: { 'Matt.15': { passageId: over.id, top } } }));
+            expect(arrive(over.id, r16(4), r15(39), way)).toEqual(reading(over.id, r15(39), { following, left: { 'Matt.16': { passageId: over.id, top } } }));
             expect(arrive(over.id, r15(39), r16(4, 5), way)).toMatchObject({ passageId: over.id, top });
         });
 
@@ -472,6 +477,105 @@ describe('a passage over a chapter end, read across the change of chapter', () =
     });
 });
 
+describe('the place in a chapter is kept while the reader is in others (#635)', () => {
+    const top = { block: 7, offset: 31 }, later = { block: 2, offset: 8 };
+    const lists: Record<string, Passage[]> = { 'Matt.1': matt1, 'Luke.3': luke3, 'Isa.7': [] };
+    /** The reader goes through the chapters one after another, each one's entries coming in before the next. */
+    const travel = (place: CommentaryPlace, ...stops: ReaderPlace[]) => stops.reduce((p, r) => {
+        const key = (x: { book: string; chapter: number }) => `${x.book}.${x.chapter}`;
+        const gone = p.following ? answerReader(p, r, lists[key(p)]).place : joinReader(p, r, lists[key(p)], false);
+        return step(gone, r, lists[key(r)]).place;
+    }, place);
+    const reading = (more: Partial<CommentaryPlace> = {}) => at('m1-3-6', { answered: reader(), top, ...more });
+    const wentTo = (verse: number, asked = true, nth = 1) => ({ verse, asked, nth });
+
+    it('following, out and back comes back to the passage and the line: one chapter on, a book it has nothing on, and both', () => {
+        for (const stops of [[reader([], 'Luke', 3)], [reader([], 'Isa', 7)], [reader([], 'Luke', 3), reader([], 'Isa', 7)]]) {
+            expect(travel(reading(), ...stops, reader())).toMatchObject({ chapter: 1, passageId: 'm1-3-6', top, arriving: false });
+        }
+    });
+
+    it('and the same by Go there, with Follow off', () => {
+        expect(travel(reading({ following: false }), reader([], 'Luke', 3), reader())).toMatchObject({ following: false, passageId: 'm1-3-6', top });
+    });
+
+    it('each chapter has its own, and the latest counts', () => {
+        const inLuke = { ...travel(reading(), reader([], 'Luke', 3)), passageId: 'l3-7-9', top: later };
+        const back = travel(inLuke, reader());
+        expect(back).toMatchObject({ passageId: 'm1-3-6', top });
+        expect(travel(back, reader([], 'Luke', 3))).toMatchObject({ passageId: 'l3-7-9', top: later });
+        const on = travel({ ...back, passageId: 'm1-9-11', top: later }, reader([], 'Luke', 3), reader());
+        expect(on).toMatchObject({ passageId: 'm1-9-11', top: later });
+    });
+
+    it('a chapter passed through before its entries came does not get the place of the one before it', () => {
+        const passing = answerReader(reading(), reader([], 'Luke', 3), matt1).place;
+        const further = answerReader(passing, reader([], 'Isa', 7), null).place;
+        expect(Object.keys(further.left!)).toEqual(['Matt.1']);
+        expect(travel(step(further, reader([], 'Isa', 7), []).place, reader([], 'Luke', 3))).toMatchObject({ passageId: 'l3-1-6', top: null });
+    });
+
+    it('a verse selected, or one the reader asked for, comes before it, unless it lies in that passage', () => {
+        const away = travel(reading(), reader([], 'Luke', 3));
+        expect(travel(away, reader([12]))).toMatchObject({ passageId: 'm1-12-15', top: null });
+        expect(travel(away, reader([4]))).toMatchObject({ passageId: 'm1-3-6', top });
+        expect(travel(away, { ...reader(), wentTo: wentTo(12) })).toMatchObject({ passageId: 'm1-12-15', top: null });
+        expect(travel(away, { ...reader(), wentTo: wentTo(4) })).toMatchObject({ passageId: 'm1-3-6', top });
+        // The browser's Back to an address with a verse in it is a return
+        expect(travel(away, { ...reader(), wentTo: wentTo(12, false) })).toMatchObject({ passageId: 'm1-3-6', top });
+    });
+
+    it('a passage the commentary no longer has is no place', () => {
+        const away = travel(reading({ passageId: 'gone' }), reader([], 'Luke', 3));
+        expect(travel(away, reader())).toMatchObject({ passageId: 'm1-1', top: null });
+    });
+
+    it('is not carried to another commentary', () => {
+        const away = travel(reading(), reader([], 'Luke', 3));
+        expect(chooseResource(away, 'haydock').left).toBeUndefined();
+    });
+});
+
+describe('a verse the reader has gone to without selecting it (#635)', () => {
+    const wentTo = (verse: number, asked = true, nth = 1) => ({ ...reader(), wentTo: { verse, asked, nth } });
+    const top = { block: 7, offset: 31 };
+
+    it('is where a commentary opened on it begins, asked for or not', () => {
+        for (const asked of [true, false]) expect(step(newPlace(wentTo(12, asked)), wentTo(12, asked), matt1).place).toMatchObject({ passageId: 'm1-12-15', top: null });
+        expect(step(newPlace(wentTo(30)), wentTo(30), matt1).place.passageId).toBe('m1-1');
+    });
+
+    it('a verse selected since then comes first', () => {
+        const both = { ...wentTo(12), verses: [3] };
+        expect(step(newPlace(both), both, matt1).place.passageId).toBe('m1-3-6');
+    });
+
+    it('following, asked for in the chapter on show, it moves the panel as a selected verse does, once each time', () => {
+        const place = at('m1-1', { answered: reader(), top });
+        const went = step(place, wentTo(12), matt1).place;
+        expect(went).toMatchObject({ passageId: 'm1-12-15', top: null });
+        const byHand = { ...choosePassage(went, 'm1-9-11'), top };
+        expect(step(byHand, wentTo(12), matt1).place).toBe(byHand);
+        expect(step(byHand, { ...wentTo(12), verses: [10] }, matt1).place).toMatchObject({ passageId: 'm1-9-11', top });
+        expect(step(byHand, wentTo(12, true, 2), matt1).place.passageId).toBe('m1-12-15');
+    });
+
+    it('a verse of the passage being read moves nothing, and one no passage covers is named', () => {
+        const place = at('m1-12-15', { answered: reader(), top });
+        expect(step(place, wentTo(13), matt1)).toMatchObject({ place: { passageId: 'm1-12-15', top }, uncovered: null });
+        expect(step(place, wentTo(30), matt1)).toMatchObject({ place: { passageId: 'm1-12-15', top }, uncovered: 30 });
+        // A chapter with nothing at all says so itself
+        expect(step(newPlace(wentTo(1)), wentTo(1), []).uncovered).toBeNull();
+    });
+
+    it('a reference followed inside the chapter moves nothing, and neither does any with Follow off', () => {
+        const place = at('m1-1', { answered: reader(), top });
+        expect(step(place, wentTo(12, false), matt1).place).toMatchObject({ passageId: 'm1-1', top });
+        const off = at('m1-1', { answered: reader(), top, following: false });
+        expect(step(off, wentTo(12), matt1).place).toBe(off);
+    });
+});
+
 describe('R7: another commentary', () => {
     it('drops the passage and its scroll place and resolves it in the new one', () => {
         const place = at('m1-12-15', { top: { block: 1, offset: 1 } });
@@ -503,6 +607,7 @@ describe('saving', () => {
         expect(samePlace({ ...a, passageId: 'm1-2' }, a)).toBe(false);
         expect(samePlace({ ...a, answered: reader([2, 3]) }, a)).toBe(false);
         expect(samePlace({ ...a, following: false }, a)).toBe(false);
+        expect(samePlace({ ...a, left: { 'Luke.3': { passageId: 'l3-1-6', top: null } } }, a)).toBe(false);
         expect(samePlace({ ...a, arriving: true }, a)).toBe(false);
         // A place saved before the flag existed is one that has arrived
         expect(samePlace({ ...a, arriving: undefined }, a)).toBe(true);

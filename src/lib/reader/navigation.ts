@@ -15,6 +15,8 @@ export type NavigationIntent =
            * saved last location end up on the chapter shown.
            */
           mode?: 'open' | 'replace';
+          /** The reader named the passage (the palette, a link) rather than follow a reference on the page. */
+          named?: boolean;
       }
     | { mode: 'return' }; // one step back through history
 
