@@ -247,6 +247,8 @@ Runes-based module singletons in `src/lib/stores/*.svelte.ts`, in two idioms: cl
 
   The `text/html` guard and the passthrough branch encode a real production fix (issue #145): Cloudflare Pages answers missing asset paths with the SPA fallback at HTTP 200, and caching that HTML under a stale script URL wedged the app in a reload loop.
 
+The typefaces Instrument Sans, Newsreader and JetBrains Mono come from fonts.googleapis.com, and nothing waits for that host. `src/app.html` holds the address and asks for the stylesheet as a preload; `src/hooks.client.ts` puts it to use once it has arrived. Until then, and when it never does, the text is set in the fallback faces `src/app.css` names. No stylesheet of the app may import one from another host, nor may a page link one: Chrome paints nothing and runs no script until it has an answer. The worker leaves requests to other hosts alone, so without a network the fonts are there only as far as the browser has kept them; shipping them with the app is #76.
+
 Dev caveat: the dev service worker serves stale modules - the verify skill (`.claude/skills/verify`) blocks it when testing in a browser.
 
 ## Plugin architecture
