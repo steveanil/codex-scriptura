@@ -224,6 +224,19 @@ describe.each(CASES)('%s on verse 19 in pane %i while the write is slow', (actio
 });
 
 describe('while the write is slow', () => {
+    it.each(['highlight', 'theme', 'remove'])('a note being written on another verse is not wiped when a %s given before is stored', async (action) => {
+        await boot(1);
+        await start(0, action);
+        await select(0, 22);
+        await fireEvent.click(button(0, 'Note'));
+        const field = () => document.querySelector<HTMLTextAreaElement>('.note-editor textarea');
+        await waitFor(() => expect(field()).not.toBeNull());
+        await fireEvent.input(field()!, { target: { value: 'My words' } });
+        await letThrough();
+        expect(field()?.value).toBe('My words');
+        expect(selected(0)).toContain(22);
+    });
+
     it('leaving with nothing selected in the new chapter does not say "Selection cleared"', async () => {
         await boot(1);
         await start(0, 'highlight');
