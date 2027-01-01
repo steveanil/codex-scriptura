@@ -9,7 +9,6 @@
     import StudyRail from '$lib/components/StudyRail.svelte';
     import CommentaryPanel from '$lib/components/CommentaryPanel.svelte';
     import type { CommentaryPlace } from '$lib/commentary-reading';
-    import DatasetGate from '$lib/components/DatasetGate.svelte';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import { RAIL_DEFAULT_WIDTH, clampRailWidth, type RailTab } from '$lib/stores/studyRail.svelte';
     import { preferences } from '$lib/stores/preferences.svelte';
@@ -20,9 +19,11 @@
     import { lookupDictionary, getCrossReferencesForChapter, getRelationshipsForPerson } from '@codex-scriptura/db';
     import { verseHover } from '$lib/actions/verseHover';
     import { formatVerseBlock, verseToScratchBlock } from '$lib/utils/scratchPad';
+    import { worstState } from '$lib/utils/datasetState';
     import { scrollFraction, fractionToScrollTop } from '$lib/utils/splitLayout';
     import { ui } from '$lib/stores/ui.svelte';
     import type { PaneState } from '$lib/stores/splitPanes.svelte';
+    import { chapterEntities, ENTITY_DATASETS } from '$lib/reader/chapterEntities';
     import type { PassageTarget } from '$lib/reader/navigation';
     import { openWordLookup, tokenAround } from '$lib/reader/wordLookup';
     import { anchorAtTop, scrollTopForAnchor, type ScrollAnchor } from '$lib/reader/scrollAnchor';
@@ -193,7 +194,13 @@
     /** Entity marks show with the Entities layer on, or while a Who's here or entity tab is in front. */
     const showEntities = $derived(showEntitiesLayer || activeTab?.kind === 'entities' || activeTab?.kind === 'entity');
     const lineageActiveId = $derived(activeTab?.kind === 'lineage' ? (activeTab.payload as LineagePayload).rootId : null);
-    const entityCount = $derived(enrichment ? enrichment.persons.length + enrichment.places.length + enrichment.events.length : 0);
+    const entities = $derived(chapterEntities({
+        datasets: worstState(ENTITY_DATASETS.map((id) => datasetStatus.state(id))),
+        read: pane.enrichmentRead,
+        found: enrichment ? enrichment.persons.length + enrichment.places.length + enrichment.events.length : 0,
+        loading,
+        verses: verses.length,
+    }));
 
     // Width is a preference (320 to 520); the drag writes it live and the
     // store's debounced save persists it.
@@ -202,14 +209,19 @@
         preferences.update({ studyRailWidth: w });
     }
 
+    function readEntitiesAgain(landed = false): Promise<void> {
+        return pane.refreshEnrichment({ landed }).catch((err) => {
+            console.warn('[reader] Could not load the chapter\'s people, places and events:', err);
+        });
+    }
+
     // People, places and events stream in after the reader is live; when
     // they land, reload the chapter's enrichment so the marks appear.
-    const ENTITY_DATASETS = ['persons', 'places', 'events'] as const;
     let entitiesInstalledKey: string | undefined;
     $effect(() => {
         const key = ENTITY_DATASETS.map((id) => datasetStatus.isInstalled(id)).join();
         if (entitiesInstalledKey !== undefined && key !== entitiesInstalledKey) {
-            untrack(() => { void pane.refreshEnrichment(); });
+            untrack(() => { void readEntitiesAgain(true); });
         }
         entitiesInstalledKey = key;
     });
@@ -266,7 +278,7 @@
     });
 
     function openEntitiesTab() {
-        rail.show({ id: 'entities', kind: 'entities', title: "Who's here", qualifier: `${bookName} ${chapter}`, badge: entityCount });
+        rail.show({ id: 'entities', kind: 'entities', title: "Who's here", qualifier: `${bookName} ${chapter}`, badge: entities.count ?? undefined });
     }
 
     function openCommentaryTab() {
@@ -318,7 +330,7 @@
     // a tracked read would re-run the effect on its own write.
     $effect(() => {
         const qualifier = `${bookName} ${chapter}`;
-        const badge = entityCount;
+        const badge = entities.count ?? undefined;
         untrack(() => {
             if (rail.has('entities')) rail.update('entities', { qualifier, badge });
         });
@@ -874,21 +886,21 @@
             {rail}
             width={railWidth}
             onResize={setRailWidth}
-            {entityCount}
+            {entities}
             onOpenEntities={openEntitiesTab}
             onOpenAnnotations={onOpenAnnotationSidebar}
             onOpenCommentary={openCommentaryTab}
         >
             {#snippet content(tab: RailTab)}
                 {#if tab.kind === 'entities'}
-                    <DatasetGate datasets={['persons', 'places', 'events']} label="people, places and events" skeleton="row" lines={4}>
-                        <EntityListPanel
-                            persons={enrichment?.persons ?? []}
-                            places={enrichment?.places ?? []}
-                            events={enrichment?.events ?? []}
-                            onEntitySelected={handleEntityListSelected}
-                        />
-                    </DatasetGate>
+                    <EntityListPanel
+                        persons={enrichment?.persons ?? []}
+                        places={enrichment?.places ?? []}
+                        events={enrichment?.events ?? []}
+                        {entities}
+                        onRetry={readEntitiesAgain}
+                        onEntitySelected={handleEntityListSelected}
+                    />
                 {:else if tab.kind === 'entity'}
                     {@const p = tab.payload as EntityPayload}
                     {@const inChapter = chapterVerseNumsFor(p.entity)}

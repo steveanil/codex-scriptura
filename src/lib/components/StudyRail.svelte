@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { Snippet } from 'svelte';
     import { clampRailWidth, type RailTab, type RailTabKind, type StudyRailState } from '$lib/stores/studyRail.svelte';
+    import type { ChapterEntities } from '$lib/reader/chapterEntities';
     import { nextSheetStop, SWIPE_THRESHOLD, toggleSheetStop, type SheetStop } from '$lib/utils/sheet';
 
     /**
@@ -15,7 +16,7 @@
         rail,
         width,
         onResize,
-        entityCount = 0,
+        entities,
         onOpenEntities,
         onOpenAnnotations,
         onOpenCommentary,
@@ -24,8 +25,8 @@
         rail: StudyRailState;
         width: number;
         onResize: (width: number) => void;
-        /** People, places and events known for the chapter; 0 disables Who's here. */
-        entityCount?: number;
+        /** What is known of the chapter's people, places and events; a count of 0 disables Who's here. */
+        entities: ChapterEntities;
         onOpenEntities: () => void;
         onOpenAnnotations: () => void;
         /** Opens the commentary tab; absent where the host has no commentary section. */
@@ -234,11 +235,11 @@
         {:else}
             <div class="rail-empty">
                 <p class="rail-empty-lead">Nothing open yet. This rail can show:</p>
-                <button class="rail-empty-item" onclick={onOpenEntities} disabled={entityCount === 0}>
+                <button class="rail-empty-item" onclick={onOpenEntities} disabled={entities.count === 0}>
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html ICONS.entities}</svg>
                     <span>
                         <strong>Who's here</strong>
-                        <small>{entityCount > 0 ? `${entityCount} people, places and events in this chapter` : 'No people, places or events recorded for this chapter'}</small>
+                        <small>{entities.says}</small>
                     </span>
                 </button>
                 {#if onOpenCommentary}
