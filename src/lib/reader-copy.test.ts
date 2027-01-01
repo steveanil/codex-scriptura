@@ -209,7 +209,7 @@ describe('a lost database', () => {
         disk.files.set('c.1.json', '{"cut');
         const page = await start();
         expect((await page.getSettings()).theme).toBe('light');
-        expect(page.said()).toEqual([expect.stringContaining('are back'), expect.stringContaining('damaged')]);
+        expect(page.said()).toEqual([expect.stringContaining('are back'), expect.stringMatching(/^Another automatic copy .* damaged/)]);
     });
 });
 
@@ -333,6 +333,21 @@ describe('a return that comes late', () => {
         expect((await page.getKv<ScratchPadState>(page.PAD))?.content).toBe('a thought, and another');
     });
 
+    it('does not cost the settings in a second tab either, which had read the old ones after a refused return', async () => {
+        await lostWithOwnColours();
+        const old = await openPage();
+        await old.saveSettings({ ...(await old.getSettings()), lastBook: 'Exod' } as UserPreferences);
+        old.db.close();
+        const [a, b] = [await openPage(), await openPage()];
+        await running(Promise.all([a.restoreLostReader(), b.restoreLostReader()]));
+        await Promise.all([a.preferences.load(), b.preferences.load()]);
+        await running(Promise.all([a.keepReaderCopy(), b.keepReaderCopy()]));
+        for (const page of [a, b]) page.preferences.update({ lastChapter: 7 });
+        await pass(600);
+        await copied();
+        expect(await a.getSettings()).toMatchObject({ theme: 'light', activeTranslation: 'WEB', highlightPresets: presets });
+    });
+
     it('does not cost the settings in a second tab either, which gave up too', async () => {
         await lostWithOwnColours();
         const letGo = holdTheTurn();
@@ -393,7 +408,7 @@ describe('a copy that is not whole', () => {
         disk.files.set(newer, whole.slice(0, -1));
         const page = await start();
         expect(await page.notes()).toEqual([]);
-        expect(page.said()).toEqual([expect.stringContaining('damaged')]);
+        expect(page.said()).toEqual([expect.stringMatching(/^The browser lost this app's data, and the automatic copy .* damaged/)]);
         page.db.close();
         expect((await start()).said()).toEqual([]);
     });
@@ -479,6 +494,22 @@ describe('a copy that cannot be put back', () => {
         const [message] = page.toast.items;
         expect(message.action?.label).toBe('Save the copy');
         await message.action!.run();
+        expect(await Promise.all(saved.map((b) => b.text()))).toEqual([text]);
+    });
+
+    it('in two files of which one cannot be read: the other can be saved all the same', async () => {
+        const { name, text } = await lost();
+        // Read first of the two, because it has the higher number
+        const unreadable = name.replace(/\.\d+\.json$/, '.99.json');
+        disk.files.set(unreadable, text);
+        disk.files.delete(name);
+        disk.files.set(name, text);
+        disk.fail = (op, file) => { if (op === 'read' && file === unreadable) throw new DOMException('broken', 'NotReadableError'); };
+        const page = await start();
+        const saved: Blob[] = [];
+        vi.stubGlobal('document', { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } });
+        vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => { saved.push(blob as Blob); return 'blob:x'; });
+        await expect(page.toast.items[0].action!.run()).rejects.toThrow('broken');
         expect(await Promise.all(saved.map((b) => b.text()))).toEqual([text]);
     });
 
@@ -751,6 +782,19 @@ describe('writing', () => {
         expect(newest().annotations).toHaveLength(2);
     });
 
+    it('a note given while a page turn is being copied follows at once, though another page turn comes after it', async () => {
+        const page = await start();
+        const letGo = held();
+        await page.saveSettings({ ...page.preferences.value!, lastChapter: 5 } as UserPreferences);
+        await copied();
+        await page.saveAnnotation(note('n1'));
+        await page.saveSettings({ ...page.preferences.value!, lastChapter: 6 } as UserPreferences);
+        await turns();
+        letGo();
+        await turns(120);
+        expect(newest().annotations).toHaveLength(1);
+    });
+
     it('a page turn or the scroll place alone is one copy in three seconds, and records that are not the reader\'s are none', async () => {
         const page = await start();
         let written = 0;
@@ -869,6 +913,25 @@ describe('the start', () => {
         disk.fail = () => { asked = true; };
         await running(page.restoreLostReader());
         expect(asked).toBe(false);
+    });
+
+    it('does not take its own files for lost ones: a reader without settings waits five seconds for another tab, not thirty', async () => {
+        const first = await start();
+        await first.saveAnnotation(note('n1'));
+        await copied();
+        first.db.close();
+        expect(copies()).toHaveLength(1);
+        let letGo!: () => void;
+        const gate = new Promise<void>((r) => { letGo = r; });
+        void navigator.locks.request('codex-scriptura:reader-copy', () => gate);
+        const page = await openPage();
+        const began = Date.now();
+        await running(page.restoreLostReader());
+        expect(Date.now() - began).toBeGreaterThanOrEqual(5_000);
+        expect(Date.now() - began).toBeLessThan(8_000);
+        letGo();
+        await turns();
+        expect(page.said()).toEqual([]);
     });
 
     it('waits five seconds in all for files that do not answer, when nothing is known to be lost', async () => {

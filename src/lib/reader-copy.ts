@@ -180,14 +180,14 @@ function joinSettings(here: UserPreferences | undefined, lost: UserPreferences):
     return { ...lost, ...Object.fromEntries(changed.map((key) => [key, here[key]])), id: 'default' };
 }
 
-/** Give this database its id, and bring in what lost ones have left. True when something came back. */
-async function takeOver(folder: FileSystemDirectoryHandle): Promise<boolean> {
+/** Give this database its id, and bring in what lost ones have left. */
+async function takeOver(folder: FileSystemDirectoryHandle): Promise<void> {
     const known = await getKv<Identity>(KV_KEY);
     const me = known ?? { id: crypto.randomUUID(), taken: [] };
     const left = leftByLost(await namesIn(folder), me);
     if (left.length === 0) {
         if (!known) await setKv(KV_KEY, me);
-        return false;
+        return;
     }
 
     const found: Backup[] = [];
@@ -222,7 +222,10 @@ async function takeOver(folder: FileSystemDirectoryHandle): Promise<boolean> {
         refused = true;
     }
     if (found.length > 0 && !refused) say(restoredMessage(found[0].exportedAt));
-    if (damaged && !refused) say('An automatic copy of your notes is damaged and could not be put back. If you have a backup file, import it in Settings.');
+    if (damaged && !refused) {
+        const what = found.length > 0 ? 'Another automatic copy of your notes' : "The browser lost this app's data, and the automatic copy of your notes";
+        say(`${what} is damaged and could not be put back. If you have a backup file, import it in Settings.`);
+    }
     if (failure) {
         report('not put back')(failure);
         const waiting = left.filter((c) => refused || !dealtWith.includes(c.id));
@@ -240,7 +243,6 @@ async function takeOver(folder: FileSystemDirectoryHandle): Promise<boolean> {
         // With an id, what is written from now on is copied beside the file that waits
         if (refused && !known) await setKv(KV_KEY, me);
     }
-    return found.length > 0 && !refused;
 }
 
 const say = (message: string, action?: ToastAction) => toast.show(message, { stays: true, action });
@@ -277,10 +279,11 @@ const look = () => looked ??= (async () => {
     const folder = await openFolder();
     if (!folder) return null;
     // Before the turn: another tab may have it, bringing them back itself
-    if (leftByLost(await namesIn(folder), await getKv<Identity>(KV_KEY)).length > 0) patience += PATIENCE_FOR_LOST_MS - PATIENCE_MS;
-    const cameBack = await navigator.locks.request(LOCK, () => takeOver(folder));
+    const somethingLost = leftByLost(await namesIn(folder), await getKv<Identity>(KV_KEY)).length > 0;
+    if (somethingLost) patience += PATIENCE_FOR_LOST_MS - PATIENCE_MS;
+    await navigator.locks.request(LOCK, () => takeOver(folder));
     // What the page holds is from before, and would be written over what came back, here or in the tab whose turn it was
-    if (cameBack || gaveUp) {
+    if (somethingLost || gaveUp) {
         await preferences.load();
         await scratchPad.reload();
     }
