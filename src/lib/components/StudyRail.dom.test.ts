@@ -160,4 +160,16 @@ describe('StudyRail', () => {
             }
         });
     });
+
+    it('Escape in the options menu gives the focus back to its button', async () => {
+        const rail = new StudyRailState();
+        rail.show({ id: 'lineage', kind: 'lineage', title: 'Lineage' });
+        const { getByRole, queryByRole } = mount(rail);
+        const btn = getByRole('button', { name: 'Rail options' });
+        await fireEvent.click(btn);
+        getByRole('menuitem', { name: 'Close all tabs' }).focus();
+        await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+        expect(queryByRole('menu')).toBeNull();
+        expect(document.activeElement).toBe(btn);
+    });
 });

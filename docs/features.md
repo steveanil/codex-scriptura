@@ -18,8 +18,12 @@ An offline-first Bible study PWA. First boot installs the starter translation (K
 | `Alt+Left` | Navigate back through chapter history |
 | `Alt+M` | Cycle the search mode (on `/search`) |
 | `Left/Right` on a segmented control | Move the choice (Settings, search mode, testament filter) |
+| `Up/Down`, `Home/End` in the text | Move by verse (Tab goes into the text and out of it) |
+| `Left/Right` in the text | Move inside a verse: its number, names, footnote letters, badges and their open rows |
+| `Space` or `Enter` on a verse | Select or deselect it |
+| `Shift+Up/Down` in the text | Extend or shrink the selection |
 | `Shift+click` verse | Select a contiguous verse range |
-| `Esc` | Close palette / popovers / genealogy modal / clear ring selection |
+| `Esc` | Close palette / popovers / genealogy modal / clear ring selection; in the reader, close an open row under the verse, then clear the selection |
 | `Up/Down`, `Enter` | Navigate and open palette results |
 
 Settings > Keyboard shortcuts lists these read-only (it renders `src/lib/shortcuts.ts`); hints also appear inline (split toolbar, scratch pad footer, palette footer).
@@ -62,7 +66,8 @@ Primary components: `ReaderWorkspace.svelte`, `ReaderPane.svelte`, `PaneState` i
 
 ### Selection and annotation
 
-- **Select verses** by click (toggle) or Shift+click (range); a floating toolbar appears with:
+- **From the keyboard** (#515) - the text of a pane is one Tab stop, on the verse last used or the first one on screen. Up, Down, Home and End move by verse, Left and Right between what a verse holds (its number, names while they open something, footnote letters, the cross-reference and quotation badges, and the rows those open). Space or Enter selects the verse, Shift with an arrow extends the selection, Tab then goes to the toolbar, where Left and Right move between the actions. After an action, or after closing the rail, the notes drawer or a split pane, the focus is back on the verse; after following a reference, Back returns to the verse it was followed from. A verse's number is a toggle button named "Verse 3" ("Verse 3, highlighted, has a note"), in place even when verse numbers are hidden. A change of the selection, a highlight and a name opened from the text are put in a live region ("Verses 3 to 5 selected"). The arrows go on scrolling for anyone whose focus is not in the text.
+- **Select verses** by click (toggle), Shift+click (range) or the keys above; Escape clears the selection. Verses that follow each other on screen are one passage, also over a number the translation leaves out: it is saved, copied and said as "17:20-22", and a note on it shows on verse 21 in a translation that has one. A floating toolbar appears with:
   - **Highlight swatches** (from your custom presets) - one annotation per contiguous run; on verses that already carry a highlight in that pane's translation the swatch recolours it in place instead of stacking a second one; eraser removes covering highlights in that pane's translation. On phones the toolbar scrolls sideways.
   - **Note** - opens the annotation sidebar's editor anchored to the selection, with tags.
   - **Edit note** (only when the selection sits on a note) - opens the sidebar with that note in edit mode; with several notes on the selection it opens the sidebar to pick one.
@@ -274,6 +279,7 @@ Things a reader of this document might assume exist but do not. Kept here so the
 - **Bookmark and memorization** annotation types exist in the data model with zero UI.
 - **Command palette has one action** - "Open commentary", in the reader while the Annotations drawer is closed; the rest is navigation and search, and there is no `>` syntax.
 - **No keyboard navigation of search-page results** (palette only).
+- **Pointer only in the reader** - looking a word up (double-click), the comparison popover behind a shaded word, and dragging a verse number to the scratch pad (the toolbar's Scratch does the same from the keyboard).
 - **No pan/zoom** on the canon ring, neighborhood graph, or genealogy tree (scroll container only); no search within the genealogy tree.
 - **No share action** - clipboard copy only (verse text with its reference); no share sheet or link.
 - **Theme threads** cannot be deleted whole (rename and merge live in Settings > Tags; removal is passage by passage on the thread page); themed verses have no inline marker in the reader.

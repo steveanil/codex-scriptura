@@ -16,11 +16,19 @@
 
     let open = $state(false);
     const onCount = $derived(layers.filter((l) => l.checked).length);
+
+    let root: HTMLDivElement | undefined = $state();
+    function closeOnEscape(e: KeyboardEvent) {
+        if (!open || e.key !== 'Escape') return;
+        // Before the row that has the focus goes, or it would drop to the page
+        if (root?.contains(document.activeElement)) root.querySelector<HTMLElement>('.layers-btn')?.focus();
+        open = false;
+    }
 </script>
 
-<svelte:window onkeydown={(e) => { if (open && e.key === 'Escape') open = false; }} />
+<svelte:window onkeydown={closeOnEscape} />
 
-<div class="layers">
+<div class="layers" bind:this={root}>
     <button
         class="layers-btn"
         aria-haspopup="menu"

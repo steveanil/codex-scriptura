@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount, onDestroy, untrack } from 'svelte';
+    import { onMount, onDestroy, tick, untrack } from 'svelte';
     import { afterNavigate, onNavigate } from '$app/navigation';
     import { page } from '$app/state';
     import AnnotationSidebar from '$lib/components/AnnotationSidebar.svelte';
@@ -17,15 +17,17 @@
     import ChapterPills from '$lib/components/ChapterPills.svelte';
     import TranslationSelect from '$lib/components/TranslationSelect.svelte';
     import { chapterStripMode } from '$lib/utils/chapterStrip';
-    import { saveAnnotation } from '@codex-scriptura/db';
+    import { saveAnnotation, saveAnnotations } from '@codex-scriptura/db';
     import { toast } from '$lib/stores/toast.svelte';
     import { announce } from '$lib/stores/announcer.svelte';
     import { translationLibrary, requestPaneTranslation } from '$lib/stores/translationLibrary.svelte';
     import { resolveActiveTranslation, DEFAULT_TRANSLATION } from '$lib/utils/activeTranslation';
     import { pickSplitTranslation } from '$lib/utils/translationSelection';
-    import { bookDisplayName } from '@codex-scriptura/core';
+    import { bookDisplayName, parseOsisId } from '@codex-scriptura/core';
     import type { Translation, Annotation } from '@codex-scriptura/core';
     import { withAlpha } from '$lib/utils/color';
+    import { formatOsisLabel } from '$lib/utils/verse-render';
+    import { passageOf } from '$lib/reader/textKeys';
     import { preferences } from '$lib/stores/preferences.svelte';
     import { ui } from '$lib/stores/ui.svelte';
     import { navHistory, type NavEntry } from '$lib/stores/navHistory.svelte';
@@ -236,6 +238,7 @@
             book: pane0.book,
             chapter: pane0.chapter,
             scrollTop: getReaderScrollTop(),
+            verseId: paneRefAt(0)?.readingVerse(),
         });
     }
 
@@ -256,7 +259,7 @@
             if (!stillShows(0, pane0, entry.book, entry.chapter)) return;
             const scrollEl = leadScrollEl();
             if (scrollEl) scrollEl.scrollTop = entry.scrollTop;
-            if (entry.verseId) flashLead(entry.verseId);
+            paneRefAt(0)?.resumeAt(entry.verseId);
         });
     }
 
@@ -362,7 +365,20 @@
             inUse: [pane0.translation, ...extraPanes.map((p) => p.translation)],
             sourceId: pane0.translation,
         });
-        if (translation) await addPaneAtLocation(pane0.book, pane0.chapter, translation);
+        if (!translation) return;
+        // The third pane takes the button that added it away
+        const hadFocus = hasFocus();
+        await addPaneAtLocation(pane0.book, pane0.chapter, translation);
+        await tick();
+        if (hadFocus) paneRefAt(extraPanes.length)?.returnToText();
+    }
+
+    const hasFocus = () => !!document.activeElement && document.activeElement !== document.body;
+    /** What had the focus can go with a pane: the text beside it takes it on. Nothing moves when it was not lost. */
+    async function keepFocusBeside(i: number) {
+        if (!hasFocus()) return;
+        await tick();
+        paneRefAt(i)?.returnToText();
     }
 
     /** The solo picker: the user's choice, so the switch may be written back as the preference. */
@@ -374,6 +390,7 @@
     }
 
     function removePane(idx: number) {
+        keepFocusBeside(idx);
         extraPanes[idx]?.dispose();
         extraPanes = extraPanes.filter((_, i) => i !== idx);
         extraPaneRefs = extraPaneRefs.filter((_, i) => i !== idx);
@@ -391,6 +408,7 @@
     }
 
     function closeAllExtraPanes() {
+        keepFocusBeside(0);
         for (const pane of extraPanes) pane.dispose();
         extraPanes = [];
         extraPaneRefs = [];
@@ -558,29 +576,40 @@
     }
 
     async function handleDeleteAnnotations(pane: PaneState, ids: string[]) {
-        await deleteWithUndo(ids, pane.allBookAnnotations);
+        // A pane closed since then is not found, which makes it the first
+        await deleteWithUndo(ids, pane.allBookAnnotations, () => paneRefAt(extraPanes.indexOf(pane) + 1)?.returnToText());
     }
 
     // ─── Annotation sidebar callbacks ─────────────────────────
 
-    async function saveNote(text: string, tags: string[], anchors?: string[]) {
-        // Scratch pad promotion: explicit OSIS anchors, possibly outside
-        // the current chapter. Same one-note-per-contiguous-run rule.
-        if (anchors && anchors.length > 0) {
-            for (const ann of notesForAnchors({ anchors, text, tags })) await saveAnnotation(ann);
-            toast.show('Note saved');
-            return;
-        }
-
+    async function saveNote(text: string, tags: string[], anchors: string[] | undefined, draft: { inEditor: () => boolean; unchanged: () => boolean }) {
         // The pane whose toolbar opened the sidebar (issue #180) - captured
         // once so an await can't rebind the note mid-save.
         const pane = annotationPane;
-        if (pane.selectedVerses.length === 0) return;
+        const verses = pane.selectedVerses;
+        // Scratch pad promotion: explicit OSIS anchors, possibly outside
+        // the current chapter. Same one-note-per-contiguous-run rule.
+        const promoted = !!anchors && anchors.length > 0;
+        const notes = promoted
+            ? notesForAnchors({ anchors, text, tags })
+            : notesForSelection({ book: pane.book, chapter: pane.chapter, verses: passageOf(pane.verses, verses), text, tags });
+        if (notes.length === 0) return;
 
-        const notes = notesForSelection({ book: pane.book, chapter: pane.chapter, verses: pane.selectedVerses, text, tags });
-        for (const ann of notes) await saveAnnotation(ann);
-        pane.selectedVerses = [];
-        toast.show('Note saved');
+        const write = async () => {
+            await saveAnnotations(notes);
+            toast.show('Note saved');
+        };
+        try {
+            await write();
+            // Only now, because the draft goes with the selection. Verses selected since, and words written since, are for the next note.
+            if (!promoted && pane.selectedVerses === verses && draft.unchanged()) pane.selectedVerses = [];
+        } catch (err) {
+            if (draft.inEditor()) throw err;
+            console.error('[annotations] Could not save the note:', err);
+            const on = notes.map((n) => formatOsisLabel(n.verseStart) + (n.verseEnd === n.verseStart ? '' : `-${parseOsisId(n.verseEnd)?.verse}`));
+            // The toast has the text from here on, not the drawer
+            toast.show(`The note on ${on.join(', ')} could not be saved`, { action: { label: 'Try again', run: write }, stays: true });
+        }
     }
 
     async function handleDeleteAnnotation(id: string) {
@@ -619,7 +648,7 @@
                 if (!stillShows(0, pane0, entry.book, entry.chapter)) return;
                 const scrollEl = leadScrollEl();
                 if (scrollEl) scrollEl.scrollTop = entry.scrollTop;
-                if (entry.verseId) flashLead(entry.verseId);
+                paneRefAt(0)?.resumeAt(entry.verseId);
             });
             return;
         }
@@ -1127,6 +1156,7 @@
         book={annotationPane.book}
         chapter={annotationPane.chapter}
         selectedVerses={annotationPane.selectedVerses}
+        passage={passageOf(annotationPane.verses, annotationPane.selectedVerses)}
         bookAnnotations={annotationPane.allBookAnnotations}
         swatches={highlightColors}
         translationId={annotationPane.translation}

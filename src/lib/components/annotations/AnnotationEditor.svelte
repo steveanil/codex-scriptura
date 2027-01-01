@@ -75,6 +75,9 @@
         saving = true;
         try {
             error = await save();
+        } catch (err) {
+            console.error('[annotations] Could not save the highlight:', err);
+            error = 'The highlight could not be saved.';
         } finally {
             saving = false;
         }

@@ -32,4 +32,22 @@ describe('LayersMenu', () => {
         await fireEvent.click(rows[1]);
         expect(ontoggle).toHaveBeenCalledWith('redletter', false);
     });
+
+    it('Escape gives the focus of a row back to the button, and takes it from nothing else', async () => {
+        const { getByRole, getAllByRole, queryByRole } = render(LayersMenu, { layers, ontoggle: vi.fn() });
+        const btn = getByRole('button', { name: 'Layers' });
+        await fireEvent.click(btn);
+        getAllByRole('menuitemcheckbox')[1].focus();
+        await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+        expect(queryByRole('menu')).toBeNull();
+        expect(document.activeElement).toBe(btn);
+
+        const elsewhere = document.body.appendChild(document.createElement('input'));
+        await fireEvent.click(btn);
+        elsewhere.focus();
+        await fireEvent.keyDown(elsewhere, { key: 'Escape' });
+        expect(queryByRole('menu')).toBeNull();
+        expect(document.activeElement).toBe(elsewhere);
+        elsewhere.remove();
+    });
 });

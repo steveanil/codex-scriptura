@@ -5,6 +5,7 @@
 import type { Annotation } from '@codex-scriptura/core';
 import { isVerseInAnnotation } from '$lib/utils/verse-render';
 import { getContiguousGroups } from '$lib/utils/verse-groups';
+import { passageOf, type Rows } from '$lib/reader/textKeys';
 import { editAnnotation } from './edit';
 
 /** Annotations of one type that cover at least one of the verses. */
@@ -20,7 +21,7 @@ export function coveringAnnotations(
 /**
  * Records to save when a swatch is chosen. Highlights the selection
  * already sits on are recoloured in place (same id); only selected
- * verses no highlight covers get a new one, one per contiguous run.
+ * verses no highlight covers get a new one, one per passage.
  * `visible` must be the highlights the pane renders, so another
  * translation's highlight is never touched.
  */
@@ -28,12 +29,14 @@ export function planHighlight(opts: {
     book: string;
     chapter: number;
     verses: readonly number[];
+    /** The verses on screen. */
+    rows: Rows;
     color: string;
     translation: string;
     visible: readonly Annotation[];
     now?: number;
 }): Annotation[] {
-    const { book, chapter, verses, color, translation, visible, now = Date.now() } = opts;
+    const { book, chapter, verses, rows, color, translation, visible, now = Date.now() } = opts;
     const covering = coveringAnnotations(chapter, verses, visible, 'highlight');
     const out: Annotation[] = [];
     for (const h of covering) {
@@ -41,7 +44,7 @@ export function planHighlight(opts: {
         if (r.ok && r.changed) out.push(r.annotation);
     }
     const uncovered = verses.filter((v) => !covering.some((h) => isVerseInAnnotation(chapter, v, h)));
-    for (const group of getContiguousGroups([...uncovered])) {
+    for (const group of getContiguousGroups(passageOf(rows, uncovered))) {
         out.push({
             id: crypto.randomUUID(),
             type: 'highlight',

@@ -99,6 +99,8 @@ beforeEach(() => {
     kv.clear();
     stubLog.flashes = [];
     stubLog.scrolls = [];
+    stubLog.resumes = [];
+    stubLog.reading = undefined;
     navHistory.clear();
     ui.annotationSidebarOpen = false;
     window.history.replaceState(null, '', '/read?book=Gen&chapter=1');
@@ -320,6 +322,23 @@ describe('ReaderWorkspace navigation (issue #362)', () => {
         expect(window.location.search).toBe('?book=Gen&chapter=1');
         // Both ends were visited: going back from here lands on Exodus 2
         expect(navHistory.goBack()).toMatchObject({ book: 'Exod', chapter: 2 });
+    });
+
+    it('Back and the trail go on at the verse a keyboard reader left, and at the scroll place for anyone else (issue #515)', async () => {
+        await boot(['KJV:Gen.1']);
+        stubLog.reading = 24;
+        await fireEvent.click(within(panes()[0]).getByText('xref'));
+        await waitFor(() => expect(visited()).toEqual(['Gen.1', 'Exod.2']));
+        stubLog.reading = undefined;
+        await fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true });
+        await backAtGenesis1();
+        await waitFor(() => expect(stubLog.resumes).toEqual(['KJV:Gen.1:24']));
+
+        await fireEvent.click(within(panes()[0]).getByText('xref'));
+        await waitFor(() => expect(locations()).toEqual(['KJV:Exod.2']));
+        await fireEvent.click(await screen.findByRole('button', { name: 'Genesis 1' }));
+        await backAtGenesis1();
+        await waitFor(() => expect(stubLog.resumes).toEqual(['KJV:Gen.1:24', 'KJV:Gen.1:scroll place']));
     });
 
     it("the browser's Back or Forward moves pane 0 without recording, saves the location, and flashes the #verse- anchor", async () => {
