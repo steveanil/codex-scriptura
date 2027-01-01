@@ -60,9 +60,9 @@
     .toast-action {
         padding: var(--space-1) var(--space-3);
         background: var(--color-accent-subtle);
-        border: 1px solid transparent;
+        border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
         border-radius: var(--radius-sm);
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         font-family: var(--font-ui);
         font-size: var(--font-size-sm);
         font-weight: 600;

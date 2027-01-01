@@ -102,5 +102,5 @@
         font-size: var(--font-size-xs);
         cursor: pointer;
     }
-    .add-preset:hover { color: var(--color-accent); background: var(--color-accent-subtle); }
+    .add-preset:hover { color: var(--color-text-primary); background: var(--color-accent-subtle); }
 </style>

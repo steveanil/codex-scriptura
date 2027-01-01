@@ -69,7 +69,7 @@
         background: var(--color-bg-hover);
     }
     .chapter-pill.active {
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         background: var(--color-accent-subtle);
         font-weight: 700;
     }

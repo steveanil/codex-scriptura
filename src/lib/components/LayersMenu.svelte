@@ -100,7 +100,7 @@
         padding: 0 4px;
         border-radius: var(--radius-pill);
         background: var(--color-accent-subtle);
-        color: var(--color-accent);
+        color: var(--color-text-primary);
         font-size: var(--font-size-2xs);
         line-height: 16px;
         text-align: center;

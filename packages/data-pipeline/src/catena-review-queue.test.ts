@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { unreadableLines, lineStates, suggestionCounts, suggestionGroups, isLowPriority, pageStatus, rankPages, unreadableProgress, checkPageReviews, reviewScope, marginRead, everQueued, reviewCoverage, type QueuePage, type PageReview } from './catena-review-queue.js';
+import { unreadableLines, lineStates, suggestionCounts, suggestionGroups, isLowPriority, pageStatus, rankPages, unreadableProgress, pageReviewProblems, reviewScope, marginRead, everQueued, reviewCoverage, type QueuePage, type PageReview } from './catena-review-queue.js';
 import type { RapidOcrLine, RapidOcrPage } from './importers/rapidocr-json.js';
 
 const ocrLine = (y1: number, text: string, score: number, o: Partial<RapidOcrLine> = {}): RapidOcrLine => ({ x1: 100, x2: 1300, y1, y2: y1 + 50, score, text, chars: [], ...o });
@@ -191,15 +191,18 @@ describe('Catena review queue (issue #85)', () => {
         });
 
         it('are refused when they leave out who read what, from which image, against which build', () => {
-            expect(checkPageReviews([review(1, 'whole page'), review(2, 'strips')])).toHaveLength(2);
-            const bad = (o: object) => () => checkPageReviews([{ ...review(1, 'whole page'), ...o } as PageReview]);
-            expect(bad({ scope: 'done' })).toThrow(/scope is/);
-            expect(bad({ reviewer: ' ' })).toThrow(/reviewer and date/);
-            expect(bad({ reviewed: 'yesterday' })).toThrow(/reviewer and date/);
-            expect(bad({ image: { bundle: 'a_jp2.zip', sha256: 'abc', file: 'x' } })).toThrow(/page image/);
-            expect(bad({ revision: '' })).toThrow(/OCR document and the import/);
-            expect(bad({ verdicts: undefined })).toThrow(/lists its corrections/);
-            expect(bad({ outcome: '' })).toThrow(/outcome/);
+            expect(pageReviewProblems([review(1, 'whole page'), review(2, 'strips')], ['a'])).toEqual([]);
+            const bad = (o: object) => pageReviewProblems([{ ...review(1, 'whole page'), ...o } as PageReview], ['a']).join();
+            expect(bad({ scope: 'done' })).toMatch(/page review 1 \(a leaf 1\): scope "done" is not one of whole page, strips, margin citations/);
+            expect(bad({ item: 'b' })).toMatch(/item "b" is not a scan part/);
+            expect(bad({ leaf: '1' })).toMatch(/leaf "1" is not a leaf number/);
+            expect(bad({ reviewer: ' ' })).toMatch(/no reviewer/);
+            expect(bad({ reviewed: 'yesterday' })).toMatch(/reviewed is not a YYYY-MM-DD date/);
+            expect(bad({ image: { bundle: 'a_jp2.zip', sha256: 'abc', file: 'x' } })).toMatch(/page image/);
+            expect(bad({ image: undefined })).toMatch(/page image/);
+            expect(bad({ revision: '' })).toMatch(/OCR document and the import/);
+            expect(bad({ verdicts: undefined })).toMatch(/lists its corrections/);
+            expect(bad({ outcome: '' })).toMatch(/no outcome/);
         });
 
         it('give a page its widest recorded reading, and none where none is recorded', () => {
@@ -209,7 +212,7 @@ describe('Catena review queue (issue #85)', () => {
         });
 
         it('keep a reading of the margin notes apart from a reading of the text', () => {
-            expect(checkPageReviews([review(5, 'margin citations')])).toHaveLength(1);
+            expect(pageReviewProblems([review(5, 'margin citations')], ['a'])).toEqual([]);
             expect(reviewScope([review(5, 'margin citations')], 'a', 5)).toBe('margin citations');
             // It adds nothing to a reading of the text, and never stands in for one
             expect(reviewScope([review(5, 'margin citations'), review(5, 'strips')], 'a', 5)).toBe('strips');

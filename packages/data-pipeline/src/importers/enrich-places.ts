@@ -80,6 +80,13 @@ export const PRECISION_CONFIDENCE: Record<string, number> = {
     'Unlocated': 0.1,
 };
 
+/**
+ * Places with coordinates in the file at the commit fetch-openbible.ts pins;
+ * the last line is one of them. A file that gives fewer is empty, an error
+ * page or cut off at the end of a line (issue #598). Change it with the pin.
+ */
+export const PINNED_PLACES = 1309;
+
 // ─── Types ──────────────────────────────────────────────────
 
 // Mirrors packages/core/src/types.ts Place - local copy to avoid module resolution issues.
@@ -180,15 +187,47 @@ export function parseOpenBibleRecord(line: string): OpenBibleRow | null {
     return { id, urlSlug, name, lat, lng, confidence, verseRefs };
 }
 
+const DOWNLOAD_AGAIN = '  Download it again: cd packages/data-pipeline && pnpm run fetch:openbible --force';
+
+/**
+ * Every record with coordinates. A record without them is skipped; a line that
+ * is not JSON stops the import, because it means the file is cut off or damaged
+ * and the places after it are missing (issue #598).
+ */
 export function parseOpenBibleJsonl(content: string): OpenBibleRow[] {
     const results: OpenBibleRow[] = [];
-    for (const line of content.split('\n')) {
+    for (const [i, line] of content.split('\n').entries()) {
         const trimmed = line.trim();
         if (!trimmed) continue;
         const row = parseOpenBibleRecord(trimmed);
         if (row) results.push(row);
+        else if (!isJson(trimmed)) {
+            throw new Error(
+                `[enrich-places] ancient.jsonl, line ${i + 1} is not a JSON record: the file is cut off or damaged.\n${DOWNLOAD_AGAIN}`
+            );
+        }
     }
     return results;
+}
+
+/** The places of the pinned file, or an error when `content` gives fewer. */
+export function parsePinnedPlaces(content: string): OpenBibleRow[] {
+    const rows = parseOpenBibleJsonl(content);
+    if (rows.length < PINNED_PLACES) {
+        throw new Error(
+            `[enrich-places] ancient.jsonl gives ${rows.length} places with coordinates and the pinned file has ${PINNED_PLACES}: it is empty, cut off or not the file.\n${DOWNLOAD_AGAIN}`
+        );
+    }
+    return rows;
+}
+
+function isJson(text: string): boolean {
+    try {
+        JSON.parse(text);
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 // ─── Name Normalization ─────────────────────────────────────
@@ -551,7 +590,7 @@ export function runEnrichPlaces(paths: EnrichPlacesPaths): void {
     }
 
     const places: Place[] = JSON.parse(fs.readFileSync(paths.placesJson, 'utf-8'));
-    const obRows = parseOpenBibleJsonl(fs.readFileSync(paths.openBibleJsonl, 'utf-8'));
+    const obRows = parsePinnedPlaces(fs.readFileSync(paths.openBibleJsonl, 'utf-8'));
 
     console.log(`[enrich-places] Loaded ${places.length} Theographic places`);
     console.log(`[enrich-places] Loaded ${obRows.length} OpenBible records from ancient.jsonl`);

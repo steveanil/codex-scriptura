@@ -36,9 +36,28 @@ Releases flow `develop` -> `main` (see [branching-strategy.md](branching-strateg
 
 ### Source data that can stop the deploy
 
-The deploy runs the whole data pipeline, and each fetched source must match its accepted checksum in `packages/data-pipeline/src/core/source-checksums.ts`. An upstream host that republished a file in place fails the run until the new file is reviewed and accepted (`pnpm run checksums:update`); re-fetch such sources with their fetch script's `--force` (the OpenBible cross-references are the usual case) before cutting a release, so this shows up in the release-prep PR, not after the tag.
+The deploy runs the whole data pipeline, and each fetched source must match its accepted checksum in `packages/data-pipeline/src/core/source-checksums.ts`. An upstream host that republished a file in place fails the run until the new file is reviewed and accepted (`pnpm run checksums:update`); re-fetch such sources with their fetch script's `--force` (the OpenBible cross-references are the usual case) before cutting a release, so this shows up in the release-prep PR, not after the tag. Go by the exit code of that forced fetch: it leaves the accepted file in place, so a local pipeline run after it is green while the deploy, which may have no such copy, can fail.
 
 The accepted Catena corpus depends on more than its own files: the importer reads the English Bible texts and the processed KJV verses. Accepting a refreshed Bible source, or changing a Bible importer, can change the Catena build, and `setup:catena` then refuses it until `pnpm run accept:catena` is re-run and its record (`catena-aurea.acceptance.json`) committed.
+
+### Golden tests between releases
+
+The golden tests hold the pipeline's output against known verses, lemmas, commentary passages and topic links. Ordinary CI has no such output, so they skip there, and the release PR runs them last thing. `golden.yml` runs the pipeline and the tests in between:
+
+- on a PR into `develop`, and on its merge, when they touch what the golden tests cover: `packages/core`, `packages/data-pipeline`, `packages/db`, the topic links;
+- every Monday against `develop`, and by hand with `gh workflow run golden.yml`. GitHub mails a failed Monday run to whoever last edited the schedule, if they have Actions notifications on.
+
+It is a report: no ruleset requires it. Its two jobs say where to look:
+
+- **Sources at their accepted checksums.** A publisher replaced a file, or could not be reached. The golden tests did not run. On a PR or a merge this is a warning and the golden job shows as skipped, because the change is not at fault; on Mondays it is a failure. Review the new file as described above. The workflow keeps the accepted copies in a cache of its own while it runs at least once a week, so a PR usually does not notice. The deploy and the release job do not read that cache: a replaced file can still stop them.
+- **Golden tests against the pipeline output.** Every source with an accepted checksum matched it, so the code is the likely cause.
+
+GitHub reads schedules and manual starts from the default branch only, so neither exists until a release has brought the file to `main`. The runs on PRs and merges do not wait for that. To check `develop` yourself:
+
+```bash
+pnpm setup:data
+GOLDEN_REQUIRE_DATA=1 pnpm exec vitest run golden
+```
 
 ## Documentation truth check
 
