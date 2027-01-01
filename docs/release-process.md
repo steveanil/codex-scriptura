@@ -36,7 +36,7 @@ Releases flow `develop` -> `main` (see [branching-strategy.md](branching-strateg
 
 ### Source data that can stop the deploy
 
-The deploy runs the whole data pipeline, and each fetched source must match its accepted checksum in `packages/data-pipeline/src/core/source-checksums.ts`. An upstream host that republished a file in place fails the run until the new file is reviewed and accepted (`pnpm run checksums:update`); re-fetch such sources with their fetch script's `--force` (the OpenBible cross-references are the usual case) before cutting a release, so this shows up in the release-prep PR, not after the tag.
+The deploy runs the whole data pipeline, and each fetched source must match its accepted checksum in `packages/data-pipeline/src/core/source-checksums.ts`. An upstream host that republished a file in place fails the run until the new file is reviewed and accepted (`pnpm run checksums:update`); re-fetch such sources with their fetch script's `--force` (the OpenBible cross-references are the usual case) before cutting a release, so this shows up in the release-prep PR, not after the tag. Go by the exit code of that forced fetch: it leaves the accepted file in place, so a local pipeline run after it is green while the deploy, which may have no such copy, can fail.
 
 The accepted Catena corpus depends on more than its own files: the importer reads the English Bible texts and the processed KJV verses. Accepting a refreshed Bible source, or changing a Bible importer, can change the Catena build, and `setup:catena` then refuses it until `pnpm run accept:catena` is re-run and its record (`catena-aurea.acceptance.json`) committed.
 
