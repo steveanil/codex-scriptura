@@ -13,16 +13,20 @@ function escapeRegExp(s: string): string {
     return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Wrap every match of the pattern in <mark>, escaping everything. */
-export function markMatches(text: string, pattern: RegExp): string {
+/** Word Study: wrap these ranges of the text in <mark>, escaping everything. They come in order and do not overlap. */
+export function markRanges(text: string, ranges: [start: number, end: number][]): string {
     let out = '';
     let last = 0;
-    for (const m of text.matchAll(pattern)) {
-        const idx = m.index ?? 0;
-        out += escapeHtml(text.slice(last, idx)) + `<mark>${escapeHtml(m[0])}</mark>`;
-        last = idx + m[0].length;
+    for (const [start, end] of ranges) {
+        out += escapeHtml(text.slice(last, start)) + `<mark>${escapeHtml(text.slice(start, end))}</mark>`;
+        last = end;
     }
     return out + escapeHtml(text.slice(last));
+}
+
+/** Wrap every match of the pattern in <mark>, escaping everything. */
+export function markMatches(text: string, pattern: RegExp): string {
+    return markRanges(text, Array.from(text.matchAll(pattern), (m) => [m.index, m.index + m[0].length]));
 }
 
 /** Full Text: the whole phrase when the verse holds it, else each non-stop query word. */
@@ -35,10 +39,4 @@ export function highlightQuery(text: string, query: string): string {
     const words = q.split(/\s+/).filter((w) => w.length > 1 && !STOP_WORDS.has(w.toLowerCase()));
     if (words.length === 0) return escapeHtml(text);
     return markMatches(text, new RegExp(words.map(escapeRegExp).join('|'), 'gi'));
-}
-
-/** Word Study: the surface forms the engine counted, as whole words. */
-export function highlightSurfaces(text: string, surfaces: string[]): string {
-    if (surfaces.length === 0) return escapeHtml(text);
-    return markMatches(text, new RegExp(`\\b(${surfaces.map(escapeRegExp).join('|')})\\b`, 'gi'));
 }

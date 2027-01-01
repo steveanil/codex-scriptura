@@ -71,6 +71,7 @@ export async function strongsSearch(
             results.push({
                 verse,
                 matches: Array.from(surfaceMap.entries()).map(([surface, c]) => ({ surface, count: c })),
+                ranges: spans.map(s => [s.start, s.end]),
                 hitCount: counted ? spans.length : null,
             });
         } else {
@@ -80,6 +81,7 @@ export async function strongsSearch(
             results.push({
                 verse,
                 matches: [{ surface: id, count }],
+                ranges: [],
                 hitCount: count,
             });
         }
@@ -220,10 +222,10 @@ export async function lemmaGroupSearch(
     type Acc = {
         hitCount: number;
         surfaces: Map<string, number>;
-        verses: Map<string, { verse: VerseRecord; surfaces: Map<string, number> }>;
+        verses: Map<string, { verse: VerseRecord; surfaces: Map<string, number>; ranges: [number, number][] }>;
     };
     const groups = new Map<string | null, Acc>();
-    const bump = (key: string | null, verse: VerseRecord, surface: string) => {
+    const bump = (key: string | null, verse: VerseRecord, surface: string, range: [number, number]) => {
         let acc = groups.get(key);
         if (!acc) {
             acc = { hitCount: 0, surfaces: new Map(), verses: new Map() };
@@ -233,10 +235,11 @@ export async function lemmaGroupSearch(
         acc.surfaces.set(surface, (acc.surfaces.get(surface) ?? 0) + 1);
         let entry = acc.verses.get(verse.id);
         if (!entry) {
-            entry = { verse, surfaces: new Map() };
+            entry = { verse, surfaces: new Map(), ranges: [] };
             acc.verses.set(verse.id, entry);
         }
         entry.surfaces.set(surface, (entry.surfaces.get(surface) ?? 0) + 1);
+        entry.ranges.push(range);
     };
 
     let totalHits = 0;
@@ -257,12 +260,12 @@ export async function lemmaGroupSearch(
             if (spans === null) spans = renderingSpans(verse, tagging);
             const covering = spans.filter(s => s.start < end && s.end > start);
             if (covering.length === 0) {
-                bump(null, verse, surface);
+                bump(null, verse, surface, [start, end]);
             } else {
                 const credited = creditedIds(m[0], start, covering);
-                if (credited.length === 0) bump(null, verse, surface);
+                if (credited.length === 0) bump(null, verse, surface, [start, end]);
                 if (credited.length > 1) sharedHits++;
-                for (const sid of credited) bump(sid, verse, surface);
+                for (const sid of credited) bump(sid, verse, surface, [start, end]);
             }
         }
         if (verseHit) totalVerses++;
@@ -280,9 +283,10 @@ export async function lemmaGroupSearch(
             .map(([surface, count]) => ({ surface, count }))
             .sort((a, b) => b.count - a.count),
         results: Array.from(acc.verses.values())
-            .map(({ verse, surfaces }) => ({
+            .map(({ verse, surfaces, ranges }) => ({
                 verse,
                 matches: Array.from(surfaces.entries()).map(([surface, count]) => ({ surface, count })),
+                ranges,
                 hitCount: Array.from(surfaces.values()).reduce((s, c) => s + c, 0),
             }))
             .sort((a, b) => compareCanonical(a.verse, b.verse)),

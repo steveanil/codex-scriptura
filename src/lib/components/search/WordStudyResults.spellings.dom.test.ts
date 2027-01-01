@@ -61,7 +61,7 @@ describe('Word Study keeps entries that are only a similar spelling apart (issue
         ['tel', 'they told him', true],
     ])('%s in "%s": similar spellings offered %s', async (query, text, offered) => {
         const verse = { id: 'KJV.Gen.2.15', translationId: 'KJV', book: 'Gen', chapter: 2, verse: 15, osisId: 'Gen.2.15', text } as VerseRecord;
-        engine.searchWordByLemma.mockResolvedValueOnce({ groups: [{ strongsId: 'H3947', entry: null, hitCount: 1, surfaces: [], results: [{ verse, matches: [], hitCount: 1 }] }], totalHits: 1, totalVerses: 1, sharedHits: 0 });
+        engine.searchWordByLemma.mockResolvedValueOnce({ groups: [{ strongsId: 'H3947', entry: null, hitCount: 1, surfaces: [], results: [{ verse, matches: [], ranges: [], hitCount: 1 }] }], totalHits: 1, totalVerses: 1, sharedHits: 0 });
         show(query);
         await waitFor(() => expect(db.searchLexicon).toHaveBeenCalled());
         expect(db.searchLexicon.mock.calls[0][1]?.otherSpellings).toBe(offered);

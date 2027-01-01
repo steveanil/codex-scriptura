@@ -420,6 +420,20 @@ describe('word-aligned search (issue #27)', () => {
             expect(results[0].hitCount).toBe(1);
         });
 
+        it('gives the range of each hit, not of the same word for another number (issue #631)', async () => {
+            const text = 'And she said, Drink, my lord: and gave him drink.';
+            await db.verses.put({ id: 'SAME.Gen.24.18', translationId: 'SAME', book: 'Gen', chapter: 24, verse: 18, osisId: 'Gen.24.18', text, lemmas: 'H559 H8354 H113 H8248 H853', align: '[[0,12,"H559"],[14,19,"H8354"],[21,28,"H113"],[30,48,"H8248"]]' });
+            await installPostings('SAME');
+            const shown = (results: Awaited<ReturnType<typeof strongsSearch>>) => results.flatMap((r) => r.ranges.map(([start, end]) => [start, r.verse.text.slice(start, end)]));
+            expect(shown(await strongsSearch('SAME', 'H8354'))).toEqual([[14, 'Drink']]);
+            expect(shown(await strongsSearch('SAME', 'H8248'))).toEqual([[30, 'and gave him drink']]);
+            // On the verse, on none of its words
+            expect((await strongsSearch('SAME', 'H853')).map((r) => r.ranges)).toEqual([[]]);
+
+            const { groups } = await lemmaGroupSearch(['SAME.Gen.24.18'], /\bdrink\b/gi);
+            expect(groups.map((g) => [g.strongsId, shown(g.results)])).toEqual([['H8354', [[14, 'Drink']]], ['H8248', [[43, 'drink']]]]);
+        });
+
         it('finds IDs that only appear inside multi-ID spans', async () => {
             // H853 is in the align span but NOT in the deduped lemma bag?
             // No - lemmas is a superset by construction. Here it's absent

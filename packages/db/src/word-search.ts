@@ -25,11 +25,11 @@ export async function wordSearch(
         if (!verse) continue;
         // Create a fresh regex per verse to reset lastIndex
         const re = new RegExp(pattern.source, pattern.flags);
-        const found = verse.text.match(re);
-        if (!found || found.length === 0) continue;
+        const found = Array.from(verse.text.matchAll(re));
+        if (found.length === 0) continue;
 
         const surfaceMap = new Map<string, number>();
-        for (const m of found) {
+        for (const [m] of found) {
             const lc = m.toLowerCase();
             surfaceMap.set(lc, (surfaceMap.get(lc) ?? 0) + 1);
         }
@@ -40,6 +40,7 @@ export async function wordSearch(
                 surface,
                 count,
             })),
+            ranges: found.map(m => [m.index, m.index + m[0].length]),
             hitCount: found.length,
         });
     }

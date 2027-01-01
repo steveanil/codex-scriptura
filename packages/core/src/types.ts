@@ -653,6 +653,8 @@ export type ConcordanceSearchResult = {
     verse: VerseRecord;
     /** Distinct surface forms of the query term found in this verse. */
     matches: LexicalMatch[];
+    /** The hits as character ranges [start, end) of the verse's text, in order. Only these are its hits: the same word can stand elsewhere in the verse for another original (issue #631). */
+    ranges: [number, number][];
     /** Total occurrences of all matched forms combined, or null where the tagging cannot count them (issue #576). */
     hitCount: number | null;
 };

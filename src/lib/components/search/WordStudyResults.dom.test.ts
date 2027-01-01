@@ -29,6 +29,7 @@ const YLT = t('YLT');
 const hit = (translationId: string): ConcordanceSearchResult => ({
     verse: { id: `${translationId}.Gen.1.1`, translationId, book: 'Gen', chapter: 1, verse: 1, osisId: 'Gen.1.1', text: 'In the beginning God' } as VerseRecord,
     matches: [{ surface: 'god', count: 1 }],
+    ranges: [[17, 20]],
     hitCount: 1,
 });
 
