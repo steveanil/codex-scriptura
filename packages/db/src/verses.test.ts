@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { db } from './database';
 import { getVerse, getBookList, getChapterList, getLastVerses } from './verses';
 
@@ -72,5 +72,13 @@ describe('getChapterList (index-only scan)', () => {
         expect(await getChapterList('KJV', 'Gen')).toEqual([1, 2]);
         expect(await getChapterList('KJV', 'Matt')).toEqual([1]);
         expect(await getChapterList('WEB', 'Gen')).toEqual([]);
+    });
+
+    it('asks the database once, however many chapters there are', async () => {
+        await db.verses.bulkPut([1, 2, 3, 10, 11].map((chapter) => ({ id: `LST.Ps.${chapter}.1`, translationId: 'LST', book: 'Ps', chapter, verse: 1, osisId: `Ps.${chapter}.1`, text: 'x' })));
+        const steps = vi.spyOn(IDBCursor.prototype, 'continue');
+        expect(await getChapterList('LST', 'Ps')).toEqual([1, 2, 3, 10, 11]);
+        expect(steps).not.toHaveBeenCalled();
+        steps.mockRestore();
     });
 });
