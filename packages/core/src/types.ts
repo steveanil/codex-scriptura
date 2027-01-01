@@ -296,6 +296,8 @@ export type DatasetManifestEntry = {
     bytes?: number;
     /** Files under /data/ that make up the dataset, in concatenation order. */
     files: string[];
+    /** SHA-256 of each of `files`, byte for byte and in the same order. Absent in a manifest published before the field existed. */
+    fileHashes?: string[];
     /** Verse count per book, present for datasets with a book shape (translations). */
     books?: Record<string, number>;
     /** Present when the dataset is a translation: the catalog record minus verseCount. */

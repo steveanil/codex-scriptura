@@ -11,7 +11,7 @@
  */
 
 import type { DatasetManifestEntry, DatasetPart } from '@codex-scriptura/core';
-import { fetchJsonAsset } from './data-manifest';
+import { fetchJsonAsset, WrongFileError } from './data-manifest';
 
 export class DatasetPartError extends Error {
     constructor(readonly datasetId: string, readonly file: string, reason: string) {
@@ -46,9 +46,10 @@ function wrongRecords(records: unknown[], entry: DatasetManifestEntry, shape: re
 }
 
 /**
- * Yield the parts of a manifest entry in order. A missing or malformed
- * part throws rather than yielding a shorter dataset, so the install it
- * feeds aborts before writing its receipt. What the device then holds is
+ * Yield the parts of a manifest entry in order. A part that is missing,
+ * malformed or not the file the manifest has the hash of throws rather than
+ * yielding another dataset than was asked for, so the install it feeds
+ * aborts before writing its receipt. What the device then holds is
  * installDatasetStream's business: an installed copy stays as it was, unless
  * a part before this one was already written over it; then the dataset reads
  * as missing and is reinstalled next boot.
@@ -63,7 +64,9 @@ export async function* manifestSource<T>(entry: DatasetManifestEntry, opts: Sour
     cancel?.addEventListener('abort', onCancel);
     const load = async (i: number): Promise<T[]> => {
         const file = entry.files[i];
-        const records = await fetchJsonAsset<unknown>(file, fetchFn, requests.signal);
+        const records = await fetchJsonAsset<unknown>(file, fetchFn, requests.signal, entry.fileHashes?.[i]).catch((err) => {
+            throw err instanceof WrongFileError ? new DatasetPartError(entry.id, file, 'is not the file the manifest describes') : err;
+        });
         if (!records) throw new DatasetPartError(entry.id, file, `is missing or not JSON (${i + 1} of ${count})`);
         if (!Array.isArray(records)) throw new DatasetPartError(entry.id, file, 'is not a record array');
         const wrong = wrongRecords(records, entry, shape);

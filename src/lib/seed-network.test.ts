@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatasetManifest, DatasetManifestEntry, RawVerse, ResourceDescriptor } from '@codex-scriptura/core';
 import { translationDatasetId } from '@codex-scriptura/core';
@@ -43,6 +44,19 @@ function deployOf(release: Release, description = ''): Record<string, unknown> {
     }
     const manifest: DatasetManifest = { format: 2, resources: [resource('asv'), resource('kjv'), resource('theographic', 'entities')], datasets };
     return { 'manifest.json': manifest, ...files };
+}
+
+/** The same deploy as the pipeline publishes it: the files keep their names from one deploy to the next, and the manifest has the hash of each. */
+function published(release: Release): Record<string, unknown> {
+    const deploy = deployOf(release);
+    const manifest = deploy['manifest.json'] as DatasetManifest;
+    const files: Record<string, unknown> = {};
+    const datasets = manifest.datasets.map((d) => {
+        const names = d.files.map((f) => f.replace(`-${release}`, ''));
+        names.forEach((name, i) => { files[name] = deploy[d.files[i]]; });
+        return { ...d, files: names, fileHashes: names.map((name) => createHash('sha256').update(JSON.stringify(files[name])).digest('hex')) };
+    });
+    return { 'manifest.json': { ...manifest, datasets }, ...files };
 }
 
 type Answer = 'never' | 'offline' | 'portal' | 'cut off' | 'other format' | { after: Promise<unknown> };
@@ -377,6 +391,50 @@ describe('a first install', () => {
         expect([seedStatus.failures, datasetStatus.failed]).toEqual([[], {}]);
         answer();
         await retry;
+        expect(seedStatus.failures).toEqual([]);
+    });
+});
+
+describe('a deploy that lands between the manifest and its files, which keep their names (issue #441)', () => {
+    /** The manifest is still the one before; every file is the new deploy's, with as many sound records. */
+    const landed = (before: Release, now: Release) => ({ ...published(now), 'manifest.json': published(before)['manifest.json'] });
+    const heldOf = async (id: string) => [await getInstalledDataset(id), id === 'places' ? await db.places.toArray() : await text(id.slice('translation:'.length).toUpperCase())];
+    const ALL = ['translation:asv', 'translation:kjv', 'places', 'events'];
+    const versions = async () => Promise.all(ALL.map(async (id) => (await getInstalledDataset(id))?.version));
+
+    it.each<[string, () => Promise<unknown>]>([
+        ['the next start', async () => { await open(published('three')); await seedEnhancements(); }],
+        ['a retry of each', async () => { for (const id of ALL) await retryDataset(id); }],
+        ['the connection coming back', () => resumeEnhancements()],
+    ])('on a device that holds the datasets: every file is refused and every copy stays, and %s installs the new deploy', async (_what, again) => {
+        await deviceWith(published('one'));
+        const before = await Promise.all(ALL.map(heldOf));
+        await open(landed('two', 'three'));
+        await seedEnhancements();
+        expect(seedStatus.failures.map((f) => [f.dataset, f.kept])).toEqual([['KJV text', true], ['ASV text', true], ['Places', true], ['Events', true]]);
+        expect(seedStatus.failures.every((f) => f.message.includes('is not the file the manifest describes'))).toBe(true);
+        expect(await Promise.all(ALL.map(heldOf))).toEqual(before);
+        // One manifest from the plan to the last file
+        expect(asked('manifest')).toHaveLength(1);
+
+        deploy = published('three');
+        await again();
+        expect(await versions()).toEqual(ALL.map(() => version('three')));
+        expect([await text('KJV'), await text('ASV')]).toEqual([['KJV three 1', 'KJV three 2'], ['ASV three 1', 'ASV three 2']]);
+        expect(seedStatus.failures).toEqual([]);
+    });
+
+    it('on a first install: the text of the other deploy is not taken for this one, and trying again in the same page installs it', async () => {
+        const err = await open(landed('one', 'two')).then(() => 'open', (e) => e);
+        expect(err).toBeInstanceOf(CriticalSeedError);
+        expect(seedStatus.failures.map((f) => [f.dataset, f.message, f.kept])).toEqual([['KJV text', expect.stringContaining('kjv-verses-part1.json is not the file the manifest describes'), false]]);
+        expect(await getInstalledTranslationIds()).toEqual([]);
+
+        deploy = published('two');
+        await seedCritical();
+        await seedEnhancements();
+        expect(await text('KJV')).toEqual(['KJV two 1', 'KJV two 2']);
+        expect(await Promise.all(['translation:kjv', 'places', 'events'].map(async (id) => (await getInstalledDataset(id))?.version))).toEqual([version('two'), version('two'), version('two')]);
         expect(seedStatus.failures).toEqual([]);
     });
 });

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { publishDatasets, readManifest, validateManifest, missingDatasets, resourceVersion, MANIFEST_FILE } from './dataset-manifest.js';
 import { DATASETS, type DatasetDefinition } from './dataset-registry.js';
+import { sha256File } from './checksums.js';
 
 let tmp: string;
 let srcDir: string;
@@ -90,6 +91,26 @@ describe('publishDatasets', () => {
         const rejoined = split.files.flatMap((f) => JSON.parse(fs.readFileSync(path.join(destDir, f), 'utf-8')));
         expect(rejoined).toEqual(verses('KJV', 5));
         expect(fs.existsSync(path.join(destDir, 'kjv-verses.json'))).toBe(false);
+    });
+
+    it('gives the hash of every published file, in the order of the files (issue #441)', () => {
+        const hashesOnDisk = (files: string[]) => files.map((f) => sha256File(path.join(destDir, f)));
+        const whole = publish().manifest.datasets;
+        for (const d of whole) expect(d.fileHashes).toEqual(hashesOnDisk(d.files));
+        // A dataset in one file is published byte for byte, so the two hashes are the same
+        expect(whole[1].fileHashes).toEqual([whole[1].contentHash]);
+
+        const split = publish({ splitThreshold: 0, partBudget: 120 }).manifest.datasets[1];
+        expect(split.fileHashes).toHaveLength(split.files.length);
+        expect(split.fileHashes).toEqual(hashesOnDisk(split.files));
+        expect(new Set(split.fileHashes).size).toBe(split.files.length);
+    });
+
+    it('reports an entry whose hashes do not cover its files', () => {
+        const { manifest } = publish();
+        const short = { ...manifest, datasets: manifest.datasets.map((d) => (d.id === 'persons' ? { ...d, fileHashes: [] } : d)) };
+        expect(validateManifest(manifest, destDir)).toEqual([]);
+        expect(validateManifest(short, destDir)).toEqual(['"persons" lists 1 files and 0 hashes']);
     });
 
     it('changes version and hash when the content changes', () => {

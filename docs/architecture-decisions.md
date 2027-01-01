@@ -339,6 +339,8 @@ interface PackageSource {
 
 Same-origin first-party content: the pipeline hashes each logical dataset before splitting, the manifest carries the hash, the browser stores it as identity without re-hashing 146 MB on first boot.
 
+Since #441 the manifest also carries the SHA-256 of each published file, and the browser checks every file against it as it arrives. That costs under 0.5 percent of a first install, because the bytes are in hand anyway. It finds a damaged file and a file from another deploy. It does not change who is trusted: manifest and files come from the same origin, so it says nothing about a deploy that is itself wrong.
+
 External `.csdata`: validate the manifest, stream files, verify hashes, and eventually verify a publisher signature, before import. The threat model changes the moment content arrives from anywhere other than the deploy.
 
 ### D7. Plugin trust tiers, one API, different transports
