@@ -16,7 +16,7 @@ function mount(rail: StudyRailState, extra: Record<string, unknown> = {}) {
         rail,
         width: 360,
         onResize: vi.fn(),
-        entityCount: 3,
+        entities: { count: 3, says: '3 people, places and events in this chapter' },
         onOpenEntities: vi.fn(),
         onOpenAnnotations: vi.fn(),
         content,
@@ -43,7 +43,7 @@ describe('StudyRail', () => {
     it('disables Who\'s here when the chapter has no entities', () => {
         const rail = new StudyRailState();
         rail.toggle();
-        const { getByRole } = mount(rail, { entityCount: 0 });
+        const { getByRole } = mount(rail, { entities: { count: 0, says: 'No people, places or events recorded for this chapter' } });
         expect((getByRole('button', { name: /Who's here/ }) as HTMLButtonElement).disabled).toBe(true);
     });
 

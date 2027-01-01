@@ -3,6 +3,7 @@ import { StudyRailState } from './studyRail.svelte';
 import { BookAnnotations } from './bookAnnotations.svelte';
 import { LatestOnly } from '$lib/utils/latestOnly';
 import { chapterFallbackOrder } from '$lib/utils/chapterAvailability';
+import type { EntityRead } from '$lib/reader/chapterEntities';
 import type { PassageTarget } from '$lib/reader/navigation';
 import {
     getChapter,
@@ -63,6 +64,8 @@ export class PaneState {
     availableChapters = $state<number[]>([]);
     availableBooks = $state<string[]>([]);
     enrichment = $state<{ persons: Person[]; places: Place[]; events: BibleEvent[] } | null>(null);
+    /** How the newest read for `enrichment` went. After a failure `enrichment` may still hold what an earlier read found. */
+    enrichmentRead = $state<EntityRead>('reading');
 
     // Pane UI state
     selectedVerses = $state<number[]>([]);
@@ -94,6 +97,10 @@ export class PaneState {
     // The last landed passage that had verses: what the layout saves.
     #reopenAt: PaneLocation | null = null;
     #annotations = new BookAnnotations();
+    // Reads of the chapter's people and places are numbered in the order they
+    // began; this is the one whose result is on screen.
+    #enrichmentReads = 0;
+    #enrichmentShown = 0;
     #disposed = false;
 
     constructor(loc: Partial<PaneLocation> = {}) {
@@ -289,14 +296,35 @@ export class PaneState {
      * Who's here panel light up without a reload. A result that lands after
      * a newer chapter load has started is dropped, and so is one for verses
      * that are no longer on screen (called mid-move, it reads the old chapter).
+     * The three datasets land one by one, so reads for one chapter overlap: one
+     * that began earlier may have found a table still empty, and never replaces
+     * a later one's result. A read that fails is made once more, since nothing
+     * else asks before the next move.
      */
-    async refreshEnrichment(): Promise<void> {
+    async refreshEnrichment({ landed = false } = {}): Promise<void> {
         const isCurrent = this.#chapterLoad.current();
         const verses = this.verses;
         if (verses.length === 0) return;
-        const ent = await getEntitiesForChapter(verses.map((v) => v.osisId));
-        if (!isCurrent() || this.verses !== verses) return;
+        const read = ++this.#enrichmentReads;
+        // What is shown for this chapter stands while it is read again, unless one of the datasets has only now landed
+        if (landed || !this.enrichment || this.enrichmentRead !== 'done') this.enrichmentRead = 'reading';
+        const settle = (how: EntityRead) => {
+            if (isCurrent() && this.verses === verses && read === this.#enrichmentReads) this.enrichmentRead = how;
+        };
+        const isWanted = () => isCurrent() && this.verses === verses && read > this.#enrichmentShown;
+        const osisIds = verses.map((v) => v.osisId);
+        const ent = await getEntitiesForChapter(osisIds).catch((err) => {
+            if (!isWanted()) throw err;
+            console.warn('[reader] Reading the chapter\'s people, places and events failed; reading them again:', err);
+            return getEntitiesForChapter(osisIds).catch((again) => {
+                settle('failed');
+                throw again;
+            });
+        });
+        if (!isWanted()) return;
+        this.#enrichmentShown = read;
         this.enrichment = ent;
+        settle('done');
     }
 
     /**
