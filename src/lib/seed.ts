@@ -91,12 +91,14 @@ async function pendingDataset(deploy: DatasetManifest, id: string, plan?: Parame
 }
 
 /**
- * Stream a manifest entry's parts into the database, reporting progress to
- * the status store. Resolves to the number of records installed, or null
- * when another tab removed the dataset during its update: that is no failure
- * and nothing is still to come, so it leaves this boot's plan.
+ * Stream a manifest entry's parts into the database, and with them what the
+ * same manifest says of their resource, reporting progress to the status
+ * store. Resolves to the number of records installed, or null when another
+ * tab removed the dataset during its update: that is no failure and nothing
+ * is still to come, so it leaves this boot's plan.
  */
 async function streamInstall<T>(
+    deploy: DatasetManifest,
     entry: DatasetManifestEntry,
     plan: StreamInstallPlan<T>,
     parts: AsyncIterable<{ records: T[]; index: number; count: number }>,
@@ -106,7 +108,7 @@ async function streamInstall<T>(
     const row = await installDatasetStream(entry, plan, parts, (fraction) => {
         datasetStatus.progress(entry.id, fraction);
         onProgress?.(fraction);
-    }, entry.resourceId);
+    }, deploy.resources.find((r) => r.id === entry.resourceId));
     if (!row) datasetStatus.drop(entry.id);
     return row?.recordCount ?? null;
 }
@@ -238,7 +240,7 @@ async function seedTranslationLocked(deploy: DatasetManifest, manifest: Translat
     console.log(`[seed] Loading ${manifest.id}...`);
     seedStatus.step(`Loading ${manifest.name}…`);
     const parts = mapParts(manifestSource<RawVerse>(entry, { shape: VERSE_SHAPE, cancel }), toVerseRecord(manifest.id));
-    const count = await streamInstall(entry, translationInstallPlan(catalogRecord(manifest, 0)), parts, onProgress);
+    const count = await streamInstall(deploy, entry, translationInstallPlan(catalogRecord(manifest, 0)), parts, onProgress);
     if (count !== null) console.log(`[seed] ${manifest.id}: ${count} verses loaded.`);
 }
 
@@ -298,7 +300,7 @@ async function seedStrongsIndexLocked(deploy: DatasetManifest, manifest: Transla
     if (!entry) return;
     console.log(`[seed] Loading ${strongsIndexLabel(manifest)}...`);
     datasetStatus.begin(id, strongsIndexLabel(manifest), entry.bytes);
-    const count = await streamInstall(entry, strongsIndexPlan(manifest.id), manifestSource<StrongsPosting>(entry, { shape: POSTING_SHAPE, cancel }));
+    const count = await streamInstall(deploy, entry, strongsIndexPlan(manifest.id), manifestSource<StrongsPosting>(entry, { shape: POSTING_SHAPE, cancel }));
     console.log(`[seed] ${strongsIndexLabel(manifest)}: ${count} postings loaded.`);
 }
 
@@ -313,7 +315,7 @@ async function seedWholeTable<T extends { id: string }>(deploy: DatasetManifest,
     const meta = SHARED_DATASETS[id];
     console.log(`[seed] Loading ${meta.label}...`);
     seedStatus.step(`Loading ${meta.label.toLowerCase()}…`);
-    const count = await streamInstall(entry, plan, manifestSource<T>(entry, { shape: meta.shape }));
+    const count = await streamInstall(deploy, entry, plan, manifestSource<T>(entry, { shape: meta.shape }));
     // An empty array is a valid pipeline result (a missing optional source); it still records identity, or every boot would fetch it again
     console.log(`[seed] ${meta.label}: ${count} records loaded.`);
 }
@@ -325,7 +327,7 @@ async function seedLexiconLanguage(deploy: DatasetManifest, lang: 'hebrew' | 'gr
     if (!entry) return;
     console.log(`[seed] Loading ${SHARED_DATASETS[id].label}...`);
     seedStatus.step('Loading Strong’s lexicon…');
-    const count = await streamInstall(entry, lexiconPlan(lang), manifestSource<LexiconEntry>(entry, { shape: SHARED_DATASETS[id].shape }));
+    const count = await streamInstall(deploy, entry, lexiconPlan(lang), manifestSource<LexiconEntry>(entry, { shape: SHARED_DATASETS[id].shape }));
     console.log(`[seed] Lexicon (${id}): ${count} entries loaded.`);
 }
 
@@ -336,7 +338,7 @@ async function seedAggregate<T>(deploy: DatasetManifest, id: AggregateId): Promi
     const meta = SHARED_DATASETS[id];
     console.log(`[seed] Loading ${meta.label}...`);
     seedStatus.step(`Loading ${meta.label.toLowerCase()}…`);
-    const count = await streamInstall(entry, aggregatePlan<T>(id), manifestSource<T>(entry, { shape: meta.shape }));
+    const count = await streamInstall(deploy, entry, aggregatePlan<T>(id), manifestSource<T>(entry, { shape: meta.shape }));
     console.log(`[seed] ${meta.label}: ${count} records loaded.`);
 }
 
@@ -396,7 +398,7 @@ async function seedCommentaryLocked(deploy: DatasetManifest, { entry: catalogEnt
     console.log(`[seed] Loading ${resource.title}...`);
     seedStatus.step(`Loading ${resource.title}…`);
     const parts = mapParts(manifestSource<RawCommentaryEntry>(entry, { shape: COMMENTARY_SHAPE }), (r) => toCommentaryEntry(r, entry.resourceId));
-    const count = await streamInstall(entry, commentaryPlan(entry.resourceId, resource), parts);
+    const count = await streamInstall(deploy, entry, commentaryPlan(entry.resourceId), parts);
     console.log(`[seed] ${resource.title}: ${count} entries loaded.`);
 }
 
@@ -409,11 +411,12 @@ async function seedCommentaryLocked(deploy: DatasetManifest, { entry: catalogEnt
  * versions on already-seeded profiles. verseCount is preserved for
  * installed translations and 0 marks catalog-only entries.
  *
- * `strongs` and `aligned` describe the verses of one copy. While the device
- * holds another copy than the manifest's they may be taken away here but
- * not added: the install writes them with the verses that carry them. So
- * is how that copy was tagged (issue #576): its own word stands, and one
- * from before it was declared may be limited here but not called 'word'.
+ * While the device holds another copy than the manifest's, the record goes
+ * on describing that copy, its name, licence and coverage included; the
+ * install writes the new record with the new verses (issue #634). Only what
+ * may be done with it can be taken away here: `strongs` and `aligned` are
+ * never added to it, and how it was tagged (issue #576) is its own word,
+ * where one from before it was declared may be limited but not called 'word'.
  *
  * Resolves to whether any record changed: the reader is open by now, and
  * has nothing to read again when none did.
@@ -428,7 +431,10 @@ async function upsertCatalog(manifest: DatasetManifest, catalog: TranslationCata
                 const state = await getDatasetState(entry);
                 const otherCopy = state === 'stale' || state === 'legacy';
                 const next = catalogRecord({
-                    ...m,
+                    ...(otherCopy && existing ? existing : m),
+                    datasetId: m.datasetId,
+                    resourceId: m.resourceId,
+                    strongsWithdrawn: m.strongsWithdrawn,
                     strongs: m.strongs && (!otherCopy || existing?.strongs),
                     aligned: m.aligned && (!otherCopy || existing?.aligned),
                     strongsTagging: otherCopy ? existing?.strongsTagging ?? (m.strongsTagging === 'word' ? undefined : m.strongsTagging) : m.strongsTagging,
@@ -509,7 +515,7 @@ export async function installTranslation(id: string, onProgress?: (fraction: num
         // The translation is usable without its postings; a failure is theirs alone and the next boot retries
         await run(strongsIndexLabel(manifest), strongsIndexDatasetId(manifest.id), () => seedStrongsIndexLocked(deploy, manifest, cancel));
     });
-    await describe(deploy, manifest.datasetId);
+    await describe(deploy);
 }
 
 /** Take one translation off the list and leave the rest of it alone. */
@@ -574,12 +580,17 @@ async function run(label: string, id: string, task: () => Promise<void>): Promis
     }
 }
 
-/** After an install of one dataset by hand: what this manifest says of it, and of nothing the device holds in another copy. */
-async function describe(manifest: DatasetManifest, id: string): Promise<void> {
+/**
+ * What this manifest says of the copies it has, after something was
+ * installed; that brought its own words. By hand, for a device that no run
+ * has described yet. At the end of a run `anew`, for an unchanged dataset
+ * that was computed from one that arrived.
+ */
+async function describe(manifest: DatasetManifest, anew = false): Promise<void> {
     try {
-        await describeInstalled(manifest, id);
+        await describeInstalled(manifest, anew);
     } catch (err) {
-        console.error(`[seed] What the catalog says of ${id} could not be stored:`, err);
+        console.error('[seed] What the manifest says of the installed data could not be stored:', err);
         datasetStatus.setResourceCatalogStale(true);
     }
 }
@@ -595,8 +606,8 @@ async function planInstalls(manifest: DatasetManifest): Promise<InstallPlan> {
     const active = (await getSettings().catch(() => undefined))?.activeTranslation;
     const { wanted, installed } = await reconcileWanted(catalog, active);
     let catalogChanged = await upsertCatalog(manifest, catalog);
-    // Descriptors are metadata about content that installs below; a failure here must not stop that, but the
-    // descriptors on disk may now lag the catalog records just written, so surfaces prefer the latter
+    // Metadata, so a failure here must not stop the content below. What is said of a resource that is not
+    // installed may then lag the catalog records just written, so surfaces prefer the latter
     try {
         if (await syncResourceCatalog(manifest)) catalogChanged = true;
         datasetStatus.setResourceCatalogStale(false);
@@ -699,7 +710,7 @@ export async function retryDataset(id: string, ask: () => Promise<DatasetManifes
         : undefined;
     if (!task) return;
     await run(label, id, task);
-    await describe(manifest, id);
+    await describe(manifest);
 }
 
 let updating: Promise<void> | null = null;
@@ -774,5 +785,6 @@ async function installFrom(manifest: DatasetManifest, onCatalog?: () => unknown)
     for (const c of commentaries) {
         await run(c.resource.title, c.entry.id, () => seedCommentary(manifest, c));
     }
+    await describe(manifest, true);
     unfinished = Object.keys(datasetStatus.failed).length > 0;
 }

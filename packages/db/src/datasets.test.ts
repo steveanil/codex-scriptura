@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi, type MockInstance } from 'vitest';
 import Dexie from 'dexie';
-import type { DatasetManifestEntry, InstalledDataset, Translation, VerseRecord } from '@codex-scriptura/core';
+import type { DatasetManifestEntry, InstalledDataset, ResourceDescriptor, Translation, VerseRecord } from '@codex-scriptura/core';
 
 // Exactly the stores a v29 profile has, so opening CodexDB on top of it
 // exercises the real v29 -> v30 upgrade rather than a fresh create.
@@ -614,7 +614,7 @@ describe('reconciliation', () => {
             catalog: await m.db.translations.get('ASV'),
         });
         const update = (records: AsyncIterable<{ records: Verse[]; index: number; count: number }>, recordCount = 3, onProgress?: (f: number) => void) =>
-            m.installDatasetStream(entry('translation:asv', 'a2', recordCount), m.translationInstallPlan(asv), records, onProgress, 'asv');
+            m.installDatasetStream(entry('translation:asv', 'a2', recordCount), m.translationInstallPlan(asv), records, onProgress, { id: 'asv' } as ResourceDescriptor);
         let before: Awaited<ReturnType<typeof held>>;
 
         beforeEach(async () => {

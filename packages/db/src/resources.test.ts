@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { DatasetManifest, DatasetManifestEntry, ResourceDescriptor } from '@codex-scriptura/core';
-import { db, describeInstalled, getInstalledResourceIds, getResource, getResources, syncResourceCatalog } from './index.js';
+import { db, describeInstalled, getResources, syncResourceCatalog } from './index.js';
 
 const hash = (seed: string) => seed.padEnd(64, '0');
 const entry = (id: string, resourceId: string): DatasetManifestEntry =>
@@ -15,6 +15,8 @@ const resource = (id: string, version = 'r1'): ResourceDescriptor => ({
     version,
 });
 
+/** "kjv r1 whole": what is said of each resource, at which version, and how that stands to the device. */
+const said = async () => (await getResources()).map((d) => `${d.resource.id} ${d.resource.version} ${d.installed}`).sort();
 const manifest = (resources: ResourceDescriptor[], datasets: DatasetManifestEntry[]): DatasetManifest => ({ format: 2, resources, datasets });
 
 beforeEach(async () => {
@@ -31,25 +33,17 @@ describe('syncResourceCatalog (issue #51)', () => {
         ]);
         await syncResourceCatalog(manifest([resource('kjv'), resource('web')], [entry('translation:kjv', 'kjv'), entry('strongs-index:kjv', 'kjv'), entry('translation:web', 'web')]));
 
-        expect((await getResources()).map((r) => r.id).sort()).toEqual(['kjv', 'web']);
+        // The postings are of another copy, and nothing was stored with them
+        expect(await said()).toEqual(['kjv r1 part', 'web r1 none']);
         expect((await db.datasets.get('translation:kjv'))?.resourceId).toBe('kjv');
         expect((await db.datasets.get('strongs-index:kjv'))?.resourceId).toBe('kjv');
         expect(await db.datasets.get('translation:web')).toBeUndefined();
     });
 
-    it('reports installed resources from the receipts that name them', async () => {
-        await db.datasets.bulkPut([
-            { id: 'translation:kjv', version: 'v1', contentHash: hash('a'), installedAt: 1, recordCount: 1, resourceId: 'kjv' },
-            { id: 'strongs-index:kjv', version: 'v1', contentHash: hash('b'), installedAt: 1, recordCount: 1, resourceId: 'kjv' },
-            { id: 'persons', version: 'v1', contentHash: hash('c'), installedAt: 1, recordCount: 1 },
-        ]);
-        expect([...(await getInstalledResourceIds())]).toEqual(['kjv']);
-    });
-
     it('replaces a descriptor whose version moved', async () => {
         await syncResourceCatalog(manifest([resource('kjv', 'r1')], [entry('translation:kjv', 'kjv')]));
         await syncResourceCatalog(manifest([resource('kjv', 'r2')], [entry('translation:kjv', 'kjv')]));
-        expect((await getResource('kjv'))?.version).toBe('r2');
+        expect(await said()).toEqual(['kjv r2 none']);
     });
 
     it('says whether a descriptor came, changed or went, and writes none that did not', async () => {
@@ -67,33 +61,67 @@ describe('syncResourceCatalog (issue #51)', () => {
     it('drops a descriptor the deploy no longer ships, unless its content is still installed', async () => {
         await db.datasets.put({ id: 'translation:web', version: 'v1', contentHash: hash('c'), installedAt: 1, recordCount: 1, resourceId: 'web' });
         await syncResourceCatalog(manifest([resource('kjv'), resource('web'), resource('oeb')], [entry('translation:kjv', 'kjv'), entry('translation:web', 'web'), entry('translation:oeb', 'oeb')]));
-        expect((await getResources()).map((r) => r.id).sort()).toEqual(['kjv', 'oeb', 'web']);
+        expect(await said()).toEqual(['kjv r1 none', 'oeb r1 none', 'web r1 undescribed']);
 
         await syncResourceCatalog(manifest([resource('kjv')], [entry('translation:kjv', 'kjv')]));
-        expect((await getResources()).map((r) => r.id).sort()).toEqual(['kjv', 'web']);
+        expect(await said()).toEqual(['kjv r1 none', 'web r1 undescribed']);
     });
 });
 
-describe('describeInstalled, for one dataset installed by hand', () => {
-    const receipt = (id: string, copy: string, resourceId?: string) => ({ id, version: 'v1', contentHash: hash(copy), installedAt: 1, recordCount: 1, ...(resourceId ? { resourceId } : {}) });
+describe('what is said of a copy on the device (issue #634)', () => {
+    const receipt = (id: string, copy: string, resource?: ResourceDescriptor) => ({ id, version: 'v1', contentHash: hash(copy), installedAt: 1, recordCount: 1, ...(resource ? { resourceId: resource.id, resource } : {}) });
+    // Its copies are the ones with the hash "a"
     const deploy = manifest([resource('kjv', 'new'), resource('web', 'new'), resource('people', 'new'), resource('ylt', 'new'), resource('oeb', 'new')],
         [entry('translation:kjv', 'kjv'), entry('translation:web', 'web'), entry('persons', 'people'), entry('places', 'people'), entry('translation:ylt', 'ylt'), entry('translation:oeb', 'oeb')]);
-    const described = async () => Object.fromEntries((await getResources()).map((r) => [r.id, r.version]));
 
-    it('describes it, and of the rest only what has no descriptor and is held in this very copy', async () => {
-        await db.resources.bulkPut([resource('kjv', 'old'), resource('web', 'old')]);
-        // The WEB is another copy, the YLT the same; of the people one dataset is and one is not; there is no OEB
-        await db.datasets.bulkPut([receipt('translation:kjv', 'a', 'kjv'), receipt('translation:web', 'z', 'web'), receipt('persons', 'a'), receipt('places', 'z'), receipt('translation:ylt', 'a')]);
-        await describeInstalled(deploy, 'translation:kjv');
-        expect(await described()).toEqual({ kjv: 'new', web: 'old', ylt: 'new' });
-        expect((await db.datasets.toArray()).map((r) => [r.id, r.resourceId])).toEqual([['persons', 'people'], ['places', undefined], ['translation:kjv', 'kjv'], ['translation:web', 'web'], ['translation:ylt', 'ylt']]);
+    it('follows the manifest while that has this very copy, and stays as it is when that has another', async () => {
+        await db.datasets.bulkPut([receipt('translation:kjv', 'a', resource('kjv', 'old')), receipt('translation:web', 'z', resource('web', 'old'))]);
+        await syncResourceCatalog(deploy);
+        expect(await said()).toEqual(['kjv new whole', 'oeb new none', 'people new none', 'web old whole', 'ylt new none']);
     });
 
-    it('changes nothing about it while the device holds another copy, or none', async () => {
-        await db.resources.bulkPut([resource('web', 'old'), resource('oeb', 'old')]);
-        await db.datasets.put(receipt('translation:web', 'z', 'web'));
-        await describeInstalled(deploy, 'translation:web');
-        await describeInstalled(deploy, 'translation:oeb');
-        expect(await described()).toEqual({ web: 'old', oeb: 'old' });
+    it('is the catalogue\'s when nothing was stored with it, and says so', async () => {
+        await db.datasets.bulkPut([receipt('translation:kjv', 'a'), receipt('translation:web', 'z')]);
+        await syncResourceCatalog(deploy);
+        expect((await said()).filter((s) => !s.endsWith('none'))).toEqual(['kjv new whole', 'web new undescribed']);
+    });
+
+    it('is there once for each version a resource is held in', async () => {
+        await db.datasets.bulkPut([receipt('persons', 'a', resource('people', 'old')), receipt('places', 'z', resource('people', 'old'))]);
+        await syncResourceCatalog(deploy);
+        expect((await said()).filter((s) => s.startsWith('people'))).toEqual(['people new part', 'people old part']);
+        // The places arrive
+        await db.datasets.put(receipt('places', 'a', resource('people', 'new')));
+        expect((await said()).filter((s) => s.startsWith('people'))).toEqual(['people new whole']);
+    });
+
+    it('of an index goes with the text it was computed from', async () => {
+        const indexed = { ...deploy, datasets: [...deploy.datasets, { ...entry('strongs-index:web', 'web'), derivedFrom: { id: 'translation:web', contentHash: hash('a') } }] };
+        // The new verses did not arrive, and the new index is the same as the old
+        await db.datasets.bulkPut([receipt('translation:web', 'z', resource('web', 'old')), receipt('strongs-index:web', 'a', resource('web', 'old'))]);
+        await syncResourceCatalog(indexed);
+        expect((await said()).filter((s) => s.startsWith('web'))).toEqual(['web old whole']);
+        await db.datasets.put(receipt('translation:web', 'a', resource('web', 'new')));
+        await describeInstalled(indexed, true);
+        expect((await said()).filter((s) => s.startsWith('web'))).toEqual(['web new whole']);
+    });
+
+    it('comes from the app itself when neither the receipt nor the catalogue has it', async () => {
+        await db.datasets.bulkPut([receipt('translation:kjv', 'z'), receipt('gone', 'z')]);
+        const builtIn = { resources: [resource('kjv', 'app'), resource('web', 'app')], resourceOf: { 'translation:kjv': 'kjv', 'translation:web': 'web' } };
+        const from = async () => (await getResources(builtIn)).map((d) => `${d.resource.id} ${d.resource.version} ${d.installed}`);
+        expect(await from()).toEqual(['kjv app undescribed', 'web app none']);
+        await syncResourceCatalog(deploy);
+        expect(await from()).toContain('kjv new undescribed');
+    });
+
+    it('is written where nothing is said yet after an install by hand, and nowhere else: the manifest at hand may be an older one', async () => {
+        await db.datasets.bulkPut([receipt('translation:kjv', 'a'), receipt('translation:web', 'z', resource('web', 'old')), receipt('translation:ylt', 'a', resource('ylt', 'old'))]);
+        expect(await describeInstalled(deploy)).toBe(true);
+        expect(await said()).toEqual(['kjv new whole', 'web old whole', 'ylt old whole']);
+        const update = vi.spyOn(db.datasets, 'update');
+        expect(await describeInstalled(deploy)).toBe(false);
+        expect(update).not.toHaveBeenCalled();
+        update.mockRestore();
     });
 });

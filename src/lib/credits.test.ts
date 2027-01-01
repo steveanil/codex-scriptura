@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { resources, resourceOf } from 'virtual:resource-catalog';
 import type { ResourceDescriptor } from '@codex-scriptura/core';
+import type { DescribedResource } from '@codex-scriptura/db';
 import { creditGroups, resourceTypeLabel, sourceIdentity } from './credits';
+import { isResourceDescriptor } from './data-manifest';
 
 const r = (id: string, type: ResourceDescriptor['type'], title: string, extra: Partial<ResourceDescriptor> = {}): ResourceDescriptor => ({
     id, type, title, version: 'r1',
@@ -9,32 +12,48 @@ const r = (id: string, type: ResourceDescriptor['type'], title: string, extra: P
     ...extra,
 });
 
+const offered = (...resources: ResourceDescriptor[]): DescribedResource[] => resources.map((resource) => ({ resource, installed: 'none' }));
+
 describe('credits (issue #235)', () => {
     it('groups translations first, then datasets, each by title', () => {
         const groups = creditGroups([
-            r('naves', 'topical-index', "Nave's Topical Bible"),
-            r('web', 'translation', 'World English Bible'),
-            r('cross-references', 'cross-references', 'Cross-references'),
-            r('kjv', 'translation', 'King James Version'),
-        ], new Set(['kjv', 'naves']));
+            { resource: r('naves', 'topical-index', "Nave's Topical Bible"), installed: 'whole' },
+            { resource: r('web', 'translation', 'World English Bible'), installed: 'none' },
+            { resource: r('cross-references', 'cross-references', 'Cross-references'), installed: 'none' },
+            { resource: r('kjv', 'translation', 'King James Version'), installed: 'whole' },
+        ]);
         expect(groups.map((g) => g.label)).toEqual(['Translations', 'Datasets']);
         expect(groups[0].items.map((i) => i.resource.id)).toEqual(['kjv', 'web']);
         expect(groups[1].items.map((i) => i.resource.id)).toEqual(['cross-references', 'naves']);
-        expect(groups[0].items.map((i) => i.installed)).toEqual([true, false]);
+        expect(groups[0].items.map((i) => i.installed)).toEqual(['whole', 'none']);
         expect(groups[1].items[1].typeLabel).toBe('Topical index');
     });
 
+    it('lists a resource held in parts of two versions once for each, under keys of their own', () => {
+        const [{ items }] = creditGroups(['r1', 'r2'].map((version) => ({ resource: r('theographic', 'entities', 'Theographic', { version }), installed: 'part' as const })));
+        expect(items.map((i) => i.resource.version)).toEqual(['r1', 'r2']);
+        expect(new Set(items.map((i) => i.key)).size).toBe(2);
+    });
+
+    it('has a whole description built in for every dataset the app ships, for a device that stored none', () => {
+        // Whole but for the version, which only a manifest knows
+        expect(resources.every((r) => r.version === '' && isResourceDescriptor({ ...r, version: 'r1' }))).toBe(true);
+        expect(Object.keys(resourceOf)).toEqual(expect.arrayContaining(['translation:kjv', 'strongs-index:kjv', 'cross-references', 'persons', 'commentary:catena-aurea']));
+        expect(new Set(Object.values(resourceOf))).toEqual(new Set(resources.map((r) => r.id)));
+        expect(resources.find((r) => r.id === 'web')?.license.name).toBe('CC BY 4.0');
+    });
+
     it('omits an empty group', () => {
-        expect(creditGroups([r('kjv', 'translation', 'KJV')], new Set()).map((g) => g.label)).toEqual(['Translations']);
-        expect(creditGroups([], new Set())).toEqual([]);
+        expect(creditGroups(offered(r('kjv', 'translation', 'KJV'))).map((g) => g.label)).toEqual(['Translations']);
+        expect(creditGroups([])).toEqual([]);
     });
 
     it('builds a byline from author and publisher', () => {
-        const items = creditGroups([
+        const items = creditGroups(offered(
             r('a', 'dictionary', 'A', { author: 'M. G. Easton' }),
             r('b', 'topical-index', 'B', { author: 'O. J. Nave', publisher: 'CrossWire Bible Society' }),
             r('c', 'genealogy', 'C'),
-        ], new Set())[0].items;
+        ))[0].items;
         expect(items.map((i) => i.byline)).toEqual(['by M. G. Easton', 'by O. J. Nave · CrossWire Bible Society', '']);
     });
 

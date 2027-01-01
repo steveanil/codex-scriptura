@@ -1,9 +1,10 @@
 import 'fake-indexeddb/auto';
 import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as builtInResources from 'virtual:resource-catalog';
 import type { DatasetManifest, DatasetManifestEntry, RawVerse, ResourceDescriptor } from '@codex-scriptura/core';
 import { translationDatasetId } from '@codex-scriptura/core';
-import { db, getCommentaryForChapter, getInstalledCommentaries, getInstalledDataset, getInstalledResourceIds, getInstalledTranslationIds, getResource, getResources } from '@codex-scriptura/db';
+import { db, getCommentaryForChapter, getInstalledCommentaries, getInstalledDataset, getInstalledTranslationIds, getResources } from '@codex-scriptura/db';
 import { creditGroups } from './credits';
 import { SILENCE_LIMIT_MS, getDataManifest, resetDataManifest } from './data-manifest';
 import { CriticalSeedError, installTranslation, removeTranslation, resumeEnhancements, retryDataset, seedCritical, seedEnhancements } from './seed';
@@ -218,7 +219,7 @@ describe('a device that holds a translation', () => {
         await deviceWith(deployOf('one'));
         const corrected = deployOf('one');
         (corrected['manifest.json'] as DatasetManifest).resources[1].license.name = 'Public domain outside the United Kingdom';
-        const told = vi.fn(async () => { expect((await getResource('kjv'))?.license.name).toBe('Public domain outside the United Kingdom'); });
+        const told = vi.fn(async () => { expect((await getResources()).find((d) => d.resource.id === 'kjv')?.resource.license.name).toBe('Public domain outside the United Kingdom'); });
         await open(corrected);
         await seedEnhancements(told);
         expect(told).toHaveBeenCalledTimes(1);
@@ -512,6 +513,7 @@ describe('what a person installs by hand, after a start that got no manifest', (
     async function startedWithoutManifest(over: Record<string, unknown>) {
         await deviceWith(deployOf('one'));
         await db.resources.clear();
+        await db.datasets.toCollection().modify((d) => { delete d.resource; delete d.resourceId; });
         await open(over, { 'manifest.json': 'offline' });
         await seedEnhancements();
         expect(datasetStatus.state(CATENA)).toBe('failed');
@@ -524,7 +526,9 @@ describe('what a person installs by hand, after a start that got no manifest', (
     };
     const commentaries = async () => (await getInstalledCommentaries()).map((c) => [c.datasetId, c.resource.version]);
     const reading = async () => (await getCommentaryForChapter('John', 1)).map((e) => e.content);
-    const credited = async () => creditGroups(await getResources(), await getInstalledResourceIds()).flatMap((g) => g.items).filter((i) => i.installed).map((i) => i.resource.id).sort();
+    const credited = async () => creditGroups(await getResources()).flatMap((g) => g.items).filter((i) => i.installed !== 'none').map((i) => i.resource.id).sort();
+    /** What is on the device and has no description of its own, so that Credits gives the app's and says so. */
+    const undescribed = async () => (await getResources(builtInResources)).filter((d) => d.installed === 'undescribed').map((d) => d.resource.id).sort();
 
     it('a commentary is listed, read and credited after a restart with no network', async () => {
         await startedWithoutManifest(fullDeployOf('two'));
@@ -542,22 +546,23 @@ describe('what a person installs by hand, after a start that got no manifest', (
         ['a lexicon', () => retryDataset('lexicon-greek'), 'strongs-greek'],
         ['a translation from the Library', async () => { await removeTranslation('ASV'); await installTranslation('ASV'); }, 'asv'],
         ['a translation whose update is tried again', () => retryDataset('translation:asv'), 'asv'],
-    ])('%s: credited after a restart with no network, and so is what this deploy did not change, but not an older text', async (_what, install, id) => {
+    ])('%s: credited after a restart with no network, and so is what this deploy did not change; an older text has the words of the app itself', async (_what, install, id) => {
         const deployed = fullDeployOf('two'), before = deployOf('one');
         const manifest = deployed['manifest.json'] as DatasetManifest;
         const unchanged = (d: DatasetManifestEntry) => (SHARED.includes(d.id) ? (before['manifest.json'] as DatasetManifest).datasets.find((b) => b.id === d.id)! : d);
         await startedWithoutManifest({ ...before, ...deployed, 'manifest.json': { ...manifest, datasets: manifest.datasets.map(unchanged) } });
+        expect([await credited(), await undescribed()]).toEqual([[], ['asv', 'kjv', 'theographic']]);
         await install();
         await restartOffline();
         expect(await credited()).toEqual([id, 'theographic'].sort());
+        expect(await undescribed()).toEqual(['asv', 'kjv'].filter((t) => t !== id));
     });
 
-    it('a commentary whose descriptor cannot be stored is not installed either, says so, and can be tried again', async () => {
+    it('a commentary whose receipt and description cannot be stored is not installed either, says so, and can be tried again', async () => {
         await startedWithoutManifest(fullDeployOf('two'));
-        const full = () => Promise.reject(new DOMException('The disk is full', 'QuotaExceededError'));
-        const writes = [vi.spyOn(db.resources, 'bulkPut').mockImplementation(full as never), vi.spyOn(db.resources, 'put').mockImplementation(full as never)];
+        const write = vi.spyOn(db.datasets, 'put').mockImplementation((() => Promise.reject(new DOMException('The disk is full', 'QuotaExceededError'))) as never);
         await retryDataset(CATENA);
-        writes.forEach((w) => w.mockRestore());
+        write.mockRestore();
         expect([await getInstalledDataset(CATENA), await commentaries()]).toEqual([undefined, []]);
         expect(datasetStatus.failed[CATENA]).toContain('The disk is full');
 
@@ -575,18 +580,20 @@ describe('what a person installs by hand, after a start that got no manifest', (
         expect(await commentaries()).toEqual([[CATENA, 'catena-aurea-two']]);
     });
 
-    it('anything else whose descriptor could not be stored is credited from the next start with a connection', async () => {
-        await startedWithoutManifest(fullDeployOf('two'));
-        const write = vi.spyOn(db.resources, 'bulkPut').mockRejectedValue(new Error('no'));
+    it('and so is anything else, while what the device had before is described from the next start with a connection', async () => {
+        await startedWithoutManifest({ ...deployOf('one'), ...fullDeployOf('one') });
+        const write = vi.spyOn(db.datasets, 'update').mockRejectedValue(new Error('no'));
         await retryDataset('lexicon-greek');
-        expect(datasetStatus.resourceCatalogStale).toBe(true);
         write.mockRestore();
+        expect(datasetStatus.resourceCatalogStale).toBe(true);
         expect((await getInstalledDataset('lexicon-greek'))?.recordCount).toBe(1);
+        await restartOffline();
+        expect([await credited(), await undescribed()]).toEqual([['strongs-greek'], ['asv', 'kjv', 'theographic']]);
 
         await open(deploy);
         await seedEnhancements();
         await restartOffline();
-        expect(await credited()).toContain('strongs-greek');
+        expect([(await credited()).length, await undescribed()]).toEqual([6, []]);
         expect(datasetStatus.resourceCatalogStale).toBe(false);
     });
 
@@ -633,17 +640,22 @@ describe('what a person installs by hand, after a start that got no manifest', (
 // manifest; what is installed by hand is one dataset, and everything else on
 // the device stays the copy it was.
 describe('what is said of the rest of the device, when one thing is installed by hand', () => {
-    const described = async () => Object.fromEntries((await getResources()).map((r) => [r.id, r.version.replace(`${r.id}-`, '')]));
-    const all = (release: Release, but: Record<string, Release> = {}) => ({ asv: release, kjv: release, theographic: release, openbible: release, 'strongs-greek': release, 'catena-aurea': release, ...but });
+    /** The version each resource is described at; two when the device holds parts of two. */
+    const described = async () => {
+        const versions: Record<string, string> = {};
+        for (const { resource: { id, version } } of await getResources()) versions[id] = [versions[id], version.replace(`${id}-`, '')].filter(Boolean).sort().join(' and ');
+        return versions;
+    };
+    const all = (release: Release, but: Record<string, string> = {}) => ({ asv: release, kjv: release, theographic: release, openbible: release, 'strongs-greek': release, 'catena-aurea': release, ...but });
 
-    it.each<[string, () => Promise<void>, string]>([
-        ['a retry', () => retryDataset('events'), 'theographic'],
-        ['a download from the Library', async () => { await removeTranslation('ASV'); await installTranslation('ASV'); }, 'asv'],
-    ])('stays as it was after a deploy: %s', async (_what, install, id) => {
+    it.each<[string, () => Promise<void>, Record<string, string>]>([
+        ['a retry', () => retryDataset('events'), { theographic: 'one and two' }],
+        ['a download from the Library', async () => { await removeTranslation('ASV'); await installTranslation('ASV'); }, { asv: 'two' }],
+    ])('stays as it was after a deploy: %s', async (_what, install, changed) => {
         await deviceWith(fullDeployOf('one'));
         deploy = fullDeployOf('two');
         await install();
-        expect(await described()).toEqual(all('one', { [id]: 'two' }));
+        expect(await described()).toEqual(all('one', changed));
         expect((await getInstalledDataset(CATENA))?.version).toBe(version('one'));
     });
 

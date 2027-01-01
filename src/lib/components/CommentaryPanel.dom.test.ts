@@ -131,6 +131,24 @@ describe('CommentaryPanel (issues #366, #537)', () => {
         expect(container.textContent).not.toContain('carries no commentary');
     });
 
+    // The device holds the first edition and its update has not arrived (issue #634)
+    it.each(['at once', 'late'])('describes an older copy in its own words, when the manifest of the next one answers %s', async (when) => {
+        await db.datasets.put({ id: DATASET, version: 'v0', contentHash: '0'.repeat(64), installedAt: 1, recordCount: 2, resourceId: RESOURCE, resource: resource(RESOURCE, 'Catena Aurea, first edition') as never });
+        await vi.waitFor(() => expect(datasetStatus.copyOf(DATASET)).toContain('v0'));
+        const next = asManifest([[DATASET, RESOURCE, 'Catena Aurea, second edition'], ['commentary:haydock', 'haydock', 'Haydock']]);
+        let arrives!: (m: DatasetManifest) => void;
+        manifest = when === 'late' ? new Promise((r) => { arrives = r; }) : next;
+        const onResource = vi.fn<(title: string | null) => void>();
+        const { container } = mount({ onResource });
+        await vi.waitFor(() => expect(refs(container)).toEqual(['catena-john-1-1']));
+        if (when === 'late') arrives(next);
+        await openOutline(container);
+        await vi.waitFor(() => expect([...container.querySelectorAll('.resource-pick option')].map((o) => o.textContent)).toEqual(['Catena Aurea, first edition', 'Haydock']));
+
+        await db.datasets.put({ id: DATASET, version: 'v1', contentHash: 'a'.repeat(64), installedAt: 2, recordCount: 2, resourceId: RESOURCE, resource: next.resources[0] });
+        await vi.waitFor(() => expect(onResource.mock.calls).toEqual([['Catena Aurea, first edition'], ['Catena Aurea, second edition']]));
+    });
+
     it('with nothing installed, does not say that there is none before the manifest has said so', async () => {
         let arrives!: (m: DatasetManifest) => void;
         manifest = new Promise((r) => { arrives = r; });

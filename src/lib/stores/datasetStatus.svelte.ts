@@ -28,7 +28,7 @@ function createDatasetStatusStore() {
     /** Whether a manifest drew up the queue. Until one has, a dataset that is not on it may still be in the library. */
     let complete = $state(true);
     let failed = $state<Record<string, string>>({});
-    /** True when this boot could not sync the resource descriptors from the manifest, so the stored ones may lag the catalog. */
+    /** True when this boot could not store what the manifest says of the resources, so what is stored may not be the latest. */
     let resourceCatalogStale = $state(false);
     let subscribed = false;
 

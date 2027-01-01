@@ -3,6 +3,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { svelteTesting } from '@testing-library/svelte/vite';
 import path from 'node:path';
 import { capabilityPolicy } from './vite-plugins/capability-policy';
+import { resourceCatalog } from './vite-plugins/resource-catalog';
 
 export default defineConfig({
     // Compiles .svelte.ts rune modules (PaneState) so store logic is
@@ -10,7 +11,7 @@ export default defineConfig({
     // browser resolve condition so a component test (a file with the
     // `@vitest-environment jsdom` docblock) gets the client build instead
     // of the SSR one.
-    plugins: [capabilityPolicy(), svelte(), svelteTesting()],
+    plugins: [capabilityPolicy(), resourceCatalog(), svelte(), svelteTesting()],
     resolve: {
         alias: {
             '@codex-scriptura/core': path.resolve(__dirname, 'packages/core/src/index.ts'),

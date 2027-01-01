@@ -31,7 +31,7 @@ describe.runIf(available)(`golden commentary storage - ${resource}`, () => {
     beforeAll(async () => {
         entries = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as RawCommentaryEntry[];
         const manifest = { id: `commentary:${resource}`, version: 'golden', contentHash: '0'.repeat(64), recordCount: entries.length, files: ['x.json'], resourceId: resource, contentFormat: 'codex-commentary-markdown/1' } as DatasetManifestEntry;
-        await installDatasetStream(manifest, commentaryPlan(resource), singlePart(entries.map((e) => toCommentaryEntry(e, resource))), undefined, resource);
+        await installDatasetStream(manifest, commentaryPlan(resource), singlePart(entries.map((e) => toCommentaryEntry(e, resource))));
     });
 
     it('stores Matthew 15:39-16:4 as one row that Matthew 15 returns last and Matthew 16 first', async () => {

@@ -102,13 +102,12 @@ describe('a commentary the panel\'s Retry installs, when the server is back and 
 
     it('is not taken for installed when what describes it could not be stored; it says so, and Retry puts it right', async () => {
         const c = document.body.firstElementChild as HTMLElement;
-        const full = () => Promise.reject(new DOMException('The disk is full', 'QuotaExceededError'));
-        const writes = [vi.spyOn(db.resources, 'bulkPut').mockImplementation(full as never), vi.spyOn(db.resources, 'put').mockImplementation(full as never)];
+        const write = vi.spyOn(db.datasets, 'put').mockImplementation((() => Promise.reject(new DOMException('The disk is full', 'QuotaExceededError'))) as never);
         await retry(c);
         await vi.waitFor(() => expect(c.querySelector('[role="alert"]')?.textContent).toMatch(/The Catena Aurea could not be loaded\..*The disk is full/s));
         expect(await db.datasets.get(CATENA.id)).toBeUndefined();
 
-        writes.forEach((w) => w.mockRestore());
+        write.mockRestore();
         await retry(c);
         await passage(c);
         await passage(await start('gone'));
@@ -141,10 +140,9 @@ describe('the title and licence on show are those of the text on show', () => {
         await fireEvent.click(c.querySelector('.passage-ref')!);
         const [text] = FILES['catena-second.json'] as RawCommentaryEntry[];
         const next = later.datasets[1];
-        await db.transaction('rw', db.commentaryEntries, db.resources, db.datasets, async () => {
+        await db.transaction('rw', db.commentaryEntries, db.datasets, async () => {
             await db.commentaryEntries.put(toCommentaryEntry(text, 'catena-aurea'));
-            await db.resources.put(later.resources[1]);
-            await db.datasets.put({ id: next.id, version: next.version, contentHash: next.contentHash, installedAt: 2, recordCount: 1, resourceId: 'catena-aurea' });
+            await db.datasets.put({ id: next.id, version: next.version, contentHash: next.contentHash, installedAt: 2, recordCount: 1, resourceId: 'catena-aurea', resource: later.resources[1] });
         });
         await vi.waitFor(async () => expect(await about(c)).toEqual(['Catena Aurea, second edition', 'CC BY 4.0']));
     });
