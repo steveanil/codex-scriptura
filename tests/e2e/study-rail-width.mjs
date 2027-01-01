@@ -7,19 +7,20 @@
  * unless the reader drags the handle.
  *
  * Run with `pnpm test:e2e:rail-width`. Needs system Chrome (CHROME_PATH to
- * override) and seeded app data. Desktop sizes only; the phone sheet is
+ * override). Desktop sizes only; the phone sheet is
  * covered by the commentary suites.
  */
-import { BASE, ensureServer, launch, makeChecker, openReader } from './harness.mjs';
+import { atRest, BASE, ensureServer, launch, makeChecker, openReader, settingsSaved } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish } = makeChecker();
+const { check, finish } = makeChecker({ plan: 396 });
 const ctx = await launch();
 const page = await ctx.newPage();
 const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(String(e)));
 
-const settle = (ms = 400) => page.waitForTimeout(ms);
+/** Wait until everything measured here has stopped moving: the sidebar, the panes, their text and the rail. */
+const settle = () => atRest(page, '.sidebar, .panes-row, .pane-wrapper, .reader-content, .study-rail');
 const pane = (i) => page.locator('.pane-wrapper').nth(i);
 const RAIL_MIN = 320;
 
@@ -47,7 +48,7 @@ async function openRail(i) {
     const toggle = solo ? page.locator('#study-rail-toggle') : pane(i).locator('.pane-header .rail-toggle-btn');
     if (await pane(i).locator('.study-rail').count() === 0) await toggle.click();
     await pane(i).locator('.study-rail').waitFor({ timeout: 5000 });
-    await settle(200);
+    await settle();
 }
 
 /** A real click at the centre of pane i's rail close button, after a hit test there. */
@@ -60,11 +61,11 @@ async function clickClose(i) {
         return { x, y, ok: !!hit && el.contains(hit), got: hit ? `${hit.tagName.toLowerCase()}.${[...hit.classList].join('.')}` : 'nothing' };
     });
     if (p.ok) await page.mouse.click(p.x, p.y);
-    await settle(300);
+    await settle();
     return { ...p, closed: await pane(i).locator('.study-rail').count() === 0 };
 }
 
-/** Drag the rail's handle from 2px inside its left edge to x. */
+/** Drag the rail's handle from 2px inside its left edge to x, and wait for the width it is let go at to be saved. */
 async function dragHandleTo(i, x) {
     const r = (await measure(i)).rail;
     const y = r.top + r.height / 2;
@@ -72,7 +73,9 @@ async function dragHandleTo(i, x) {
     await page.mouse.down();
     await page.mouse.move(x, y, { steps: 10 });
     await page.mouse.up();
-    await settle(1500);
+    await settle();
+    const shown = (await measure(i)).rail.width;
+    for (const until = Date.now() + 5000; Math.abs(await savedWidth() - shown) > 1 && Date.now() < until;) await page.waitForTimeout(100);
 }
 
 async function setSoloWidth(target) {
@@ -110,26 +113,34 @@ async function checkPane(where, i) {
 async function setPanes(n) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await settle();
-    while (await page.locator('.pane-wrapper').count() > n) {
+    let open = await page.locator('.pane-wrapper').count();
+    if (open > n) {
+        // One press closes every extra pane
         await page.keyboard.press('Control+\\');
-        await settle(600);
+        await panesShown(1);
+        open = 1;
     }
-    while (await page.locator('.pane-wrapper').count() < n) {
+    // Counted here and not after the click: the pane comes once the app has read which translations have the
+    // book, so a count taken after the click finds it there or not by chance
+    while (open < n) {
         await page.click('#split-pane-btn');
-        await page.waitForFunction((k) => document.querySelectorAll('.pane-wrapper .reader-content').length >= k, (await page.locator('.pane-wrapper').count()) + 1, { timeout: 30000 });
+        await panesShown(++open);
     }
-    await page.waitForFunction((k) => document.querySelectorAll('.pane-wrapper .verse[data-verse="1"]').length === k, n, { timeout: 60000 }).catch(async (e) => {
-        const shown = await page.evaluate(() => [...document.querySelectorAll('.pane-wrapper')].map((pw) => pw.querySelector('.verse')?.getAttribute('data-osis') ?? pw.querySelector('.reader-empty, .reader-loading')?.className ?? 'nothing'));
-        throw new Error(`${n} panes did not all show a passage: ${shown.join(', ')} (${e.message.split('\n')[0]})`);
-    });
+    await settle();
 }
+/** Wait for exactly n panes, each with its passage. */
+const panesShown = (n) => page.waitForFunction((n) => {
+    const panes = [...document.querySelectorAll('.pane-wrapper')];
+    return panes.length === n && panes.every((pw) => pw.querySelector('.verse[data-verse="1"]'));
+}, n, { timeout: 60000 }).catch(async (e) => {
+    const shown = await page.evaluate(() => [...document.querySelectorAll('.pane-wrapper')].map((pw) => pw.querySelector('.verse')?.getAttribute('data-osis') ?? pw.querySelector('.reader-empty, .reader-loading')?.className ?? 'nothing'));
+    throw new Error(`waited for ${n} panes with a passage each, and the row holds ${shown.length}: ${shown.join(', ')} (${e.message.split('\n')[0]})`);
+});
 
-let original = 360;
 try {
     await openReader(page);
     await page.goto(`${BASE}/read?book=Matt&chapter=1`);
     await page.waitForSelector('.verse[data-verse="2"]', { timeout: 60000 });
-    original = await savedWidth();
 
     for (const railWidth of [320, 360, 520]) {
         await setPanes(1);
@@ -157,6 +168,7 @@ try {
             }
         }
         await setPanes(1);
+        await settingsSaved(page);
         check(`rail ${railWidth}: the narrow splits left the saved width as it was`, (await savedWidth()) === railWidth, `${await savedWidth()}`);
         await page.setViewportSize({ width: 1440, height: 900 });
         await settle();
@@ -176,7 +188,7 @@ try {
         const isCollapsed = await page.locator('.app-shell.sidebar-collapsed').count() > 0;
         if (isCollapsed !== collapsed) {
             await page.locator('.sidebar-toggle').click();
-            await settle(500);
+            await settle();
         }
         await openRail(0);
         const m = await measure(0);
@@ -190,7 +202,7 @@ try {
     }
     if (await page.locator('.app-shell.sidebar-collapsed').count() > 0) {
         await page.locator('.sidebar-toggle').click();
-        await settle(500);
+        await settle();
     }
 
     // Across the threshold and back with the rail open: nothing is saved, and the rail is its saved width again where there is room
@@ -200,11 +212,12 @@ try {
         const seen = [];
         for (const w of [1024, 800, 1024, 800, 1440]) {
             await page.setViewportSize({ width: w, height: 800 });
-            await settle(700);
+            await settle();
             const m = await measure(0);
             seen.push(`${w}: ${Math.abs(m.rail.width - m.body.width) < 1 ? 'over the text' : `${r0(m.rail.width)}px beside it`}`);
         }
         const m = await measure(0);
+        await settingsSaved(page);
         check('window narrowed past the threshold and widened again: the saved width is unchanged and shown again', (await savedWidth()) === before && Math.abs(m.rail.width - before) < 1, `${seen.join(', ')}; saved ${await savedWidth()}`);
         await clickClose(0);
     }
@@ -239,7 +252,7 @@ try {
         await page.setViewportSize({ width: 1024, height: 800 });
         await settle();
         await pane(0).locator('.reader-content').evaluate((e) => { e.scrollTop = 600; });
-        await settle(300);
+        await settle();
         const top = await pane(0).locator('.reader-content').evaluate((e) => e.scrollTop);
         await openRail(0);
         await pane(0).locator('.pane-header .rail-toggle-btn').focus();
@@ -249,6 +262,7 @@ try {
             const bad = await page.evaluate(() => {
                 const e = document.activeElement;
                 if (!e || e === document.body) return null;
+                (window.__reached ??= new Set()).add(e);
                 const r = e.getBoundingClientRect();
                 const x = r.left + Math.min(r.width / 2, 4), y = r.top + Math.min(r.height / 2, 4);
                 const hit = document.elementFromPoint(x, y);
@@ -256,7 +270,8 @@ try {
             });
             if (bad) covered.push(bad);
         }
-        check('overlay: thirty Tab presses from the rail toggle land on nothing the rail covers', covered.length === 0, covered.slice(0, 4).join(', '));
+        const reached = await page.evaluate(() => window.__reached?.size ?? 0);
+        check('overlay: thirty Tab presses from the rail toggle land on nothing the rail covers', reached > 15 && covered.length === 0, `${reached} different controls; ${covered.slice(0, 4).join(', ') || 'none covered'}`);
         const c = await clickClose(0);
         const after = await pane(0).locator('.reader-content').evaluate((e) => e.scrollTop);
         check('overlay closed: the text is where it was scrolled to', c.closed && Math.abs(after - top) < 2, `scrollTop ${top} then ${after}`);
@@ -272,6 +287,11 @@ try {
             const inRail = !!e.closest('.study-rail') && pw === document.querySelector('.pane-wrapper');
             return { where: `${e.tagName.toLowerCase()}.${[...e.classList][0] ?? ''}`, ok: inRail && e.checkVisibility({ visibilityProperty: true }) };
         });
+        /** The focus follows the layout, so wait for both; where it ends is for the check. */
+        async function focusInRail() {
+            await settle();
+            for (const until = Date.now() + 5000; !(await focusNow()).ok && Date.now() < until;) await page.waitForTimeout(50);
+        }
         /** Tab from pane 0's rail toggle until focus is in pane 0's text. */
         async function tabIntoText() {
             const solo = await page.locator('.pane-extra').count() === 0;
@@ -292,8 +312,16 @@ try {
                 else if (await tab.count()) await tab.click();
                 else { await rail.locator('[aria-label="Rail options"]').click(); await rail.getByRole('menuitem', { name: 'Open commentary' }).click(); }
             }
-            await rail.locator('.commentary-panel .passage-scroll').waitFor({ timeout: 20000 });
-            await settle(800);
+            await rail.locator('.commentary-panel .entry').waitFor({ timeout: 20000 });
+            await settle();
+        }
+        /** Press a key that scrolls the commentary and wait for the scroll to happen and to end. Where it stops. */
+        async function scrollBy(key) {
+            const from = await commentaryTop();
+            await page.keyboard.press(key);
+            for (const until = Date.now() + 5000; await commentaryTop() === from && Date.now() < until;) await page.waitForTimeout(50);
+            await atRest(page, '.commentary-panel .entry');
+            return commentaryTop();
         }
         const commentaryTop = () => pane(0).locator('.commentary-panel .passage-scroll').evaluate((e) => Math.round(e.scrollTop));
         /**
@@ -342,20 +370,17 @@ try {
         await openCommentary();
         const inText = await tabIntoText();
         await page.keyboard.press('Control+\\');
-        await page.waitForFunction(() => document.querySelectorAll('.pane-wrapper .reader-content').length >= 2, null, { timeout: 30000 });
-        await settle(800);
-        const covered = Math.abs((await measure(0)).rail.width - (await measure(0)).body.width) < 1;
+        await panesShown(2);
+        await focusInRail();
+        const over = await measure(0);
+        const covered = Math.abs(over.rail.width - over.body.width) < 1;
         const f1 = await focusNow();
         check('1100: focus in the text, Ctrl+\\ opens a pane and the rail covers the text: focus is on pane 1\'s rail', inText && covered && f1.ok, inText ? `${covered ? 'covered' : 'not covered'}, focus on ${f1.where}` : 'Tab never reached the text');
         const ring = await accentRowsAtLeftEdge();
         check('and a focus ring shows on screen along the left edge of what holds focus', f1.ok && ring.rows >= ring.height / 2, `${ring.rows} of ${ring.height} rows show the accent`);
         const top0 = await commentaryTop();
-        await page.keyboard.press('PageDown');
-        await settle(500);
-        const top1 = await commentaryTop();
-        await page.keyboard.press('ArrowDown');
-        await settle(400);
-        const top2 = await commentaryTop();
+        const top1 = await scrollBy('PageDown');
+        const top2 = await scrollBy('ArrowDown');
         check('then PageDown and ArrowDown scroll the commentary the rail shows', top1 > top0 && top2 > top1, `scrollTop ${top0}, ${top1}, ${top2}`);
         await page.keyboard.press('Tab');
         const next = await focusNow();
@@ -368,7 +393,7 @@ try {
         await openRail(0);
         const inText2 = await tabIntoText();
         await page.setViewportSize({ width: 1024, height: 800 });
-        await settle(800);
+        await focusInRail();
         const f2 = await focusNow();
         check('two panes: focus in the text, the window narrows until the rail covers it: focus is on pane 1\'s rail', inText2 && f2.ok, inText2 ? `focus on ${f2.where}` : 'Tab never reached the text');
         if (await pane(0).locator('.study-rail').count()) await clickClose(0);
@@ -379,7 +404,7 @@ try {
         await settle();
         await openCommentary();
         await pane(0).locator('.commentary-panel .passage-scroll').evaluate((e) => { e.scrollTop = 0; });
-        await settle(300);
+        await settle();
         const at = await pane(0).locator('.commentary-panel .passage-scroll').evaluate((sc) => {
             for (const p of sc.querySelectorAll('p')) {
                 const r = [...p.getClientRects()].find((q) => q.width > 40 && q.height > 0 && q.top > sc.getBoundingClientRect().top && q.bottom < sc.getBoundingClientRect().bottom);
@@ -391,14 +416,10 @@ try {
             return null;
         });
         if (at) await page.mouse.click(at.x, at.y);
-        await settle(300);
+        await settle();
         const c0 = await commentaryTop();
-        await page.keyboard.press('PageDown');
-        await settle(500);
-        const c1 = await commentaryTop();
-        await page.keyboard.press('ArrowDown');
-        await settle(400);
-        const c2 = await commentaryTop();
+        const c1 = await scrollBy('PageDown');
+        const c2 = await scrollBy('ArrowDown');
         const clicked = await page.evaluate(() => { const e = document.activeElement; return e === document.body ? 'body' : `${e.tagName.toLowerCase()}.${[...e.classList][0] ?? ''}`; });
         check('1440 solo: after a click in the commentary\'s text, PageDown and ArrowDown scroll it', !!at && c1 > c0 && c2 > c1, at ? `scrollTop ${c0}, ${c1}, ${c2}; focus on ${clicked}` : 'no plain text to click');
         const ring2 = await accentRowsAtLeftEdge();
@@ -422,15 +443,6 @@ try {
     console.error(e);
     check('suite ran to the end', false, String(e).split('\n')[0]);
 } finally {
-    // Leave the profile as it was found: one pane, the rail at its old width, closed
-    try {
-        await setPanes(1);
-        await setSoloWidth(original);
-        if (await pane(0).locator('.study-rail').count()) await clickClose(0);
-        check(`cleanup: one pane, the saved width back at ${original}px`, (await savedWidth()) === original, `${await savedWidth()}`);
-    } catch (e) {
-        check('cleanup ran', false, String(e).split('\n')[0]);
-    }
     check('no page errors', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
     await ctx.close();
     if (server) process.kill(-server.pid);

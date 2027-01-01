@@ -11,10 +11,10 @@
  * Every click goes where a person would click, and a hit test at that point
  * comes first: a box's size says nothing about what a click there reaches.
  */
-import { BASE, ensureServer, launch, makeChecker, openReader } from './harness.mjs';
+import { atRest, BASE, ensureServer, launch, makeChecker, namesMarked, openReader, settingsSaved } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish } = makeChecker();
+const { check, finish } = makeChecker({ plan: 91 });
 
 const ctx = await launch();
 const page = await ctx.newPage();
@@ -27,10 +27,18 @@ const PHONES = [[390, 844], [360, 640], [320, 568]];
 
 const pane0 = () => page.locator('.pane-wrapper').first();
 const pane1 = () => page.locator('.pane-extra');
-const box = (loc) => loc.evaluate((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; });
+/** The boxes of these elements, all from one frame, so they can be compared. */
+const boxes = async (...locs) => page.evaluate((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; }), await Promise.all(locs.map((l) => l.elementHandle())));
+const box = async (loc) => (await boxes(loc))[0];
 const fmt = (r) => `${Math.round(r.left)}..${Math.round(r.right)} x ${Math.round(r.top)}..${Math.round(r.bottom)}`;
 const inside = (a, b, slack = 0.5) => a.left >= b.left - slack && a.right <= b.right + slack && a.top >= b.top - slack && a.bottom <= b.bottom + slack;
-const settle = (ms = 400) => page.waitForTimeout(ms);
+/** Wait until everything measured here has stopped moving. */
+const settle = () => atRest(page, '.sidebar, .panes-row, .pane-wrapper, .reader-content, .study-rail, .selection-toolbar, .theme-popover, .annotation-sidebar, .scratch-pad');
+/** Wait for a highlight or an erase in the first pane that matches to be over: the selection empties once it is saved, and verse n is tinted, or not, as it comes back from the database. Which it is in the end is for the check. */
+const tint = (scope, n, on) => page.waitForFunction(([scope, n, on]) => {
+    const pane = document.querySelector(scope);
+    return !pane.querySelector('.verse.selected') && !!pane.querySelector(`.verse[data-verse="${n}"]`)?.style.backgroundColor === on;
+}, [scope, n, on], { timeout: 5000 }).catch(() => {});
 
 // What a click at the centre of an element would reach. A multi-line verse's box covers other verses, so
 // verses go through versePoint instead.
@@ -67,7 +75,7 @@ async function tapVerse(scope, n, shift = false) {
     if (shift) await page.keyboard.down('Shift');
     await page.mouse.click(p.x, p.y);
     if (shift) await page.keyboard.up('Shift');
-    await settle(200);
+    await settle();
 }
 
 async function ensureSelected(scope = page, n = 2) {
@@ -96,20 +104,20 @@ async function fit(tbLoc) {
 async function clearSelection() {
     const clear = page.locator('.selection-toolbar').getByRole('button', { name: 'Clear', exact: true });
     if (await clear.count()) await clear.first().click();
-    await settle(200);
+    await settle();
 }
 
-// Matthew 1's notes from this suite, including any a crashed run left behind
 const TEST_NOTE = 'selection toolbar e2e note';
 async function deleteTestNotes() {
     await ensureSelected(page, 20);
     await page.locator('.selection-toolbar').getByRole('button', { name: 'Note', exact: true }).click();
     await page.locator('.annotation-sidebar.open').waitFor({ timeout: 5000 });
-    await settle(400);
+    await settle();
     const card = page.locator('.annotation-sidebar .annotation-card', { hasText: TEST_NOTE });
     while (await card.count()) {
+        const n = await card.count();
         await card.first().locator('.delete-btn').click();
-        await settle(400);
+        await page.waitForFunction(([note, n]) => [...document.querySelectorAll('.annotation-sidebar .annotation-card')].filter((c) => c.textContent.includes(note)).length < n, [TEST_NOTE, n], { timeout: 5000 });
     }
     await page.locator('.annotation-sidebar .close-btn').click();
     await page.waitForSelector('.annotation-sidebar.open', { state: 'detached', timeout: 5000 }).catch(() => {});
@@ -130,7 +138,7 @@ async function openCommentary() {
         }
     }
     await page.waitForSelector('.commentary-panel .entry', { timeout: 20000 });
-    await settle(500);
+    await settle();
 }
 
 async function closeRail() {
@@ -150,17 +158,16 @@ async function setRailWidth(target) {
         await page.mouse.down();
         await page.mouse.move(x - (target - r.width), y, { steps: 8 });
         await page.mouse.up();
-        await settle(300);
+        await settle();
     }
-    await settle(1500);
+    await settingsSaved(page);
     return (await box(page.locator('.study-rail'))).width;
 }
 
 await openReader(page);
 await page.goto(`${BASE}/read?book=Matt&chapter=1`);
 await page.waitForSelector('.verse[data-verse="2"]', { timeout: 60000 });
-const railWasOpen = await page.locator('.study-rail').count() > 0;
-await deleteTestNotes();
+await namesMarked(page);
 
 // ── Desktop: the text column, never the rail ──
 for (const railWidth of [360, 520]) {
@@ -176,9 +183,7 @@ for (const railWidth of [360, 520]) {
         await ensureSelected();
         const where = `${w}x${h}, rail ${railWidth}`;
         const tbLoc = page.locator('.selection-toolbar');
-        const tb = await box(tbLoc);
-        const col = await box(page.locator('.reader-content'));
-        const rail = await box(page.locator('.study-rail'));
+        const [tb, col, rail] = await boxes(tbLoc, page.locator('.reader-content'), page.locator('.study-rail'));
 
         check(`${where}: the toolbar is inside the text column, 16px clear of each side`, inside(tb, col) && tb.left >= col.left + 16 - 0.5 && tb.right <= col.right - 16 + 0.5, `toolbar ${fmt(tb)}, column ${fmt(col)}`);
         check(`${where}: the toolbar does not meet the rail`, tb.right <= rail.left + 0.5, `toolbar ends ${Math.round(tb.right)}, rail starts ${Math.round(rail.left)}`);
@@ -238,17 +243,17 @@ for (const railWidth of [360, 520]) {
     check('each icon-only action has a tooltip', titles.length > 0 && titles.every((t) => t.title.trim().length > 0), titles.map((t) => t.title || '(none)').join(' | '));
 
     let h = await realClick(tbLoc.getByRole('button', { name: 'Clear', exact: true }));
-    await settle(300);
+    await settle();
     check('icon-only Clear empties the selection', h.ok && await page.locator('.selection-toolbar').count() === 0 && await page.locator('.verse.selected').count() === 0, h.ok ? '' : `click reached ${h.got}`);
 
     await ensureSelected();
     h = await realClick(page.locator('.selection-toolbar .color-btn:not(.eraser-btn)').first());
-    await settle(600);
+    await tint('.pane-wrapper', 2, true);
     const tinted = await page.locator('.verse[data-verse="2"]').evaluate((el) => el.style.backgroundColor);
     check('icon-only: a highlight colour colours the verse', h.ok && !!tinted, h.ok ? tinted : `click reached ${h.got}`);
     await ensureSelected();
     h = await realClick(page.locator('.selection-toolbar .eraser-btn'));
-    await settle(600);
+    await tint('.pane-wrapper', 2, false);
     const cleared = await page.locator('.verse[data-verse="2"]').evaluate((el) => el.style.backgroundColor);
     check('icon-only: the eraser takes the highlight off again', h.ok && !cleared, h.ok ? cleared || 'clear' : `click reached ${h.got}`);
 
@@ -256,13 +261,12 @@ for (const railWidth of [360, 520]) {
     h = await realClick(tbLoc.getByRole('button', { name: 'Theme', exact: true }));
     await page.locator('.theme-popover').waitFor({ timeout: 5000 }).catch(() => {});
     if (await page.locator('.theme-popover').count()) {
-        const pop = await box(page.locator('.theme-popover'));
-        const tb = await box(tbLoc);
-        const col = await box(page.locator('.reader-content'));
+        await settle();
+        const [pop, tb, col] = await boxes(page.locator('.theme-popover'), tbLoc, page.locator('.reader-content'));
         const input = await hitCentre(page.locator('.theme-popover .theme-input'));
         check('icon-only Theme opens its popover above the toolbar, inside the text column', h.ok && inside(pop, col) && pop.bottom <= tb.top && input.ok, `popover ${fmt(pop)}, toolbar ${fmt(tb)}, column ${fmt(col)}, input centre reached ${input.got}`);
         await page.keyboard.press('Escape');
-        await settle(200);
+        await settle();
     } else check('icon-only Theme opens its popover above the toolbar, inside the text column', false, h.ok ? 'no popover' : `click reached ${h.got}`);
 
     await ensureSelected();
@@ -284,7 +288,7 @@ await ensureSelected(page, 20);
 await page.locator('.selection-toolbar').getByRole('button', { name: 'Note', exact: true }).click();
 await page.locator('.annotation-sidebar.open .note-textarea').fill(TEST_NOTE);
 await page.click('.annotation-sidebar .editor-actions button');
-await settle(600);
+await page.locator('.annotation-sidebar .annotation-card', { hasText: TEST_NOTE }).waitFor({ timeout: 5000 });
 await page.locator('.annotation-sidebar .close-btn').click();
 await page.waitForSelector('.annotation-sidebar.open', { state: 'detached', timeout: 5000 }).catch(() => {});
 await clearSelection();
@@ -300,6 +304,7 @@ for (const [w, h, railWidth] of [[1024, 768, 520], [1440, 900, 520], [1440, 900,
         if (!(await page.url()).includes(`book=${c.book}&chapter=${c.chapter}`)) {
             await page.goto(`${BASE}/read?book=${c.book}&chapter=${c.chapter}`);
             await page.waitForSelector(`.verse[data-verse="${c.to}"]`, { timeout: 60000 });
+            await namesMarked(page);
         }
         // A page load leaves the rail closed
         if (await page.locator('.study-rail').count() === 0) {
@@ -315,7 +320,7 @@ for (const [w, h, railWidth] of [[1024, 768, 520], [1440, 900, 520], [1440, 900,
         const reads = (await tbLoc.locator('.selection-count').textContent()).trim();
         const edit = await tbLoc.getByRole('button', { name: 'Edit note', exact: true }).count();
         const { controls, scroll, outside, missed } = await fit(tbLoc);
-        const tb = await box(tbLoc), col = await box(page.locator('.reader-content'));
+        const [tb, col] = await boxes(tbLoc, page.locator('.reader-content'));
         const what = c.note ? 'with the Edit note button' : `"${c.reads}"`;
         check(`${w}x${h}, rail ${railWidth}, ${what}: every control fits inside the column and takes its click`, reads === c.reads && (!c.note || edit === 1) && outside.length === 0 && missed.length === 0 && scroll.sw <= scroll.cw && tb.left >= col.left + 16 - 0.5 && tb.right <= col.right - 16 + 0.5, `reads "${reads}"${c.note ? `, Edit note ${edit}` : ''}, ${controls.length} controls, ${Math.round(tb.width)}x${Math.round(tb.height)} in column ${Math.round(col.width)}${outside.length ? `, outside: ${outside.join(', ')}` : ''}${missed.length ? `, missed: ${missed.join(', ')}` : ''}, scrollWidth ${scroll.sw} / ${scroll.cw}`);
         await clearSelection();
@@ -332,23 +337,22 @@ await closeRail();
 await ensureSelected();
 {
     const tbLoc = page.locator('.selection-toolbar');
-    const tb = await box(tbLoc);
-    const col = await box(page.locator('.reader-content'));
+    const [tb, col] = await boxes(tbLoc, page.locator('.reader-content'));
     const labels = await tbLoc.locator('.action-btn').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width - (el.querySelector('svg')?.getBoundingClientRect().width ?? 0) > 20));
     const off = (tb.left + tb.right) / 2 - (col.left + col.right) / 2;
     check('rail closed at 1440: labelled and centred on the text column', labels.length > 0 && labels.every(Boolean) && Math.abs(off) <= 1, `centre ${Math.round((tb.left + tb.right) / 2)} vs column ${Math.round((col.left + col.right) / 2)}`);
     await tbLoc.getByRole('button', { name: 'Clear', exact: true }).click();
-    await settle(200);
+    await settle();
 }
 
 // ── The scratch pad, a drawer over the right of the window, does not hide the toolbar ──
 await page.click('#scratch-pad-toggle');
 await page.waitForSelector('.scratch-pad.open', { timeout: 5000 });
-await settle(500);
+await settle();
 await ensureSelected();
 {
     const tbLoc = page.locator('.selection-toolbar');
-    const tb = await box(tbLoc), pad = await box(page.locator('.scratch-pad'));
+    const [tb, pad] = await boxes(tbLoc, page.locator('.scratch-pad'));
     const { controls, missed } = await fit(tbLoc);
     check('with the scratch pad open the toolbar stays clear of it and every control takes its click', tb.right <= pad.left + 0.5 && missed.length === 0, `toolbar ${fmt(tb)}, pad starts ${Math.round(pad.left)}, ${controls.length} controls${missed.length ? `, missed: ${missed.join(', ')}` : ''}`);
     await clearSelection();
@@ -364,8 +368,7 @@ for (const [w, h] of PHONES) {
     await closeRail();
     await ensureSelected();
     const where = `${w}x${h}`;
-    const tb = await box(page.locator('.selection-toolbar'));
-    const nav = await box(page.locator('.mobile-nav'));
+    const [tb, nav] = await boxes(page.locator('.selection-toolbar'), page.locator('.mobile-nav'));
     check(`${where}: the toolbar sits 16px above the tab bar`, Math.abs(nav.top - tb.bottom - 16) <= 1, `toolbar bottom ${Math.round(tb.bottom)}, tab bar top ${Math.round(nav.top)}`);
     const items = page.locator('.mobile-nav-item');
     const missed = [];
@@ -396,13 +399,13 @@ for (const [w, h] of PHONES) {
     }, sheet);
     check(`${where}: with the sheet open its bottom 60px take their own taps`, lost.length === 0, lost.length ? `${lost.length} points lost, first ${lost[0]}` : '');
     await closeRail();
-    await settle(300);
+    await settle();
     const tbLoc = page.locator('.selection-toolbar');
     const back = (await tbLoc.count()) ? await hitCentre(tbLoc) : { ok: false, got: 'no toolbar' };
     const clear = tbLoc.getByRole('button', { name: 'Clear', exact: true });
     if (back.ok) await clear.scrollIntoViewIfNeeded();
     const c = back.ok ? await realClick(clear) : back;
-    await settle(300);
+    await settle();
     check(`${where}: with the sheet put away the toolbar is back and Clear works`, back.ok && c.ok && await page.locator('.selection-toolbar').count() === 0 && await page.locator('.verse.selected').count() === 0, back.ok ? (c.ok ? '' : `Clear reached ${c.got}`) : `toolbar centre reached ${back.got}`);
 }
 
@@ -418,15 +421,14 @@ await tapVerse(pane0(), 2);
 await tapVerse(pane1(), 3);
 {
     const n = await page.locator('.selection-toolbar').count();
-    const b0 = await box(pane0()), b1 = await box(pane1());
-    const t0 = await box(pane0().locator('.selection-toolbar')), t1 = await box(pane1().locator('.selection-toolbar'));
+    const [b0, b1, t0, t1] = await boxes(pane0(), pane1(), pane0().locator('.selection-toolbar'), pane1().locator('.selection-toolbar'));
     check('split: a verse selected in each pane gives two toolbars, each inside its own pane', n === 2 && inside(t0, b0) && inside(t1, b1), `${n} toolbars; left ${fmt(t0)} in ${fmt(b0)}; right ${fmt(t1)} in ${fmt(b1)}`);
     let h = await realClick(pane0().locator('.selection-toolbar').getByRole('button', { name: 'Clear', exact: true }));
-    await settle(300);
+    await settle();
     check("split: the left toolbar's Clear empties only the left pane's selection", h.ok && await pane0().locator('.verse.selected').count() === 0 && await pane1().locator('.verse[data-verse="3"].selected').count() === 1, h.ok ? '' : `click reached ${h.got}`);
     await ensureSelected(pane0(), 2);
     h = await realClick(pane1().locator('.selection-toolbar').getByRole('button', { name: 'Clear', exact: true }));
-    await settle(300);
+    await settle();
     check("split: the right toolbar's Clear empties only the right pane's selection", h.ok && await pane1().locator('.verse.selected').count() === 0 && await pane0().locator('.verse[data-verse="2"].selected').count() === 1, h.ok ? '' : `click reached ${h.got}`);
 }
 
@@ -449,7 +451,7 @@ async function tapVerseTop(scope, n, shift = false) {
     if (shift) await page.keyboard.down('Shift');
     await page.mouse.click(p.x, p.y);
     if (shift) await page.keyboard.up('Shift');
-    await settle(300);
+    await settle();
 }
 
 // Every control and the count inside the toolbar, each reaching its own hit test, and the toolbar inside the column
@@ -457,7 +459,7 @@ async function narrowFit(where, words) {
     const tb = pane0().locator('.selection-toolbar');
     const f = await fit(tb);
     const count = tb.locator('.selection-count');
-    const cb = await box(count), t = await box(tb), col = await box(pane0().locator('.reader-column'));
+    const [cb, t, col] = await boxes(count, tb, pane0().locator('.reader-column'));
     const ch = await hitCentre(count);
     const read = (await count.textContent()).trim();
     check(`${where}: the count and every control are inside the toolbar, each takes its own hit test, and the toolbar is inside the column`, read === words && inside(cb, t) && ch.ok && f.outside.length === 0 && f.missed.length === 0 && inside(t, col), `column ${Math.round(col.width)}px, "${read}" ${fmt(cb)} in toolbar ${fmt(t)}${ch.ok ? '' : `, count reaches ${ch.got}`}${f.outside.length ? `, outside: ${f.outside.join(', ')}` : ''}${f.missed.length ? `, missed: ${f.missed.join(', ')}` : ''}`);
@@ -466,11 +468,13 @@ async function narrowFit(where, words) {
 
 async function highlightThenErase(where, tb) {
     const h = await realClick(tb.getByRole('button', { name: 'Highlight Yellow', exact: true }));
-    await settle(400);
-    check(`${where}: a click on Yellow highlights and clears the selection`, h.ok && await pane0().locator('.verse.selected').count() === 0, h.ok ? '' : `click reached ${h.got}`);
+    await tint('.pane-wrapper', 2, true);
+    check(`${where}: a click on Yellow highlights and clears the selection`, h.ok && await pane0().locator('.verse.selected').count() === 0 && await pane0().locator('.verse[data-verse="2"]').evaluate((el) => !!el.style.backgroundColor), h.ok ? '' : `click reached ${h.got}`);
     await ensureSelected(pane0(), 2);
-    await pane0().locator('.selection-toolbar').getByRole('button', { name: 'Remove highlight', exact: true }).click();
-    await settle(400);
+    const e = await realClick(pane0().locator('.selection-toolbar').getByRole('button', { name: 'Remove highlight', exact: true }));
+    await tint('.pane-wrapper', 2, false);
+    const left = await pane0().locator('.verse[data-verse="2"]').evaluate((el) => el.style.backgroundColor);
+    check(`${where}: a click on the eraser takes the highlight off`, e.ok && !left, e.ok ? left || 'clear' : `click reached ${e.got}`);
 }
 
 // ── The narrowest column a real layout gives: three panes, which keep 280px each however narrow the window ──
@@ -512,10 +516,10 @@ async function highlightThenErase(where, tb) {
 {
     // Tabs an earlier block left in this pane's rail are closed first, so the rail opens empty
     if (await pane0().locator('.study-rail').count() === 0) await pane0().locator('.pane-header .rail-toggle-btn').click();
-    await settle(300);
+    await settle();
     for (let k = 0; k < 6 && await pane0().locator('.study-rail').count(); k++) {
         await pane0().locator('.study-rail .rail-header .rail-close').click();
-        await settle(300);
+        await settle();
     }
     await tapVerse(pane0(), 2);
     await pane0().locator('.pane-header .rail-toggle-btn').click();
@@ -532,57 +536,43 @@ async function highlightThenErase(where, tb) {
     check('overlay: the toolbar is under the rail (the hit test at Yellow reaches the rail)', under.rail, `reached ${under.got}`);
     const close = pane0().locator('.study-rail .rail-header button[aria-label="Close study rail"]');
     const c = await realClick(close);
-    await settle(400);
+    await settle();
     check('overlay: a click on the rail close button closes it and the selection is still there', c.ok && await pane0().locator('.study-rail').count() === 0 && await pane0().locator('.verse[data-verse="2"].selected').count() === 1, c.ok ? '' : `click reached ${c.got}`);
     await highlightThenErase('overlay closed', pane0().locator('.selection-toolbar'));
 
     // The commentary's Follow, the selection and the scroll survive the overlay going and coming back
     await pane0().locator('.reader-content').evaluate((e) => { e.scrollTop = 400; });
-    await settle(300);
+    await settle();
     await ensureSelected(pane0(), 2);
     const top = await pane0().locator('.reader-content').evaluate((e) => e.scrollTop);
     await pane0().locator('.pane-header .rail-toggle-btn').click();
     await pane0().locator('.study-rail .rail-empty-item', { hasText: 'Commentary' }).click();
     await pane0().locator('.commentary-panel').waitFor({ timeout: 20000 });
-    await settle(800);
+    await settle();
     // Follow comes with the commentary passage bar (#543); without it only the selection and the scroll are checked
     const followBtn = pane0().locator('.commentary-panel .follow-toggle');
     const hasFollow = await followBtn.count() > 0;
-    if (hasFollow) { await followBtn.click(); await settle(300); }
+    if (hasFollow) { await followBtn.click(); await settle(); }
     const follow = hasFollow ? await followBtn.getAttribute('aria-pressed') : null;
     await pane0().locator('.pane-header .rail-toggle-btn').click();
-    await settle(300);
+    await settle();
     await pane0().locator('.pane-header .rail-toggle-btn').click();
     await pane0().locator('.commentary-panel').waitFor({ timeout: 20000 });
-    await settle(800);
+    await settle();
     const again = hasFollow ? await followBtn.getAttribute('aria-pressed') : null;
     const sel = await pane0().locator('.verse[data-verse="2"].selected').count();
     const now = await pane0().locator('.reader-content').evaluate((e) => e.scrollTop);
     check(`overlay hidden and shown again: ${hasFollow ? 'Follow, ' : ''}the selection and the scroll are as they were`, again === follow && sel === 1 && Math.abs(now - top) < 2, `${hasFollow ? `Follow ${follow} then ${again}, ` : 'no Follow on this branch, '}selected ${sel}, scrollTop ${top} then ${now}`);
-    if (hasFollow) { await followBtn.click(); await settle(200); }
+    if (hasFollow) { await followBtn.click(); await settle(); }
     await realClick(pane0().locator('.study-rail .rail-header button[aria-label^="Close"]').last());
-    await settle(300);
+    await settle();
     if (await pane0().locator('.study-rail').count()) await realClick(pane0().locator('.study-rail .rail-header button[aria-label="Close study rail"]'));
-    await settle(300);
+    await settle();
     await clearSelection();
     await page.setViewportSize({ width: 1440, height: 900 });
     await settle();
 }
 
-// ── Leave the profile as it was found ──
-for (const scope of [pane1(), pane0()]) {
-    if (await scope.count() && await scope.locator('.selection-toolbar').count()) await scope.locator('.selection-toolbar').getByRole('button', { name: 'Clear', exact: true }).click({ force: true });
-}
-if (await pane1().count()) {
-    await page.keyboard.press('Control+\\');
-    await page.waitForSelector('.pane-extra', { state: 'detached', timeout: 10000 }).catch(() => {});
-}
-await openCommentary();
-const restored = await setRailWidth(360);
-if (!railWasOpen) await closeRail();
-check('cleanup: no split, no selection, rail back at 360', await pane1().count() === 0 && await page.locator('.verse.selected').count() === 0 && Math.abs(restored - 360) < 1, `rail ${restored}px`);
-
 check('no page errors', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
 await ctx.close();
-if (server) server.kill();
 finish();

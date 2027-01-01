@@ -7,10 +7,10 @@
  * reopens the search, typing adds no history entries, and the older link
  * shapes (?q= alone, ?topic= alone) keep their meaning.
  */
-import { BASE, ensureServer, ensureTranslationInstalled, launch, makeChecker, openReader } from './harness.mjs';
+import { atRest, BASE, ensureServer, ensureTranslationInstalled, launch, letTimersRun, makeChecker, openReader } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish } = makeChecker();
+const { check, finish } = makeChecker({ plan: 53 });
 
 const ctx = await launch();
 const page = await ctx.newPage();
@@ -25,6 +25,22 @@ const activePills = (p) => p.locator('.translation-pill.active').allTextContents
 
 async function chooseMode(label) {
     await page.click(`#search-mode [role="radio"]:text-is("${label}")`);
+}
+
+/** Let a search that is still to be sent be sent, and write the address: typing and filters wait 400 ms at most. */
+const searchesSent = () => letTimersRun(page, 500);
+
+/**
+ * Click the sidebar's Search link with the search page already open, and
+ * wait until the click has made its history entry and the page has put its
+ * own address, `address`, on that entry. Resolves to whether both happened.
+ */
+async function clickSearchLink(address) {
+    const before = await page.evaluate(() => navigation.currentEntry.id);
+    await page.locator('a[href="/search"]:visible').first().click();
+    const followed = await page.waitForFunction(([before, address]) => navigation.currentEntry.id !== before && location.search === address, [before, address], { timeout: 10000 }).then(() => true, () => false);
+    await searchesSent();
+    return followed;
 }
 
 /** Follow a result link into the reader, then press Back. */
@@ -85,10 +101,9 @@ try {
 
     // ── The sidebar's Search link, clicked while a topic is open ──
     // A navigation to the route already on screen does not remount the page
-    await page.locator('a[href="/search"]:visible').first().click();
-    await page.waitForTimeout(1000);
+    const followed = await clickSearchLink('?q=love&mode=topics&topic=love');
     const navSearch = await search(page);
-    check('nav link: the address keeps q, mode and topic', navSearch === '?q=love&mode=topics&topic=love', navSearch);
+    check('nav link: the address keeps q, mode and topic', followed && navSearch === '?q=love&mode=topics&topic=love', followed ? navSearch : `never on a new history entry, now ${navSearch}`);
     check('nav link: the screen is unchanged', await inputValue(page) === 'love'
         && await page.locator('.topic-detail .topic-name:text-is("Love")').count() === 1);
     await followAndReturn(page.locator('.topic-ref').first());
@@ -103,8 +118,7 @@ try {
     await page.goto(`${BASE}/search`);
     await page.fill('#search-input', 'bread of life');
     await page.waitForFunction(() => location.search.includes('q=bread'), null, { timeout: 30000 });
-    await page.locator('a[href="/search"]:visible').first().click();
-    await page.waitForTimeout(1000);
+    await clickSearchLink('?q=bread+of+life&mode=fulltext');
     await page.click('.translation-pill:text-is("WEB")');
     await page.fill('#search-input', 'kingdom of god');
     await page.waitForFunction(() => location.search.includes('q=kingdom') && location.search.includes('translations='), null, { timeout: 30000 });
@@ -155,13 +169,14 @@ try {
     await page.click('[aria-label="Testament"] [role="radio"]:text-is("NT")');
     await page.check('.variant-toggle input');
     await page.waitForFunction(() => location.search.includes('variants=1'), null, { timeout: 30000 });
-    // The groups re-render when the filtered search lands; click after that
+    // The two filters send a search each, the testament 400 ms after its click, and each redraws the groups; click after both
+    await searchesSent();
     await page.waitForFunction(
         (before) => { const t = document.querySelector('.search-meta')?.textContent; return !!t && t !== before && !t.includes('Searching'); },
         unfiltered,
         { timeout: 60000 },
     );
-    await page.waitForTimeout(500);
+    await atRest(page, '.lex-card');
     await page.locator('.lex-toggle').first().click();
     const firstNt = page.locator('.result-card').first();
     await firstNt.waitFor({ timeout: 30000 });
@@ -181,8 +196,7 @@ try {
     await page.click('#search-input');
     await page.keyboard.type('mercy', { delay: 40 });
     await page.waitForFunction(() => location.search.includes('q=mercy'), null, { timeout: 30000 });
-    await page.locator('a[href="/search"]:visible').first().click();
-    await page.waitForTimeout(1000);
+    await clickSearchLink('?q=mercy&mode=fulltext');
     await page.goBack();
     await page.waitForFunction(() => document.querySelector('#search-input')?.value === 'mercy', null, { timeout: 10000 }).catch(() => {});
     await page.click('[aria-label="Clear search"]');
@@ -191,7 +205,8 @@ try {
     await page.goForward();
     await page.waitForFunction(() => document.querySelector('#search-input')?.value === 'mercy', null, { timeout: 10000 }).catch(() => {});
     await page.goBack();
-    await page.waitForTimeout(1000);
+    await page.waitForFunction(() => document.querySelector('#search-input')?.value === '', null, { timeout: 10000 }).catch(() => {});
+    await searchesSent();
     const bareAddress = await page.evaluate(() => location.pathname + location.search);
     check('Back to a bare /search: the input is empty', await inputValue(page) === '', await inputValue(page));
     check('Back to a bare /search: the address is /search', bareAddress === '/search', bareAddress);
@@ -207,7 +222,9 @@ try {
     await page.click('#search-input');
     await page.keyboard.type('#grace', { delay: 40 });
     await page.waitForFunction(() => location.search.includes('mode=annotations'), null, { timeout: 30000 });
-    await page.waitForTimeout(1000);
+    // The page keeps the words on the history entry, in the same step that writes the address
+    await page.waitForFunction(() => Object.values(history.state ?? {}).includes('#grace'), null, { timeout: 10000 }).catch(() => {});
+    await searchesSent();
     const annSearch = await page.evaluate(() => location.href);
     check('Annotations: no q in the address', !new URL(annSearch).searchParams.has('q'), annSearch);
     check('Annotations: the words are nowhere in the address', !annSearch.toLowerCase().includes('grace'), annSearch);
@@ -226,7 +243,7 @@ try {
     await page.reload();
     await page.waitForSelector('#search-input');
     await page.waitForFunction(() => document.querySelector('#search-mode [role="radio"][aria-checked="true"]')?.textContent?.trim() === 'Annotations', null, { timeout: 10000 }).catch(() => {});
-    await page.waitForTimeout(1000);
+    await searchesSent();
     const stateAfterReload = await page.evaluate(() => JSON.stringify(history.state));
     console.log(`NOTE  Annotations reload: input ${JSON.stringify(await inputValue(page))}; history.state before ${stateBeforeReload}; after ${stateAfterReload}`);
     const annReload = await page.evaluate(() => location.href);

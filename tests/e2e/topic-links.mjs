@@ -1,16 +1,17 @@
 /**
- * Topic links open where they point (issue #511).
+ * Topic links open where they point (issues #511, #469).
  *
  * Run with `pnpm test:e2e:topics`. A whole-chapter topic reference opens
  * its chapter at the top even when the reader was left scrolled far down
  * another chapter; a verse reference still lands on its verse; reloading
  * a chapter still resumes its scroll, and a split still restores its
- * second pane's. Leaves the profile solo.
+ * second pane's. A link to a topic opened before the topical index is
+ * installed waits for it and then opens the topic.
  */
-import { BASE, ensureServer, launch, makeChecker, openReader, waitForAsync } from './harness.mjs';
+import { atRest, BASE, ensureServer, forgetDataset, framesRun, launch, letTimersRun, makeChecker, openReader, textNow, waitForAsync, wheelOver } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish } = makeChecker();
+const { check, finish, abort } = makeChecker({ plan: 15 });
 const ctx = await launch();
 const page = await ctx.newPage();
 const pageErrors = [];
@@ -49,10 +50,10 @@ async function chapterShown(heading) {
     await page.waitForFunction(() => !document.querySelector('.reader-loading'), null, { timeout: 30000 });
 }
 
-/** Two animation frames (the workspace's restore) plus a margin. */
+/** The workspace puts a saved scroll back two frames after it has read the layout. Nothing on the page says so when there is none to put back, so the page's own clock gives it half a second. */
 const afterRestore = async () => {
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    await page.waitForTimeout(500);
+    await letTimersRun(page, 500);
+    await framesRun(page);
 };
 
 /**
@@ -61,16 +62,8 @@ const afterRestore = async () => {
  * wheel really scrolls, whatever the pane restored.
  */
 async function wheelTo(selector, target) {
-    const box = await page.locator(selector).boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    for (let i = 0; i < 60 && (await scrollState(selector)).top > 0; i++) {
-        await page.mouse.wheel(0, -3000);
-        await page.waitForTimeout(50);
-    }
-    for (let i = 0; i < 60 && (await scrollState(selector)).fraction < target; i++) {
-        await page.mouse.wheel(0, 300);
-        await page.waitForTimeout(50);
-    }
+    for (let i = 0; i < 60 && (await scrollState(selector)).top > 0; i++) await wheelOver(page, selector, -3000);
+    for (let i = 0; i < 60 && (await scrollState(selector)).fraction < target; i++) await wheelOver(page, selector, 300);
     return (await scrollState(selector)).fraction;
 }
 
@@ -91,7 +84,7 @@ try {
 
     await page.goto(`${BASE}/search?topic=aaron`);
     const chapterRef = page.locator('.topic-ref[title="Exod.28"]').first();
-    await chapterRef.waitFor({ timeout: 200000 });
+    await chapterRef.waitFor({ timeout: 60000 });
     await chapterRef.click();
     await page.waitForURL(/\/read\?book=Exod&chapter=28/, { timeout: 60000 });
     await chapterShown('Exodus 28');
@@ -113,8 +106,8 @@ try {
         () => document.querySelector('.verse[data-verse="4"]')?.classList.contains('verse-flash'),
         null, { timeout: 20000, polling: 'raf' }).then(() => true).catch(() => false);
     check('Joshua 21:4 flashes', flashed);
-    // The flash scrolls smoothly; give it time to settle before measuring
-    await page.waitForTimeout(1000);
+    // The flash scrolls smoothly; measure where it ends
+    await atRest(page, '.verse[data-verse="4"]');
     const inView = await page.evaluate((sel) => {
         const box = document.querySelector(sel).getBoundingClientRect();
         const v = document.querySelector('.verse[data-verse="4"]').getBoundingClientRect();
@@ -150,19 +143,43 @@ try {
     const extraBack = await scrollState(EXTRA);
     check('reloading restores the second pane\'s scroll', extra > 0.3 && Math.abs(extraBack.fraction - extra) < 0.1, `${extraBack.fraction.toFixed(2)} vs ${extra.toFixed(2)}`);
 
-    // Leave the shared profile solo
     await page.keyboard.press('Control+\\');
-    await page.waitForSelector('.pane-extra', { state: 'detached', timeout: 10000 });
-    await page.waitForTimeout(900);
+    await page.waitForSelector('.pane-extra', { state: 'detached', timeout: 10000 }).catch(() => {});
     check('the split closes again', await page.locator('.pane-extra').count() === 0);
+
+    // ── 5. A topic link opened before the topical index is there (issue #469) ──
+    // The index is taken off the profile and its download held, so the page is on the link first every time
+    await forgetDataset(page, 'naves-topics', 'topics');
+    let arrive;
+    const held = new Promise((r) => { arrive = r; });
+    let asked = 0;
+    await page.route('**/data/naves-topics.json', async (route) => { asked++; await held; await route.continue(); });
+    await page.goto(`${BASE}/search?topic=aaron`);
+    for (const until = Date.now() + 60000; asked === 0 && Date.now() < until;) await page.waitForTimeout(50);
+    await page.waitForSelector('#search-input');
+    await letTimersRun(page, 500);
+    const DENIED = 'No topics match';
+    const early = await page.evaluate((denied) => ({ topic: document.querySelector('.topic-detail .topic-name')?.textContent ?? null, denied: document.querySelector('main').innerText.includes(denied), search: location.search }), DENIED);
+    check('with the topical index still downloading, the link opens no topic and the page does not say there is none', asked === 1 && early.topic === null && !early.denied && /topic=aaron/.test(early.search), `asked for ${asked} time(s), ${JSON.stringify(early)}`);
+    arrive();
+    const name = page.locator('.topic-detail .topic-name');
+    await name.waitFor({ timeout: 120000 }).catch(() => {});
+    const landed = { topic: await textNow(page, '.topic-detail .topic-name'), search: await page.evaluate(() => location.search) };
+    check('when the index lands, the topic the link names opens by itself and the address still names it', landed.topic === 'Aaron' && /topic=aaron/.test(landed.search), JSON.stringify(landed));
+    await page.unroute('**/data/naves-topics.json');
+    const lateRef = page.locator('.topic-ref[title="Exod.28"]').first();
+    await lateRef.waitFor({ timeout: 10000 }).then(() => lateRef.click()).catch(() => {});
+    await chapterShown('Exodus 28').catch(() => {});
+    check('and its references open their chapters', new URL(page.url()).search === '?book=Exod&chapter=28', page.url());
+
+    await page.goto(`${BASE}/search?mode=topics&q=zzzz`);
+    check('a topic that no index has is denied in the words looked for above', await page.locator('main', { hasText: DENIED }).waitFor({ timeout: 20000 }).then(() => true, () => false));
 
     check('no page errors', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
 } catch (err) {
-    // A crash is not a result: exit 1 with no pass summary
     console.error(err);
     await ctx.close();
-    if (server) process.kill(-server.pid);
-    process.exit(1);
+    abort(String(err).split('\n')[0]);
 }
 
 await ctx.close();

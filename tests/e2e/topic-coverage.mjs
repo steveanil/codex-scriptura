@@ -5,12 +5,12 @@
  * no Pentateuch), follow the Covenant topic's Deuteronomy 7:9 reference:
  * the reader must say OEB does not include Deuteronomy and offer the
  * installed translations that do, and taking the offer must open Deut 7
- * there. Leaves the profile on KJV.
+ * there.
  */
-import { ensureServer, ensureTranslationInstalled, launch, makeChecker, openReader, waitForAsync } from './harness.mjs';
+import { BASE, ensureServer, launch, makeChecker, openReader, waitForAsync } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish } = makeChecker();
+const { check, finish } = makeChecker({ plan: 11 });
 
 const ctx = await launch();
 const page = await ctx.newPage();
@@ -18,7 +18,6 @@ const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(String(e)));
 
 await openReader(page);
-await ensureTranslationInstalled(page, 'OEB');
 
 // ── Switch the solo reader to OEB (it has no Genesis, so it lands on its first book) ──
 await page.selectOption('#translation-picker', 'OEB');
@@ -39,11 +38,9 @@ await waitForAsync(page, () => new Promise((resolve) => {
 check('reader is on OEB', await page.locator('#translation-picker').inputValue() === 'OEB');
 
 // ── Follow the topic reference ──
-await page.goto(`${new URL(page.url()).origin}/search?topic=covenant`);
+await page.goto(`${BASE}/search?topic=covenant`);
 const ref = page.locator('.topic-ref[title="Deut.7.9"]').first();
-// On a new profile the topical index can still be installing behind the
-// live reader; the page opens the topic when the index lands
-await ref.waitFor({ timeout: 200000 });
+await ref.waitFor({ timeout: 60000 });
 await ref.click();
 // A cold dev server compiles the reader route on this first navigation
 await page.waitForURL(/\/read\?book=Deut&chapter=7/, { timeout: 60000 });
@@ -51,7 +48,7 @@ await page.waitForSelector('.reader-empty', { timeout: 60000 });
 const emptyText = (await page.locator('.reader-empty').textContent()).replace(/\s+/g, ' ').trim();
 check('empty state names the coverage gap', /OEB does not include Deuteronomy/.test(emptyText), emptyText.slice(0, 120));
 check('empty state shows the coverage note', /partial translation/.test(emptyText));
-check('the old generic line is gone', !/No verses found/.test(emptyText));
+check('no verse of another book stands there', await page.locator('.reader-content .verse').count() === 0);
 // The offers arrive after a per-translation book-list lookup
 const offer = page.locator('.reader-empty-actions button', { hasText: 'Open in KJV' });
 await offer.waitFor({ timeout: 10000 });

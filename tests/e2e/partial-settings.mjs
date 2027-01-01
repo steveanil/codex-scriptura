@@ -8,10 +8,10 @@
  * Run with `pnpm test:e2e:partial-settings`. It uses the shared profile and
  * puts the profile's own settings record back at the end, pass or fail.
  */
-import { BASE, ensureServer, launch, makeChecker } from './harness.mjs';
+import { BASE, ensureServer, launch, makeChecker, openReader } from './harness.mjs';
 
 await ensureServer();
-const { check, finish } = makeChecker();
+const { check, finish } = makeChecker({ plan: 6 });
 
 /** Run in a page of the app's origin that is not the app, so nothing else reads or writes the record meanwhile. */
 function settingsRecord(page, write) {
@@ -37,10 +37,13 @@ const page = await ctx.newPage();
 const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(e.message.split('\n')[0]));
 
+// The app has to have run once: a profile it never opened has no database to write to
+await openReader(page);
 await page.goto(`${BASE}/robots.txt`);
 const original = await settingsRecord(page);
 try {
     await settingsRecord(page, { id: 'default', activeTranslation: 'KJV' });
+    if (Object.keys(await settingsRecord(page)).length !== 2) throw new Error('the partial record is not on the device');
 
     await page.goto(`${BASE}/read?book=Gen&chapter=1`);
     const opened = await page.waitForSelector('.verse[data-osis="Gen.1.1"]', { timeout: 120000 }).then(() => true, () => false);
@@ -62,7 +65,7 @@ try {
         await page.waitForSelector('#font-size', { timeout: 30000 });
         await page.focus('#font-size');
         await page.keyboard.press('ArrowRight');
-        await page.waitForTimeout(1500); // the store saves 500 ms after a change
+        for (const until = Date.now() + 10000; (await settingsRecord(page))?.fonts?.size !== 20 && Date.now() < until;) await page.waitForTimeout(50);
         await page.goto(`${BASE}/robots.txt`);
         const rec = await settingsRecord(page);
         const whole = !!rec && rec.activeTranslation === 'KJV' && rec.theme === 'dark' && typeof rec.accentColor === 'string'

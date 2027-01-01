@@ -9,10 +9,10 @@
  * the chapter already on screen, a chapter with no verse, a verse and a
  * chapter that do not exist, and the second pane's picker in a split.
  */
-import { ensureServer, launch, makeChecker, openReader } from './harness.mjs';
+import { atRest, ensureServer, framesRun, launch, letTimersRun, makeChecker, openReader } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish } = makeChecker();
+const { check, finish } = makeChecker({ plan: 23 });
 
 const ctx = await launch();
 const page = await ctx.newPage();
@@ -37,6 +37,8 @@ async function recordFlashes() {
     });
 }
 const flashes = () => page.evaluate(() => window.__flashes);
+/** Nothing on the page says that no flash is coming, so give one its time: the app waits 100 ms at most before it flashes. */
+const flashDue = () => letTimersRun(page, 600);
 
 /** Where a pane is, read from its header as the user sees it. */
 async function location(paneIdx, solo) {
@@ -84,7 +86,7 @@ async function waitForLocation(paneIdx, solo, expected) {
         if (expected.test(at)) {
             await settled();
             // The flash waits a frame after the chapter renders
-            await page.waitForTimeout(150);
+            await framesRun(page);
             return at;
         }
         await page.waitForTimeout(100);
@@ -92,6 +94,7 @@ async function waitForLocation(paneIdx, solo, expected) {
     throw new Error(`pane ${paneIdx} never reached ${expected}, still at ${at}`);
 }
 
+const VERSE_1 = '.reader-content .verse[data-verse="1"]';
 const scrollTop = (paneIdx) => page.evaluate((i) => document.querySelectorAll('.reader-content')[i].scrollTop, paneIdx);
 const settled = () => page.waitForFunction(() => !document.querySelector('.reader-loading'), null, { timeout: 30000 });
 
@@ -126,13 +129,15 @@ try {
     check('Rom 8:28 flashes verse 28', (await flashes()).some((f) => f.verse === 28 && f.pane === 0), JSON.stringify(await flashes()));
 
     // ── A verse in the chapter already on screen ──
-    await page.waitForTimeout(1800);
+    // The flash and its smooth scroll over, so neither is taken for the next one's
+    await page.waitForFunction(() => !document.querySelector('.verse-flash'), null, { timeout: 10000 });
+    await atRest(page, VERSE_1);
     await page.evaluate(() => {
         const pane = document.querySelector('.reader-content');
         pane.scrollTop = pane.scrollHeight;
         pane.querySelector('.verse[data-verse="1"]').dataset.probe = 'kept';
     });
-    await page.waitForTimeout(300);
+    await atRest(page, VERSE_1);
     check('setup: verse 1 is out of view', !(await verseInView(0, 1)));
     await page.evaluate(() => {
         window.__reloaded = false;
@@ -141,7 +146,7 @@ try {
     });
     await recordFlashes();
     await typeReference(...SOLO, 'Rom 8:1');
-    await page.waitForTimeout(300);
+    await framesRun(page);
     check('Rom 8:1 stays on Romans 8', (await location(0, true)) === 'Romans 8');
     check('Rom 8:1 brings verse 1 into view', await waitForVerseInView(0, 1), `scrollTop=${await scrollTop(0)}`);
     check('Rom 8:1 flashes verse 1', (await flashes()).some((f) => f.verse === 1 && f.pane === 0), JSON.stringify(await flashes()));
@@ -152,7 +157,7 @@ try {
     await recordFlashes();
     await typeReference(...SOLO, 'John 3');
     await waitForLocation(0, true, /^John 3$/);
-    await page.waitForTimeout(600);
+    await flashDue();
     check('John 3 opens John 3', (await location(0, true)) === 'John 3');
     check('John 3 opens at the top', (await scrollTop(0)) < 5, `scrollTop=${await scrollTop(0)}`);
     check('John 3 flashes nothing', (await flashes()).length === 0, JSON.stringify(await flashes()));
@@ -163,7 +168,7 @@ try {
     await recordFlashes();
     await typeReference(...SOLO, 'John 3:99');
     await waitForLocation(0, true, /^John 3$/);
-    await page.waitForTimeout(600);
+    await flashDue();
     check('John 3:99 opens John 3', (await location(0, true)) === 'John 3');
     check('John 3:99 renders the chapter', await page.locator('.reader-content .verse[data-verse="16"]').count() === 1);
     check('John 3:99 flashes nothing', (await flashes()).length === 0, JSON.stringify(await flashes()));
@@ -174,9 +179,7 @@ try {
     await recordFlashes();
     await typeReference(...SOLO, 'John 99:1');
     await waitForLocation(0, true, /^John /);
-    // The chapter number settles after the book's chapter list loads
-    await page.waitForTimeout(1000);
-    await settled();
+    await flashDue();
     const fallback = await location(0, true);
     check('John 99:1 lands on a real chapter of John', /^John \d+$/.test(fallback) && fallback !== 'John 99', fallback);
     check('John 99:1 does not flash verse 1 there', (await flashes()).length === 0, JSON.stringify(await flashes()));
@@ -199,11 +202,9 @@ try {
     check('Ps 23:4 flashes nothing in the first pane', !split.some((f) => f.pane === 0), JSON.stringify(split));
     check('the first pane has not moved', (await location(0, false)) === pane0Before && (await scrollTop(0)) === pane0Scroll, `${pane0Before} -> ${await location(0, false)}`);
 
-    // Leave the shared profile solo for the next suite
     await page.keyboard.press('Control+\\');
     await page.waitForSelector('.pane-extra', { state: 'detached', timeout: 10000 });
     check('split closes', await page.locator('.pane-extra').count() === 0);
-    await page.waitForTimeout(900);
 
     check('no page errors', pageErrors.length === 0, pageErrors.join(' | ').slice(0, 300));
 } catch (e) {

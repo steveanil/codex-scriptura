@@ -1,18 +1,18 @@
 /**
  * Split view + divergence e2e suite (issue #24 and follow-ups).
  *
- * Run with `pnpm test:e2e`. Needs system Chrome (CHROME_PATH to override)
- * and seeded app data; the first run on a fresh profile seeds IndexedDB
- * for 1-2 minutes. Covers: split open/close, toolbar toggles, divergence
+ * Run with `pnpm test:e2e`. Needs system Chrome (CHROME_PATH to override);
+ * the first run on a fresh profile installs the library, which takes 1-2
+ * minutes. Covers: split open/close, toolbar toggles, divergence
  * shading + zero-re-render toggle, Divergence Map, comparison status,
  * translation-scoped highlights, verse-anchored sync scroll, cross-pane
  * hover linking, persistence across reload, the overflow contract, and the
  * 3 -> 2 -> 1 close sequence after a divider drag (issue #398).
  */
-import { ensureServer, ensureTranslationInstalled, launch, makeChecker, openReader, waitForAsync } from './harness.mjs';
+import { atRest, ensureServer, launch, makeChecker, openReader, waitForAsync } from './harness.mjs';
 
 const server = await ensureServer();
-const { check, finish, abort } = makeChecker();
+const { check, finish } = makeChecker({ plan: 50 });
 
 const ctx = await launch();
 const page = await ctx.newPage();
@@ -23,8 +23,6 @@ const pane0 = () => page.locator('.pane-wrapper').first();
 const pane1 = () => page.locator('.pane-extra');
 
 await openReader(page);
-// A fresh profile has only KJV; the split needs a second translation to compare
-await ensureTranslationInstalled(page, 'WEB');
 
 // ── Solo header: reading time lives in the passage picker (issue #246) ──
 await page.click('#book-selector-toggle');
@@ -44,32 +42,15 @@ check('split opens with per-pane headers', await page.locator('.pane-header').co
 for (const id of ['sync-scroll-toggle', 'refs-toggle', 'divergence-toggle', 'dv-map-toggle']) {
     check(`toolbar has #${id}`, await page.locator(`#${id}`).count() === 1);
 }
-// Normalize toggles the profile may have persisted off
-for (const id of ['refs-toggle', 'divergence-toggle']) {
-    if (await page.locator(`#${id}[aria-pressed="false"]`).count() > 0) await page.click(`#${id}`);
-}
-if (await page.locator('#sync-scroll-toggle[aria-pressed="true"]').count() > 0) await page.click('#sync-scroll-toggle');
-if (await page.locator('#dv-map-toggle[aria-pressed="true"]').count() > 0) await page.click('#dv-map-toggle');
+// References are off until a reader turns them on; the badges are checked below
+await page.click('#refs-toggle');
 
 const t0 = await pane0().locator('.translation-picker').inputValue();
-let t1 = await pane1().locator('.translation-picker').inputValue();
+const t1 = await pane1().locator('.translation-picker').inputValue();
 check('new pane picked an unused translation', t0 !== t1, `${t0} vs ${t1}`);
-// A profile holding OEB (the coverage suite installs it) must never get it
-// for Genesis: the pick is capability-aware (issue #404)
-check('new pane can render the chapter', t1 !== 'OEB' && await pane1().locator('.verse[data-verse="1"]').count() === 1, t1);
-// The comparisons below are written against WEB specifically
-if (t1 !== 'WEB') {
-    await pane1().locator('.translation-picker').selectOption('WEB');
-    await page.waitForFunction(() => document.querySelector('.pane-extra .translation-picker')?.value === 'WEB', { timeout: 30000 });
-    await page.waitForFunction(() => !document.querySelector('.pane-extra .reader-loading'), { timeout: 30000 });
-    t1 = 'WEB';
-}
-if (t0 === t1) {
-    // Nothing below can pass without two translations; bail before the divergence wait hangs
-    await ctx.close();
-    if (server) server.kill();
-    abort(`both panes show ${t0}, so there is nothing to compare`);
-}
+// OEB is installed too and has no Genesis, so it must never be the pick: that
+// is capability-aware (issue #404). The comparisons below are written against WEB.
+check('new pane can render the chapter', t1 === 'WEB' && await pane1().locator('.verse[data-verse="1"]').count() === 1, t1);
 
 // ── Comparison status (toolbar) ──
 const status = (await page.locator('#compare-status').textContent()).trim();
@@ -152,24 +133,23 @@ await page.waitForSelector('.dv-popover', { state: 'detached', timeout: 2000 }).
 check('Escape closes the popover', await page.locator('.dv-popover').count() === 0);
 
 // ── Translation-scoped highlights ──
+// Each pane has a toolbar of its own, so every step names its pane
+const toolbar = (pane) => pane.locator('.selection-toolbar');
 await pane0().locator('.verse[data-verse="3"]').click();
-await page.waitForSelector('.selection-toolbar', { timeout: 5000 });
-await page.locator('.color-picker .color-btn').first().click();
+await toolbar(pane0()).locator('.color-btn').first().click();
 await page.waitForFunction(() => !!document.querySelector('.pane-wrapper .verse[data-verse="3"]')?.style.backgroundColor, null, { timeout: 5000 }).catch(() => {});
 // Each pane reads the book's annotations through its own live query, so pane 1
 // can render after pane 0. Pane 1 tinting a highlight of its own, made after
 // pane 0's, shows it has re-read the table with pane 0's highlight in it.
-await page.locator('.pane-extra .verse[data-verse="4"]').click();
-await page.waitForSelector('.selection-toolbar', { timeout: 5000 });
-await page.locator('.color-picker .color-btn').first().click();
+await pane1().locator('.verse[data-verse="4"]').click();
+await toolbar(pane1()).locator('.color-btn').first().click();
 await page.waitForFunction(() => !!document.querySelector('.pane-extra .verse[data-verse="4"]')?.style.backgroundColor, null, { timeout: 5000 }).catch(() => {});
 const bg0 = await pane0().locator('.verse[data-verse="3"]').evaluate((el) => el.style.backgroundColor);
 const bg1 = await page.locator('.pane-extra .verse[data-verse="3"]').evaluate((el) => el.style.backgroundColor);
 check('highlight tints only its own translation', !!bg0 && !bg1, `pane0=${bg0} pane1=${bg1 || 'clear'}`);
-for (const [verse, scope] of [[3, '.pane-wrapper'], [4, '.pane-extra']]) {
-    await page.locator(`${scope} .verse[data-verse="${verse}"]`).first().click();
-    await page.waitForSelector('.selection-toolbar', { timeout: 5000 });
-    await page.locator('.eraser-btn').click();
+for (const [verse, scope, pane] of [[3, '.pane-wrapper', pane0()], [4, '.pane-extra', pane1()]]) {
+    await pane.locator(`.verse[data-verse="${verse}"]`).click();
+    await toolbar(pane).locator('.eraser-btn').click();
     await page.waitForFunction(([s, v]) => !document.querySelector(`${s} .verse[data-verse="${v}"]`)?.style.backgroundColor, [scope, verse], { timeout: 5000 }).catch(() => {});
 }
 
@@ -222,6 +202,7 @@ await page.click('#sync-scroll-toggle');
 await page.setViewportSize({ width: 1000, height: 800 });
 await page.click('#dv-map-toggle');
 await page.waitForSelector('.dv-map', { timeout: 10000 }).catch(() => {});
+await atRest(page, '.panes-row, .pane-wrapper');
 const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 check('no horizontal overflow at 1000px (split + map)', overflow === 0, `delta=${overflow}`);
 await page.click('#dv-map-toggle');
@@ -237,14 +218,21 @@ check('solo passage bar returns', await page.locator('#book-selector-toggle').co
 // weight (< 1) only gets that fraction of the row. Two runs: squeeze a
 // different pane each time and close the survivors in the opposite order.
 await page.setViewportSize({ width: 1440, height: 900 });
-const paneBoxes = () => page.locator('.pane-wrapper').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
-const rowWidth = () => page.locator('.panes-row').evaluate((el) => el.clientWidth);
+/** The width of each pane, of the row and of what the panes and dividers use of it, all from one frame. */
+const widths = () => page.evaluate(() => {
+    const width = (el) => el.getBoundingClientRect().width;
+    const row = document.querySelector('.panes-row');
+    const panes = [...row.querySelectorAll('.pane-wrapper')].map(width);
+    return { panes, row: row.clientWidth, used: [...row.querySelectorAll('.pane-wrapper, .pane-divider')].reduce((sum, el) => sum + width(el), 0) };
+});
 async function openThreePanes() {
     for (let i = 0; i < 2; i++) {
         await page.click('#split-pane-btn');
         await page.waitForFunction((n) => document.querySelectorAll('.pane-extra .reader-content').length === n, i + 1, { timeout: 30000 });
     }
     await page.waitForFunction(() => !document.querySelector('.reader-loading'), { timeout: 30000 });
+    // The sidebar folds away and the row widens by its width
+    await atRest(page, '.panes-row, .pane-wrapper');
 }
 async function dragDivider(index, deltaX) {
     const box = await page.locator('.pane-divider').nth(index).boundingBox();
@@ -255,19 +243,14 @@ async function dragDivider(index, deltaX) {
     await page.mouse.move(x + deltaX / 2, y, { steps: 5 });
     await page.mouse.move(x + deltaX, y, { steps: 5 });
     await page.mouse.up();
-    // The new widths are laid out by the next frame
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await atRest(page, '.panes-row, .pane-wrapper');
 }
 async function closeExtra(index) {
     const panes = await page.locator('.pane-wrapper').count();
     await page.locator('.pane-extra .pane-close-btn').nth(index).click();
     await page.waitForFunction((n) => document.querySelectorAll('.pane-wrapper').length === n, panes - 1, { timeout: 5000 }).catch(() => {});
-    // The row is narrower for a moment after a pane goes; the checks below measure the layout it settles to
-    await page.waitForFunction(() => {
-        const row = document.querySelector('.panes-row');
-        const used = [...document.querySelectorAll('.pane-wrapper, .pane-divider')].reduce((sum, el) => sum + el.getBoundingClientRect().width, 0);
-        return !!row && Math.abs(used - row.clientWidth) <= 2;
-    }, null, { timeout: 5000 }).catch(() => {});
+    // After the last extra pane the sidebar comes back and the row narrows over about a dozen frames
+    await atRest(page, '.panes-row, .pane-wrapper');
 }
 
 for (const run of [
@@ -276,21 +259,19 @@ for (const run of [
 ]) {
     await openThreePanes();
     check(`[${run.label}] three panes open`, await page.locator('.pane-wrapper').count() === 3);
-    const before = await paneBoxes();
+    const before = (await widths()).panes;
     await dragDivider(run.divider, run.delta);
-    const after = await paneBoxes();
+    const after = (await widths()).panes;
     const squeezed = run.divider === 0 ? 0 : 2;
     check(`[${run.label}] drag narrowed the target pane`, after[squeezed] < before[squeezed] - 100, `${before[squeezed].toFixed(0)} -> ${after[squeezed].toFixed(0)}`);
 
     await closeExtra(run.closes[0]);
-    const twoWidths = await paneBoxes();
-    const twoSum = twoWidths.reduce((a, b) => a + b, 0) + 5; // + the one divider
-    check(`[${run.label}] two survivors fill the row`, Math.abs(twoSum - await rowWidth()) <= 2, `${twoWidths.map((w) => w.toFixed(0)).join('+')} vs row ${await rowWidth()}`);
+    const two = await widths();
+    check(`[${run.label}] two survivors fill the row`, two.panes.length === 2 && Math.abs(two.used - two.row) <= 2, `${two.panes.map((w) => w.toFixed(0)).join('+')} vs row ${two.row}`);
 
     await closeExtra(run.closes[1]);
-    const soloWidth = (await paneBoxes())[0];
-    const row = await rowWidth();
-    check(`[${run.label}] last pane spans the row`, Math.abs(soloWidth - row) <= 1, `${soloWidth.toFixed(0)} vs ${row}`);
+    const solo = await widths();
+    check(`[${run.label}] last pane spans the row`, solo.panes.length === 1 && Math.abs(solo.panes[0] - solo.row) <= 1, `${solo.panes.map((w) => w.toFixed(0)).join('+')} vs ${solo.row}`);
     check(`[${run.label}] no divider left behind`, await page.locator('.pane-divider').count() === 0);
     check(`[${run.label}] no horizontal overflow`, await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) === 0);
     check(`[${run.label}] back to a solo reader`, await pane1().count() === 0 && await page.locator('#book-selector-toggle').count() === 1);

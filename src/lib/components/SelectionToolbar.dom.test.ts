@@ -13,7 +13,10 @@ vi.mock('@codex-scriptura/db', async (importOriginal) => ({
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
 import SelectionToolbar from './SelectionToolbar.svelte';
+import { goto } from '$app/navigation';
 import { PaneState } from '$lib/stores/splitPanes.svelte';
+import { toast } from '$lib/stores/toast.svelte';
+import { ui } from '$lib/stores/ui.svelte';
 
 afterEach(cleanup);
 
@@ -22,7 +25,7 @@ const COLORS = [
     { name: 'Green', id: 'green', value: 'rgba(34, 197, 94, 0.3)' },
 ];
 
-function setup(selected: number[], { notes, ...extra }: { onSendToScratchPad?: () => void; notes?: Annotation[] } = {}) {
+function setup(selected: number[], { notes, ...extra }: { onSendToScratchPad?: () => void; notes?: Annotation[]; paneAnnotations?: Annotation[] } = {}) {
     const pane = new PaneState({ book: 'Gen', chapter: 1, translation: 'KJV' });
     // The pane's own list follows the database, which these tests do not have
     if (notes) Object.defineProperty(pane, 'allBookAnnotations', { get: () => notes });
@@ -41,7 +44,7 @@ function setup(selected: number[], { notes, ...extra }: { onSendToScratchPad?: (
         onOpenAnnotationSidebar,
         ...extra,
     });
-    return { pane, saved, onSaveAnnotation };
+    return { pane, saved, onSaveAnnotation, onDeleteAnnotations, onOpenAnnotationSidebar };
 }
 
 const toolbar = () => document.querySelector('.selection-toolbar');
@@ -117,5 +120,68 @@ describe('SelectionToolbar', () => {
         const edit = await waitFor(() => screen.getByRole('button', { name: 'Edit note' }));
         expect(edit.querySelector('.action-label')?.textContent).toBe('Edit note');
         expect(toolbar()?.classList.contains('with-edit')).toBe(true);
+    });
+});
+
+// The actions that were on the toolbar with nothing behind them checked (issue #481)
+describe('what the toolbar does with the selection', () => {
+    const ann = (id: string, type: Annotation['type'], from: number, to = from): Annotation => ({
+        id, type, book: 'Gen', verseStart: `Gen.1.${from}`, verseEnd: `Gen.1.${to}`, data: '', tags: [], translation: 'KJV', created: 0, modified: 0, synced: false,
+    });
+
+    it('the eraser deletes the highlights the pane shows on the selected verses, and nothing else', async () => {
+        const shown = [ann('on-1-2', 'highlight', 1, 2), ann('on-4', 'highlight', 4), ann('note-2', 'note', 2), ann('theme-2', 'theme', 2)];
+        // WEB's highlight on the same verse is in the book's list and not on show in this pane
+        const { pane, onDeleteAnnotations } = setup([2, 3], { paneAnnotations: shown, notes: [...shown, { ...ann('web-2', 'highlight', 2), translation: 'WEB' }] });
+        await fireEvent.click(screen.getByRole('button', { name: 'Remove highlight' }));
+        await waitFor(() => expect(pane.selectedVerses).toEqual([]));
+        expect(onDeleteAnnotations.mock.calls).toEqual([[['on-1-2']]]);
+    });
+
+    it('the eraser on verses with no highlight deletes nothing and clears the selection', async () => {
+        const { pane, onDeleteAnnotations } = setup([3], { paneAnnotations: [ann('on-4', 'highlight', 4)] });
+        await fireEvent.click(screen.getByRole('button', { name: 'Remove highlight' }));
+        await waitFor(() => expect(pane.selectedVerses).toEqual([]));
+        expect(onDeleteAnnotations).not.toHaveBeenCalled();
+    });
+
+    it('Copy puts the text with its reference on the clipboard, says how much, and keeps the selection', async () => {
+        const writeText = vi.fn(async () => {});
+        vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+        const said = vi.spyOn(toast, 'show');
+        const { pane } = setup([1, 2, 4]);
+        await fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+        await waitFor(() => expect(said).toHaveBeenCalledWith('Copied 3 verses'));
+        expect(writeText.mock.calls).toEqual([['Verse 1. Verse 2.\nGenesis 1:1-2 (KJV)\n\nVerse 4.\nGenesis 1:4 (KJV)']]);
+        expect(pane.selectedVerses).toEqual([1, 2, 4]);
+
+        writeText.mockRejectedValueOnce(new Error('denied'));
+        await fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+        await waitFor(() => expect(said).toHaveBeenLastCalledWith('Copy failed - clipboard not available'));
+        said.mockRestore();
+        vi.unstubAllGlobals();
+    });
+
+    it('Graph opens the first selected verse in the Scripture Graph', async () => {
+        setup([2, 3]);
+        await fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
+        expect(vi.mocked(goto).mock.calls).toEqual([['/graph?verse=Gen.1.2']]);
+    });
+
+    it('Edit note opens the sidebar with the one note in edit mode', async () => {
+        const before = ui.noteEditRequest.request;
+        const { pane, onOpenAnnotationSidebar } = setup([2], { notes: [ann('n1', 'note', 1, 2), ann('elsewhere', 'note', 4)] });
+        await fireEvent.click(screen.getByRole('button', { name: 'Edit note' }));
+        expect(onOpenAnnotationSidebar).toHaveBeenCalledTimes(1);
+        expect(ui.noteEditRequest).toEqual({ id: 'n1', request: before + 1 });
+        expect(pane.selectedVerses).toEqual([]);
+    });
+
+    it('with several notes it says Edit notes and opens the sidebar for the reader to pick', async () => {
+        const before = ui.noteEditRequest.request;
+        const { onOpenAnnotationSidebar } = setup([2], { notes: [ann('n1', 'note', 1, 2), ann('n2', 'note', 2)] });
+        await fireEvent.click(screen.getByRole('button', { name: 'Edit notes' }));
+        expect(onOpenAnnotationSidebar).toHaveBeenCalledTimes(1);
+        expect(ui.noteEditRequest.request).toBe(before);
     });
 });
