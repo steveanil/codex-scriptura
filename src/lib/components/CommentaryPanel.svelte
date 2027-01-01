@@ -419,9 +419,10 @@
                                 <p class="byline">
                                     {current.resource.license.name}{#if sources.length}{sources.length === 1 ? ' · source: ' : ' · sources: '}{/if}{#each sources as p, i (p.sourceId)}{i ? ', ' : ''}<a href={p.url} target="_blank" rel="noopener noreferrer">{p.name}</a>{/each}
                                 </p>
+                                {#if current.resource.description}<p class="note description">{current.resource.description}</p>{/if}
                                 {#if hasProvenance}
                                     <p class="note provenance-note">
-                                        This text was read from scans by OCR. A margin citation is the OCR's reading unless it is marked as checked against the page; each excerpt links to the page it was read from.
+                                        A margin citation is the OCR's reading unless it is marked as checked against the page; each excerpt links to the page it was read from.
                                     </p>
                                 {/if}
                             </details>
@@ -632,6 +633,7 @@
 
     .resource h3 { margin: 0; font-size: var(--font-size-base, 1rem); font-weight: 600; }
     .byline, .note { margin: var(--space-1) 0 0; font-size: 0.75rem; color: var(--color-text-secondary); }
+    .description { margin: var(--space-2) 0 0; line-height: 1.5; }
     .provenance-note { margin: var(--space-2) 0 0; padding: var(--space-2) var(--space-3); border-left: 2px solid var(--color-border); }
     .resource { margin-bottom: var(--space-3); }
     .resource-pick { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); font-size: 0.75rem; color: var(--color-text-secondary); }

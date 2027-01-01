@@ -374,8 +374,10 @@ describe('how a translation was tagged is recorded with the copy it is true of (
         await holdOld(tagged);
         expect(await recorded()).toBeUndefined();
         await start(deployOf('KJV', retagged), { 'kjv-verses-new-part1.json': 503 });
+        await seedEnhancements();
         expect(await recorded()).toBeUndefined();
         await start(deployOf('KJV', { ...retagged, flags: typed.flags }), { 'kjv-verses-new-part1.json': 503 });
+        await seedEnhancements();
         expect(await recorded()).toBe('word-type');
     });
 });
