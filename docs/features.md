@@ -32,7 +32,7 @@ Primary components: `ReaderWorkspace.svelte`, `ReaderPane.svelte`, `PaneState` i
 
 ### Navigation
 
-- **Passage picker** - one book-and-chapter trigger opens a keyboard-driven picker: type a book to filter (grouped OT / NT / Apocrypha, partial-translation books greyed with a tooltip and a coverage note) or a reference like `Ps 23` or `John 3:16`; arrows move the highlight, Enter goes, Escape closes; a chapter grid follows the highlighted book; the header shows the current location and its reading-time estimate.
+- **Passage picker** - one book-and-chapter trigger opens a keyboard-driven picker: type a book to filter (grouped OT / NT / Apocrypha, partial-translation books greyed with a tooltip and a coverage note) or a reference like `Ps 23` or `John 3:16`; arrows move the highlight, Enter goes, Escape closes, and focus goes back to the trigger; a chapter grid follows the highlighted book; the header shows the current location and its reading-time estimate.
 - **Chapter navigation** - prev/next chevrons (roll over book boundaries) in the Locate zone; a chapter-pill strip appears only for books of 25 chapters or fewer when it fits the bar (mouse wheel scrolls it; active pill auto-centers), otherwise the trigger is the chapter control.
 - **Layers menu** (View zone) - Entities (underline people, places and events in the text; click one to open its rail tab), Red letter, Cross-references, Footnotes, Verse numbers.
 - **Translation picker** - per pane, listing downloaded translations only; "(partial)" label and tooltip for in-progress translations; the rest of the catalog downloads from Settings > Translations; switching falls back to the nearest valid book/chapter, and empty chapters silently walk to the nearest non-empty one.
@@ -40,6 +40,7 @@ Primary components: `ReaderWorkspace.svelte`, `ReaderPane.svelte`, `PaneState` i
 - **URL sync and deep links** - `?book=&chapter=` always reflects the location (replaceState); `#verse-N` scrolls and flashes a verse; with no params the reader resumes the last-read location.
 - **Navigation history** - breadcrumb trail (up to 6 chips) at the bottom with a Back button (`Alt+Left`, 20-entry stack); restores scroll position; persists across sessions in the `kv` table.
 - **Page title sync** - browser tab shows "Book Chapter - Codex Scriptura".
+- **Chapter announcements** - a move made inside the reader (the chevrons, the chapter strip, the passage picker, Back, a crumb, a passage link) puts the chapter it landed on in a polite live region for screen readers, once, and leaves focus where it is: "Genesis 2", or "Genesis 2, second pane" for the other panes of a split. A quick walk through several chapters says only where it ended, a move that fails says nothing beyond its toast, and a translation change speaks only when the new translation lacks the chapter and the pane moves. The command palette and the browser's Back and Forward are announced by SvelteKit's own route announcer.
 
 ### Split view and translation comparison
 

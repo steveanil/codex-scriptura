@@ -156,3 +156,53 @@ describe('PassagePicker verse of a typed reference', () => {
         expect(db.getChapter).not.toHaveBeenCalled();
     });
 });
+
+describe('focus when the picker closes (issue #557)', () => {
+    /** Open the picker from a button that has focus, as a reader does, and wait for its field to take it. */
+    async function openFromTrigger() {
+        const trigger = document.createElement('button');
+        document.body.append(trigger);
+        trigger.focus();
+        const opened = await openPicker('Gen', 1);
+        await waitFor(() => expect(document.activeElement).toBe(opened.input));
+        return { ...opened, trigger };
+    }
+    afterEach(() => document.body.replaceChildren());
+
+    it('goes back to the control that opened it after a move, from the field and from a chapter button', async () => {
+        const { pane, input, pickerMove, trigger } = await openFromTrigger();
+        await enter(input, 'Exod 2');
+        await pickerMove();
+        expect(pane.book).toBe('Exod');
+        expect(document.activeElement).toBe(trigger);
+
+        pane.bookSelectorOpen = true;
+        const chapter = await screen.findByRole('button', { name: '1' });
+        await waitFor(() => expect(document.activeElement?.tagName).toBe('INPUT'));
+        chapter.focus();
+        await fireEvent.click(chapter);
+        await settle();
+        expect([pane.book, pane.chapter]).toEqual(['Exod', 1]);
+        expect(document.activeElement).toBe(trigger);
+    });
+
+    it('goes back on Escape', async () => {
+        const { input, trigger } = await openFromTrigger();
+        await fireEvent.keyDown(input, { key: 'Escape' });
+        await settle();
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(document.activeElement).toBe(trigger);
+    });
+
+    it('is left alone when it has already gone somewhere else', async () => {
+        const { pane, trigger } = await openFromTrigger();
+        const elsewhere = document.createElement('input');
+        document.body.append(elsewhere);
+        elsewhere.focus();
+        pane.bookSelectorOpen = false;
+        await settle();
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(document.activeElement).toBe(elsewhere);
+        expect(trigger.isConnected).toBe(true);
+    });
+});
