@@ -163,6 +163,29 @@ describe('what the rail says of a chapter\'s people, places and events', () => {
         }
     });
 
+    it('while an update replaces one of the three: the count and the lists stay until the new copy has been read', async () => {
+        await landAll();
+        const { pane, rail, button } = await open(1);
+        await waitFor(() => expect(button().disabled).toBe(false));
+        await fireEvent.click(button());
+        await waitFor(() => expect(pane.rail.active?.badge).toBe(3));
+        const panel = () => [...rail.querySelector('.panel')!.children].map((c) => c.className.split(' ')[0]);
+        const before = panel();
+
+        reads.held = [];
+        const people = [1, 2].map((n) => ({ id: `persons_${n}`, name: `Person ${n}`, verseRefs: ['Gen.1.1'] }) as { id: string });
+        await installWholeTable({ ...entry('persons', 2), version: '2' }, table('persons'), people);
+        await waitFor(() => expect(reads.held).toHaveLength(1));
+        await new Promise((r) => setTimeout(r, 20));
+        expect([pane.rail.active?.badge, panel()]).toEqual([3, before]);
+
+        const [go] = reads.held!;
+        reads.held = null;
+        go();
+        await waitFor(() => expect(pane.rail.active?.badge).toBe(4));
+        expect(panel()).toEqual(before);
+    });
+
     it('after both tries to read them failed: that, and the tab reads them again on request', async () => {
         await landAll();
         const reads = failReads();
