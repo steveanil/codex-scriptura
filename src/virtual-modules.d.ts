@@ -5,3 +5,10 @@ declare module 'virtual:capability-policy' {
     /** How each tagged translation was tagged, by id (issue #576). */
     export const strongsTagging: Readonly<Record<string, import('@codex-scriptura/core').StrongsTagging>>;
 }
+
+/** Generated from the resource and dataset registries at build time; see vite-plugins/resource-catalog.ts. */
+declare module 'virtual:resource-catalog' {
+    export const resources: readonly import('@codex-scriptura/core').ResourceDescriptor[];
+    /** The resource each dataset belongs to, by id. */
+    export const resourceOf: Readonly<Record<string, string>>;
+}

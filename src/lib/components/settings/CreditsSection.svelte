@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onMount } from 'svelte';
+    import * as builtInResources from 'virtual:resource-catalog';
     import { observeResources } from '@codex-scriptura/db';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import SettingsCard from './SettingsCard.svelte';
@@ -10,8 +11,8 @@
 
     // Followed, not read once: on a start they are brought in line, or arrive for the first time, behind the open page
     onMount(() => {
-        const following = observeResources().subscribe({
-            next: ({ resources, installed }) => { groups = creditGroups(resources, installed); },
+        const following = observeResources(builtInResources).subscribe({
+            next: (described) => { groups = creditGroups(described); },
             error: (err) => {
                 console.error('[credits] Could not read the resource catalog:', err);
                 error = err instanceof Error ? err.message : String(err);
@@ -24,7 +25,7 @@
 <SettingsCard id="credits" kicker="Credits">
     <p class="note">Every text and dataset in Codex Scriptura is open data. This is what each one is, where it came from and under which terms, as recorded when it was built.</p>
     {#if datasetStatus.resourceCatalogStale}
-        <p class="note stale" role="status">This device could not store all of the catalog, so an entry may lag the installed data.</p>
+        <p class="note stale" role="status">This device could not store all of the catalog, so an entry may not be the latest.</p>
     {/if}
 
     {#if error}
@@ -37,7 +38,7 @@
         {#each groups as group (group.label)}
             <h3 class="group">{group.label}</h3>
             <ul class="items">
-                {#each group.items as item (item.resource.id)}
+                {#each group.items as item (item.key)}
                     {@const r = item.resource}
                     <li class="item">
                         <div class="head">
@@ -52,14 +53,19 @@
                                 {:else}
                                     <span class="license">{r.license.name}</span>
                                 {/if}
-                                <span class="version" title="Version of the shipped content">{r.version}</span>
-                                {#if item.installed}<span class="installed">Installed</span>{/if}
+                                {#if item.installed !== 'undescribed'}<span class="version" title="Version of the shipped content">{r.version}</span>{/if}
+                                {#if item.installed !== 'none'}<span class="installed">{item.installed === 'part' ? 'Installed in part' : 'Installed'}</span>{/if}
                             </div>
                         </div>
                         {#if r.description}<p class="desc">{r.description}</p>{/if}
+                        {#if item.installed === 'undescribed'}
+                            <p class="copy">The copy on this device is from an earlier version of the app, which stored no description with it. What you read here is about the current edition.</p>
+                        {:else if item.installed === 'part'}
+                            <p class="copy">Part of what is installed is this version, and the rest is another one.</p>
+                        {/if}
                         <ul class="sources">
                             {#each r.provenance as s (s.sourceId)}
-                                {@const fixed = sourceIdentity(s)}
+                                {@const fixed = item.installed === 'undescribed' ? '' : sourceIdentity(s)}
                                 <li class="source">
                                     <span class="src-line">
                                         <a href={s.url} target="_blank" rel="noopener">{s.name}</a>
@@ -145,6 +151,12 @@
     .desc {
         font-size: var(--font-size-xs);
         color: var(--color-text-muted);
+        margin: 2px 0 0;
+        max-width: 72ch;
+    }
+    .copy {
+        font-size: var(--font-size-xs);
+        color: var(--color-text-secondary);
         margin: 2px 0 0;
         max-width: 72ch;
     }

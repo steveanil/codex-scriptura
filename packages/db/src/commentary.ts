@@ -1,4 +1,4 @@
-import type { CommentaryEntry, ResourceDescriptor } from '@codex-scriptura/core';
+import type { CommentaryEntry, InstalledDataset, ResourceDescriptor } from '@codex-scriptura/core';
 import { compareCanonical, parseOsisId } from '@codex-scriptura/core';
 import { db } from './database.js';
 import type { StreamInstallPlan } from './datasets.js';
@@ -12,14 +12,11 @@ const BATCH = 2_000;
 
 /**
  * Install plan for one commentary resource's entries: its own rows only.
- * Records arrive already validated and stamped (toCommentaryEntry). The
- * `descriptor` is stored with the receipt or not at all: a commentary
- * installed without it could not be found again with no network.
+ * Records arrive already validated and stamped (toCommentaryEntry).
  */
-export function commentaryPlan(resourceId: string, descriptor?: ResourceDescriptor): StreamInstallPlan<CommentaryEntry> {
+export function commentaryPlan(resourceId: string): StreamInstallPlan<CommentaryEntry> {
     return {
-        tables: [db.commentaryEntries, db.resources],
-        finish: async () => { if (descriptor) await db.resources.put(descriptor); },
+        tables: [db.commentaryEntries],
         clear: () => db.commentaryEntries.where('resourceId').equals(resourceId).delete(),
         insertPart: async (records, report) => {
             for (let i = 0; i < records.length; i += BATCH) {
@@ -58,12 +55,15 @@ export async function removeCommentaryData(resourceId: string): Promise<void> {
     await db.commentaryEntries.where('resourceId').equals(resourceId).delete();
 }
 
-/** The commentaries with entries on this device, from the stored descriptors and receipts alone, so the list can be made with no network. */
-export async function getInstalledCommentaries(): Promise<Array<{ datasetId: string; resource: ResourceDescriptor }>> {
-    const [resources, receipts] = await Promise.all([db.resources.toArray(), db.datasets.toArray()]);
-    const commentaries = new Map(resources.filter((r) => r.type === 'commentary').map((r) => [r.id, r]));
-    return receipts.flatMap((r) => {
-        const resource = r.resourceId ? commentaries.get(r.resourceId) : undefined;
-        return resource ? [{ datasetId: r.id, resource }] : [];
+/**
+ * The commentaries with entries on this device, each described as the copy
+ * it is, from what is stored here alone, so the list can be made with no
+ * network.
+ */
+export async function getInstalledCommentaries(): Promise<Array<{ datasetId: string; resource: ResourceDescriptor; receipt: InstalledDataset }>> {
+    const [catalogue, receipts] = await Promise.all([db.resources.toArray(), db.datasets.toArray()]);
+    return receipts.flatMap((receipt) => {
+        const resource = receipt.resource ?? catalogue.find((r) => r.id === receipt.resourceId);
+        return resource?.type === 'commentary' ? [{ datasetId: receipt.id, resource, receipt }] : [];
     });
 }

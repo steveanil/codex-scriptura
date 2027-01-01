@@ -339,6 +339,13 @@ export type InstalledDataset = {
      * receipt written before descriptors existed and not yet reconciled.
      */
     resourceId?: string;
+    /**
+     * What the manifest said of that resource when this copy was installed
+     * (issue #634), so that what is shown of a copy is true of it while a
+     * newer one is on its way or failed to come. Kept in line for as long as
+     * the manifest has this very copy. Absent on a receipt from before.
+     */
+    resource?: ResourceDescriptor;
 };
 
 // ─── Commentary (issue #83) ────────────────────────────────

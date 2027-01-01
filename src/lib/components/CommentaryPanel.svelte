@@ -1,8 +1,8 @@
 <script lang="ts">
     import { tick, untrack } from 'svelte';
-    import { bookDisplayName, commentaryLemma, parseCommentaryMarkdown, sourceLocatorUrl, type CommentaryEntry, type ResourceDescriptor } from '@codex-scriptura/core';
-    import { getCommentaryForChapter, getInstalledCommentaries } from '@codex-scriptura/db';
-    import { getDataManifest, refreshDataManifest, commentaryCatalog } from '$lib/data-manifest';
+    import { bookDisplayName, commentaryLemma, parseCommentaryMarkdown, sourceLocatorUrl, type CommentaryEntry, type DatasetManifest, type ResourceDescriptor } from '@codex-scriptura/core';
+    import { compareDataset, getCommentaryForChapter, getInstalledCommentaries } from '@codex-scriptura/db';
+    import { getDataManifest, refreshDataManifest, commentaryCatalog, findDataset } from '$lib/data-manifest';
     import { retryDataset } from '$lib/seed';
     import { datasetStatus } from '$lib/stores/datasetStatus.svelte';
     import {
@@ -80,18 +80,38 @@
     type Listed = { datasetId: string; resource: ResourceDescriptor };
     let catalog = $state.raw<Listed[] | null>(null);
     let catalogFailed = $state<string | null>(null);
-    /** What is new goes at the end: with none chosen the first is the one being read, and it must stay that. */
-    const extend = (list: Listed[], more: Listed[]) => [...list, ...more.filter((m) => !list.some((c) => c.datasetId === m.datasetId))];
+    // The device and the manifest as last read: either can be the first to answer
+    let held: Awaited<ReturnType<typeof getInstalledCommentaries>> = [];
+    let manifest: DatasetManifest | null = null;
+    function relist() {
+        // The manifest has the newer word, but not on a commentary whose next copy is not here yet: that one keeps its own (issue #634)
+        const own = held.filter((h) => {
+            const next = findDataset(manifest, h.datasetId);
+            return !next || compareDataset(h.receipt, next) !== 'current';
+        });
+        const offered = commentaryCatalog(manifest).filter((c) => !own.some((h) => h.datasetId === c.entry.id));
+        const list: Listed[] = [...own.map((h) => ({ datasetId: h.datasetId, resource: h.resource })), ...offered.map((c) => ({ datasetId: c.entry.id, resource: c.resource }))];
+        const before = catalog ?? [];
+        // What is new goes at the end: with none chosen the first is the one being read, and it must stay that
+        const now = [...before.map((c) => list.find((l) => l.datasetId === c.datasetId) ?? c), ...list.filter((l) => !before.some((c) => c.datasetId === l.datasetId))];
+        if (JSON.stringify(now) !== JSON.stringify(catalog)) catalog = now;
+        catalogFailed = null;
+    }
     // What is installed shows at once. The manifest is fetched, which can take long or fail, and adds the rest (issue #596)
     async function readList(ask: typeof getDataManifest) {
-        const installed = getInstalledCommentaries();
-        const known = (list: Listed[]) => { catalog = list; catalogFailed = null; };
-        installed.then((held) => { if (held.length > 0) known(extend(catalog ?? [], held)); }, () => {});
+        const installed = getInstalledCommentaries().then((found) => {
+            held = found;
+            if (held.length > 0) relist();
+        });
+        installed.catch(() => {});
         try {
             const m = await ask();
-            const listed = m ? commentaryCatalog(m).map((c) => ({ datasetId: c.entry.id, resource: c.resource })) : await installed;
-            // Its descriptors are the newer ones
-            if (m || listed.length > 0) known(extend((catalog ?? []).map((c) => listed.find((l) => l.datasetId === c.datasetId) ?? c), listed));
+            // Of an older copy the manifest must not speak first: its words would show for as long as the device takes to answer
+            const older = commentaryCatalog(m).some(({ entry: e }) => datasetStatus.copyOf(e.id)?.startsWith(`${e.version}:${e.contentHash}:`) === false);
+            if (older) await installed.catch(() => {});
+            if (m) manifest = m;
+            else await installed;
+            if (m || held.length > 0) relist();
             else if (catalog === null) catalogFailed = 'The library data could not be reached.';
         } catch (err) {
             if (catalog === null) catalogFailed = String(err);
@@ -131,10 +151,10 @@
         }
         if (!landed) return;
         const read = ++listReads;
-        getInstalledCommentaries().then((held) => {
-            if (read !== listReads || !catalog) return;
-            const list = catalog.map((c) => held.find((h) => h.datasetId === c.datasetId) ?? c);
-            if (JSON.stringify(list) !== JSON.stringify(catalog)) catalog = list;
+        getInstalledCommentaries().then((found) => {
+            if (read !== listReads) return;
+            held = found;
+            relist();
         }, () => {});
     });
     const resourceId = $derived(place.resourceId);

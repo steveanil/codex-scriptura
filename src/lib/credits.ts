@@ -5,6 +5,7 @@
  * then the shared datasets, each alphabetical by title.
  */
 import type { ProvenanceSource, ResourceDescriptor, ResourceType } from '@codex-scriptura/core';
+import type { DescribedResource } from '@codex-scriptura/db';
 
 const TYPE_LABELS: Partial<Record<ResourceType, string>> = {
     translation: 'Translation',
@@ -34,11 +35,12 @@ export function sourceIdentity(source: ProvenanceSource): string {
 }
 
 export type CreditItem = {
+    key: string;
     resource: ResourceDescriptor;
     typeLabel: string;
     /** "by Robert Rouse", "CrossWire Bible Society", or both joined; empty when the descriptor names neither. */
     byline: string;
-    installed: boolean;
+    installed: DescribedResource['installed'];
 };
 
 export type CreditGroup = { label: string; items: CreditItem[] };
@@ -49,12 +51,14 @@ function byline(r: ResourceDescriptor): string {
 
 const byTitle = (a: CreditItem, b: CreditItem) => a.resource.title.localeCompare(b.resource.title);
 
-export function creditGroups(resources: ResourceDescriptor[], installed: Set<string>): CreditGroup[] {
-    const items = resources.map((resource): CreditItem => ({
+export function creditGroups(described: DescribedResource[]): CreditGroup[] {
+    const items = described.map(({ resource, installed }): CreditItem => ({
+        // A resource held in parts of several versions is there once for each
+        key: installed === 'part' ? JSON.stringify(resource) : resource.id,
         resource,
         typeLabel: resourceTypeLabel(resource.type),
         byline: byline(resource),
-        installed: installed.has(resource.id),
+        installed,
     }));
     const translations = items.filter((i) => i.resource.type === 'translation').sort(byTitle);
     const datasets = items.filter((i) => i.resource.type !== 'translation').sort(byTitle);

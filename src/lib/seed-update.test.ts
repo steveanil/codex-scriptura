@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatasetManifest, DatasetManifestEntry, RawVerse, ResourceDescriptor, StrongsPosting, TranslationMeta } from '@codex-scriptura/core';
 import { countsOccurrences, strongsIndexDatasetId, translationDatasetId } from '@codex-scriptura/core';
-import { db, getChapter, getInstalledDataset, installTranslationDataset, removeTranslationData, strongsSearch } from '@codex-scriptura/db';
+import { db, getChapter, getInstalledDataset, installDatasetStream, removeTranslationData, singlePart, strongsSearch, translationInstallPlan } from '@codex-scriptura/db';
 import { resetDataManifest } from './data-manifest';
 import { seedCritical, seedEnhancements } from './seed';
 import { datasetStatus } from './stores/datasetStatus.svelte';
@@ -349,7 +349,8 @@ describe('an update while another tab changes the same translation', () => {
         let afterTheirs: Awaited<ReturnType<typeof held>> | undefined;
         onVerses = async () => {
             onVerses = null;
-            await installTranslationDataset(entry, (await db.translations.get('ASV'))!, theirs);
+            const resource = (next['manifest.json'] as DatasetManifest).resources.find((r) => r.id === entry.resourceId);
+            await installDatasetStream(entry, translationInstallPlan((await db.translations.get('ASV'))!), singlePart(theirs), undefined, resource);
             afterTheirs = await held('ASV');
         };
         await seedEnhancements();

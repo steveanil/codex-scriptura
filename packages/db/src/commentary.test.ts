@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach } from 'vitest';
-import type { DatasetManifestEntry, RawCommentaryEntry } from '@codex-scriptura/core';
+import type { DatasetManifestEntry, RawCommentaryEntry, ResourceDescriptor } from '@codex-scriptura/core';
 import { toCommentaryEntry } from '@codex-scriptura/core';
 import { db, commentaryPlan, getCommentaryForChapter, installDatasetStream, removeCommentaryData, singlePart } from './index.js';
 
@@ -11,7 +11,7 @@ const raw = (id: string, startRef: string, endRef: string): RawCommentaryEntry =
 
 async function install(resourceId: string, records: RawCommentaryEntry[], seed = 'a') {
     const e = entry(`commentary:${resourceId}`, seed, records.length);
-    return installDatasetStream(e, commentaryPlan(resourceId), singlePart(records.map((r) => toCommentaryEntry(r, resourceId))), undefined, resourceId);
+    return installDatasetStream(e, commentaryPlan(resourceId), singlePart(records.map((r) => toCommentaryEntry(r, resourceId))), undefined, { id: resourceId } as ResourceDescriptor);
 }
 
 beforeEach(async () => {

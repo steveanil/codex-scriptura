@@ -10,7 +10,7 @@
  */
 
 import Dexie, { liveQuery, type EntityTable, type Observable, type Table } from 'dexie';
-import type { CrossReference, DatasetManifestEntry, DatasetPart, InstalledDataset, LexiconEntry, StrongsPosting, Translation, VerseRecord } from '@codex-scriptura/core';
+import type { CrossReference, DatasetManifestEntry, DatasetPart, InstalledDataset, LexiconEntry, ResourceDescriptor, StrongsPosting, Translation, VerseRecord } from '@codex-scriptura/core';
 import { BOOKS, LEGACY_DATASET_VERSION, parseOsisId, strongsIndexDatasetId } from '@codex-scriptura/core';
 import { db } from './database.js';
 
@@ -122,13 +122,13 @@ export type StreamInstallPlan<T> = {
 const sameCopy = (a: InstalledDataset | undefined, b: InstalledDataset | undefined) =>
     a?.version === b?.version && a?.contentHash === b?.contentHash && a?.installedAt === b?.installedAt;
 
-const receiptFor = (entry: DatasetManifestEntry, recordCount: number, resourceId: string | undefined): InstalledDataset => ({
+const receiptFor = (entry: DatasetManifestEntry, recordCount: number, resource: ResourceDescriptor | undefined): InstalledDataset => ({
     id: entry.id,
     version: entry.version,
     contentHash: entry.contentHash,
     installedAt: Date.now(),
     recordCount,
-    ...(resourceId ? { resourceId } : {}),
+    ...(resource ? { resourceId: resource.id, resource } : {}),
 });
 
 /**
@@ -196,6 +196,9 @@ async function* checkedParts<T>(
  * many rows as it vouches for: the other tab may have cleared the first parts
  * and gone away.
  *
+ * `resource` is what the manifest says of the work the dataset is part of. It
+ * goes on the receipt, so a copy and its description come and go as one.
+ *
  * Resolves to the receipt the device now holds for the dataset: the one just
  * written, or, when another tab replaced or removed the copy meanwhile,
  * that tab's receipt or undefined.
@@ -205,11 +208,11 @@ export async function installDatasetStream<T>(
     plan: StreamInstallPlan<T>,
     parts: AsyncIterable<DatasetPart<T>>,
     onProgress?: (fraction: number) => void,
-    resourceId?: string,
+    resource?: ResourceDescriptor,
 ): Promise<InstalledDataset | undefined> {
     const held = await db.datasets.get(entry.id);
     const whole = plan.keepUntilReplaced === 'in-one-file' ? entry.files.length === 1 : plan.keepUntilReplaced;
-    if (held && whole) return replaceInstalled(entry, held, plan, parts, onProgress, resourceId);
+    if (held && whole) return replaceInstalled(entry, held, plan, parts, onProgress, resource);
 
     const removePrevious = async () => {
         await plan.clear();
@@ -227,7 +230,7 @@ export async function installDatasetStream<T>(
         onProgress?.((part.index + 1) / part.count);
     }
 
-    const row = receiptFor(entry, recordCount, resourceId);
+    const row = receiptFor(entry, recordCount, resource);
     await db.transaction('rw', [...plan.tables, db.datasets], async () => {
         if (!removed) await removePrevious();
         await plan.finish?.(recordCount);
@@ -256,7 +259,7 @@ async function replaceInstalled<T>(
     plan: StreamInstallPlan<T>,
     parts: AsyncIterable<DatasetPart<T>>,
     onProgress?: (fraction: number) => void,
-    resourceId?: string,
+    resource?: ResourceDescriptor,
 ): Promise<InstalledDataset | undefined> {
     const records: T[] = [];
     for await (const part of checkedParts(entry, plan, parts, 'the update was refused and the installed copy kept')) {
@@ -277,7 +280,7 @@ async function replaceInstalled<T>(
         await plan.finish?.(recordCount);
         const stored = await plan.stored();
         if (stored !== entry.recordCount) throw new Error(`${entry.id}: the update was given up and the installed copy kept, because the device would hold ${stored} of its ${entry.recordCount} records`);
-        const receipt = receiptFor(entry, recordCount, resourceId);
+        const receipt = receiptFor(entry, recordCount, resource);
         await db.datasets.put(receipt);
         return receipt;
     });

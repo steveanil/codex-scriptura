@@ -5,6 +5,7 @@
 // source of truth for "what is installed" and for per-translation
 // download/remove progress.
 
+import * as builtInResources from 'virtual:resource-catalog';
 import { getInstalledTranslationIds, getBookList, getResources, observeInstalledDatasets } from '@codex-scriptura/db';
 import type { ResourceDescriptor, Translation } from '@codex-scriptura/core';
 import { installTranslation, removeTranslation } from '../seed';
@@ -30,32 +31,39 @@ function createTranslationLibrary() {
     // Translations also land, change and go without this store: the
     // background update after boot, or another tab. Followed from the first
     // refresh on, so the flags on offer are those of the verses on the device.
+    // What is said of the other data comes with it in the same way (issue #634).
     let following = false;
     function follow(): void {
         if (following) return;
         following = true;
         let known: string | null = null;
+        let knownWords: string | null = null;
         observeInstalledDatasets().subscribe({
             next: (rows) => {
                 const now = rows.filter((r) => r.id.startsWith('translation:')).map((r) => `${r.id}@${r.version}:${r.contentHash}`).sort().join();
-                if (known !== null && known !== now) refresh().catch((err) => console.warn('[library] Could not re-read the catalog:', err));
+                const words = JSON.stringify(rows.map((r) => r.resource));
+                const failed = (err: unknown) => console.warn('[library] Could not re-read the catalog:', err);
+                if (known !== null && known !== now) refresh().catch(failed);
+                else if (knownWords !== null && knownWords !== words) readDescriptors().catch(failed);
                 known = now;
+                knownWords = words;
             },
             error: (err) => console.error('[library] live query failed:', err),
         });
     }
 
+    async function readDescriptors(): Promise<void> {
+        const described = await getResources(builtInResources);
+        // After a failed sync what is stored of a resource that is not installed may be older than its catalog record; the Library then falls back to that
+        const sound = described.filter((d) => !(datasetStatus.resourceCatalogStale && d.installed === 'none'));
+        resources = new Map(sound.map(({ resource }) => [resource.id, resource]));
+    }
+
     async function refresh(): Promise<void> {
         follow();
-        const [translations, installed, descriptors] = await Promise.all([
-            readCatalog(),
-            getInstalledTranslationIds(),
-            getResources(),
-        ]);
+        const [translations, installed] = await Promise.all([readCatalog(), getInstalledTranslationIds(), readDescriptors()]);
         catalog = translations;
         installedIds = new Set(installed);
-        // After a failed sync the stored descriptors may be older than the catalog records; the Library then falls back to those
-        resources = datasetStatus.resourceCatalogStale ? new Map() : new Map(descriptors.map((r) => [r.id, r]));
         loaded = true;
     }
 
@@ -71,7 +79,7 @@ function createTranslationLibrary() {
         get installedIds() {
             return installedIds;
         },
-        /** Resource descriptors by id (issue #51): license and provenance for every catalogued resource. */
+        /** Resource descriptors by id (issue #51): license and provenance for every catalogued resource, an installed one as the copy it is. */
         get resources() {
             return resources;
         },
